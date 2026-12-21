@@ -1,0 +1,30 @@
+{
+  "name": "wrightery-community",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "dev": "pnpm build:api && next dev --hostname 127.0.0.1 --port 3101",
+    "build": "pnpm build:api && next build --webpack",
+    "start": "next start --hostname 127.0.0.1 --port 3101",
+    "typecheck": "pnpm build:api && tsc --noEmit",
+    "test": "pnpm build:api && node --test test/*.test.ts",
+    "build:api": "tsc -p packages/api/tsconfig.json"
+  },
+  "dependencies": {
+    "@wrightery/api": "workspace:*",
+    "next": "16.3.5",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3"
+  }
+}
