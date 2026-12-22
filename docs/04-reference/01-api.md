@@ -1,0 +1,38 @@
+# API reference
+
+The API lives under `/api` on your server. Requests and responses are JSON. Send a key as `Authorization: Bearer <key>`.
+
+## Endpoints
+
+| Request | Credential | Returns |
+| --- | --- | --- |
+| `GET /api/version` | None | The running build |
+| `GET /api/me` | Clerk session | The signed-in Clerk subject |
+| `GET /api/v1/me` | Member key | `organizationId` and `userId` |
+| `POST /api/v1/members` | Organization key (Admin) | The member for a verified sign-in, claiming an invitation if needed |
+| `POST /api/v1/users/{userId}/api-key` | Organization key (Admin) | The member's key, created once and then reused |
+| `GET /api/v1/users/{userId}/api-key` | Member key | Whether your own key exists, and when it was created and last used |
+| `GET /api/v1/me/members` | Member key | People and agents you may see. See [Members and access](../03-guides/01-members-and-access.md#list-members) |
+| `GET /api/v1/me/secrets/openai` | Member key | Whether a model connection is configured |
+| `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
+| `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
+
+## Errors
+
+An error response has a short code you can rely on, sometimes with a message:
+
+```json
+{ "error": "unauthorized", "message": "A valid API key is required." }
+```
+
+| Status | Codes | Meaning |
+| --- | --- | --- |
+| 400 | `invalid-request`, `invalid-body`, `invalid-kinds`, `invalid-ids`, `invalid-limit`, `invalid-after` | The request is malformed or has a field the endpoint does not take |
+| 401 | `unauthorized` | No key, a wrong key, or a key whose member or organization can no longer act |
+| 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable` | The credential is valid but may not do this |
+| 404 | `not-found` | Nothing there, or nothing you may see |
+| 405 | No body | Wrong method. The `Allow` header lists the right ones |
+| 409 | `conflict` | Someone changed the record first. Read it again and retry |
+| 503 | `service-unavailable` | The server cannot reach its settings or database |
+
+Responses that carry key or secret information are sent with `Cache-Control: no-store`.

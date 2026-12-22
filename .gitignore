@@ -13,3 +13,4 @@ dist/
 /wrightery-api-*.tgz
 !.env.development.local.example
 !.env.production.container.example
+/wrightery-docs-*.tgz

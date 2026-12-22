@@ -9,15 +9,19 @@
   },
   "scripts": {
     "dev": "bash run-dev.sh",
-    "build": "pnpm build:api && next build --webpack",
+    "build": "pnpm build:api && pnpm build:docs && next build --webpack",
     "start": "next start --hostname 127.0.0.1 --port \"${PORT:-3101}\"",
-    "typecheck": "pnpm build:api && tsc --noEmit",
-    "test": "pnpm build:api && node --test test/*.test.ts test/*.test.mjs",
+    "typecheck": "pnpm build:api && pnpm build:docs && tsc --noEmit",
+    "test": "pnpm build:api && pnpm build:docs && node --test test/*.test.ts test/*.test.mjs",
     "build:api": "tsc -p packages/api/tsconfig.json",
-    "pack:api": "pnpm build:api && npm pack ./packages/api --ignore-scripts"
+    "pack:api": "pnpm build:api && npm pack ./packages/api --ignore-scripts",
+    "build:docs": "tsc -p packages/docs/tsconfig.json",
+    "pack:docs": "pnpm build:docs && npm pack ./packages/docs --ignore-scripts"
   },
   "dependencies": {
     "@wrightery/api": "workspace:*",
+    "@wrightery/docs": "workspace:*",
+    "mermaid": "11.16.0",
     "next": "16.3.5",
     "react": "19.2.8",
     "react-dom": "19.2.8"

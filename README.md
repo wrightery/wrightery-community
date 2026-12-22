@@ -2,6 +2,8 @@
 
 Wrightery is an AI agent platform for teams. This development preview serves one organization per installation. It supports session identity, member access and private agent drafts. Agent execution is still under development.
 
+The user manual is in [docs/](docs/) and is served at `/docs` by the running server, in English and Simplified Chinese. It is rendered by the shared [document library](packages/docs/README.md).
+
 ## Local startup
 
 Use Node.js 24.16+ and pnpm 10.30.3. For a fresh checkout, copy [.env.development.local.example](.env.development.local.example) to `.env.development.local` and fill in the settings below. Keep this file private. Set `WRIGHTERY_DEV_SETTINGS` to a trusted local environment file if the six database and encryption settings are maintained separately. The launcher reads only those fields from that file.

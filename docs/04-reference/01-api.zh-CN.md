@@ -1,0 +1,38 @@
+# API 参考
+
+API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `Authorization: Bearer <密钥>` 发送。
+
+## 接口
+
+| 请求 | 凭据 | 返回 |
+| --- | --- | --- |
+| `GET /api/version` | 无 | 正在运行的构建 |
+| `GET /api/me` | Clerk 会话 | 登录用户的 Clerk 主体 |
+| `GET /api/v1/me` | 成员密钥 | `organizationId` 和 `userId` |
+| `POST /api/v1/members` | 组织密钥（管理员） | 已验证登录对应的成员，必要时认领邀请 |
+| `POST /api/v1/users/{userId}/api-key` | 组织密钥（管理员） | 成员密钥，只创建一次，之后复用 |
+| `GET /api/v1/users/{userId}/api-key` | 成员密钥 | 你自己的密钥是否存在，以及创建和最近使用的时间 |
+| `GET /api/v1/me/members` | 成员密钥 | 你有权看到的人和 Agent，见[成员与访问](../03-guides/01-members-and-access.md#列出成员) |
+| `GET /api/v1/me/secrets/openai` | 成员密钥 | 模型连接是否已配置 |
+| `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
+| `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
+
+## 错误
+
+错误响应带一个可以依赖的简短代码，有时附带说明：
+
+```json
+{ "error": "unauthorized", "message": "A valid API key is required." }
+```
+
+| 状态码 | 代码 | 含义 |
+| --- | --- | --- |
+| 400 | `invalid-request`、`invalid-body`、`invalid-kinds`、`invalid-ids`、`invalid-limit`、`invalid-after` | 请求格式不对，或带了接口不接受的字段 |
+| 401 | `unauthorized` | 没有密钥、密钥错误，或者密钥对应的成员或组织已不能操作 |
+| 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable` | 凭据有效，但无权做这件事 |
+| 404 | `not-found` | 不存在，或你无权看到 |
+| 405 | 无响应体 | 方法不对，`Allow` 响应头列出正确的方法 |
+| 409 | `conflict` | 记录已被别人先改了，重新读取后再试 |
+| 503 | `service-unavailable` | 服务器连不上自己的设置或数据库 |
+
+带有密钥或机密信息的响应都使用 `Cache-Control: no-store`。

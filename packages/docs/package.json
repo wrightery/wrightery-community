@@ -1,0 +1,44 @@
+{
+  "name": "@wrightery/docs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Wrightery document library: Markdown pages with navigation, search, contents and a Next.js page",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "import": "./dist/next.js"
+    },
+    "./styles.css": "./styles.css"
+  },
+  "files": [
+    "dist",
+    "styles.css",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.9"
+  },
+  "dependencies": {
+    "highlight.js": "11.11.1",
+    "marked": "14.0.0",
+    "sanitize-html": "2.17.7"
+  },
+  "peerDependencies": {
+    "mermaid": ">=11",
+    "next": ">=15.5",
+    "react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "mermaid": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/sanitize-html": "2.16.1"
+  }
+}
