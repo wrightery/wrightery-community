@@ -44,6 +44,10 @@ export function createApi(resolve: Resolve) {
       return status ? json(status) : missing()
     }
     const { members } = principal
+    if (path === '/api/v1/settings') {
+      if (params.size) return invalid()
+      return principal.settings(request, members.admin)
+    }
     if (path === '/api/v1/me/idea-searches') {
       if (method !== 'GET') return allowed('GET')
       return json(await principal.searches(params))

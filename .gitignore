@@ -14,3 +14,4 @@ dist/
 !.env.development.local.example
 !.env.production.container.example
 /wrightery-docs-*.tgz
+/wrightery-models-*.tgz

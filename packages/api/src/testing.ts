@@ -28,13 +28,20 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
     return issue(id)
   })
   const orgKey = issue(firstId, true)
+  let version = 0
   const item = (id: string, partition: string) => ({
     read: async () => ({ resource: partition === organizationId ? rows.get(id) : undefined }),
+    async replace(row: Record<string, unknown>, options?: { accessCondition?: { condition: string } }) {
+      const current = partition === organizationId ? rows.get(id) : undefined
+      if (!current) throw { code: 404 }
+      if (options?.accessCondition && options.accessCondition.condition !== current._etag) throw { code: 412 }
+      rows.set(id, { ...row, _etag: 'v' + ++version })
+    },
   })
   const items = { async create(row: Record<string, unknown> & { id: string }) {
     assert.equal(row.partitionKey, organizationId)
     if (rows.has(row.id)) throw { code: 409 }
-    rows.set(row.id, row)
+    rows.set(row.id, { ...row, _etag: 'v' + ++version })
   } }
   const db = { encryptionKey, data: { item }, settings: { item, items } } as unknown as Database
   return { organizationId, members, orgKey, rows, issue, db }

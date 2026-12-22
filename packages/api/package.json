@@ -31,5 +31,11 @@
   "dependencies": {
     "@azure/cosmos": "4.10.4",
     "@clerk/backend": "3.4.7"
+  },
+  "peerDependencies": {
+    "@wrightery/models": "0.1.0"
+  },
+  "devDependencies": {
+    "@wrightery/models": "workspace:*"
   }
 }

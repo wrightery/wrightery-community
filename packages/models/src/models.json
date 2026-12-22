@@ -1,0 +1,1017 @@
+{
+  "creditsPerUsd": 1000,
+  "groups": [
+    {
+      "key": "writing",
+      "title": "Writing",
+      "useCases": [
+        "improve",
+        "translation",
+        "removeAiTone",
+        "content",
+        "title",
+        "chat"
+      ]
+    },
+    {
+      "key": "pictures",
+      "title": "Pictures",
+      "useCases": [
+        "photo",
+        "imagePlace",
+        "imagePeople",
+        "imageReference"
+      ]
+    },
+    {
+      "key": "speech",
+      "title": "Speech and video",
+      "useCases": [
+        "dictation",
+        "transcription",
+        "audio",
+        "video"
+      ]
+    },
+    {
+      "key": "platform",
+      "title": "Platform",
+      "useCases": [
+        "platform",
+        "standard",
+        "fast",
+        "artifactGenerate",
+        "artifactRunInput",
+        "vision",
+        "memory",
+        "webSearch",
+        "toolCall",
+        "decision"
+      ]
+    }
+  ],
+  "useCases": [
+    {
+      "key": "improve",
+      "title": "Improve with AI",
+      "label": "Improving model",
+      "help": "The Improve with AI buttons beside a title, an idea or a description, paid from your credits at the model’s price for the words it reads and writes.",
+      "needs": "content.assistant",
+      "default": "openai/gpt-6.1-terra",
+      "role": "assistant"
+    },
+    {
+      "key": "translation",
+      "title": "Translation",
+      "label": "Translation model",
+      "help": "Translating your pieces into other languages, paid from your credits at the model’s price for the words it reads and writes.",
+      "needs": "content.translate",
+      "default": "openai/gpt-6.1-terra",
+      "role": "translation"
+    },
+    {
+      "key": "removeAiTone",
+      "title": "Remove AI tone",
+      "label": "Rewriting model",
+      "help": "Rewriting an article or post so it no longer reads as written by AI (Remove AI tone, in its toolbar), paid from your credits at the model’s price for the words it reads and writes.",
+      "needs": "content.remove-ai-tone",
+      "default": "openai/gpt-6.2-sol",
+      "role": "remove-ai-tone"
+    },
+    {
+      "key": "content",
+      "title": "Writing pieces",
+      "label": "Writing model",
+      "help": "Writing your pieces and their parts, paid from your credits at the model’s price for the words it reads and writes.",
+      "needs": "content.generate",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "title",
+      "title": "Titles",
+      "label": "Title model",
+      "help": "Naming your conversations and pieces.",
+      "needs": "title.generate",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "chat",
+      "title": "Conversations",
+      "label": "Conversation model",
+      "help": "Your conversations with the team’s agents.",
+      "needs": "chat",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "photo",
+      "title": "Photos made with AI",
+      "label": "Photo model",
+      "help": "Header photos and book covers the team makes for you, paid from your credits. You can pick another model each time you make one.",
+      "needs": "image.generate",
+      "default": "bytedance-seed/seedream-5-5"
+    },
+    {
+      "key": "imagePlace",
+      "title": "Pictures of places and things",
+      "label": "Places model",
+      "help": "The model for pictures of places, things and empty scenes.",
+      "needs": "image.generate",
+      "default": "bytedance-seed/seedream-5-5"
+    },
+    {
+      "key": "imagePeople",
+      "title": "Pictures with people",
+      "label": "People model",
+      "help": "The model for pictures with people, or that need an exact composition.",
+      "needs": "image.generate",
+      "default": "black-forest-labs/flux-3-1-image"
+    },
+    {
+      "key": "imageReference",
+      "title": "Pictures from references",
+      "label": "References model",
+      "help": "The model for pictures drawn from reference images, keeping faces and characters.",
+      "needs": "image.generate",
+      "default": "openai/gpt-image-2.6-flare"
+    },
+    {
+      "key": "dictation",
+      "title": "Dictation",
+      "label": "Dictation model",
+      "help": "Turning what you say into text: hold the microphone beside a text box and speak. Paid from your credits for each minute you speak.",
+      "needs": "audio.transcribe",
+      "default": "elevenlabs/scribe-v3"
+    },
+    {
+      "key": "transcription",
+      "title": "Transcripts",
+      "label": "Transcription model",
+      "help": "Turning a recording, such as a podcast episode, into a source’s text. Paid from your credits for each minute of audio.",
+      "needs": "audio.transcribe",
+      "default": "openai/gpt-transcribe"
+    },
+    {
+      "key": "audio",
+      "title": "Audio",
+      "label": "Voice model",
+      "help": "Reading your pieces aloud as MP3s, paid from your credits at the model’s price.",
+      "needs": "audio.speak",
+      "default": "heygen/heygen-voice-1"
+    },
+    {
+      "key": "video",
+      "title": "Videos made with AI",
+      "label": "Video model",
+      "help": "Videos the team makes for you, paid from your credits for each second of video.",
+      "needs": "video.generate",
+      "default": "bytedance/seedance-2.0"
+    },
+    {
+      "key": "platform",
+      "title": "Platform default",
+      "label": "Platform model",
+      "help": "The model every text choice left on Default falls back to.",
+      "needs": "chat",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "standard",
+      "title": "Standard steps",
+      "label": "Standard model",
+      "help": "Agents and everyday steps.",
+      "needs": "chat",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "fast",
+      "title": "Fast steps",
+      "label": "Fast model",
+      "help": "Quick, low-cost steps.",
+      "needs": "fast",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "artifactGenerate",
+      "title": "Artifacts",
+      "label": "Artifact model",
+      "help": "Producing artifacts.",
+      "needs": "artifact.generate",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "artifactRunInput",
+      "title": "Artifact input",
+      "label": "Artifact input model",
+      "help": "Preparing an artifact’s input.",
+      "needs": "artifact.input",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "vision",
+      "title": "Reading images",
+      "label": "Vision model",
+      "help": "Reading images and screenshots.",
+      "needs": "vision",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "memory",
+      "title": "Memory",
+      "label": "Memory model",
+      "help": "Keeping and recalling memories.",
+      "needs": "memory",
+      "default": "anthropic/claude-haiku-5.5"
+    },
+    {
+      "key": "webSearch",
+      "title": "Web search",
+      "label": "Web search model or service",
+      "help": "Searching the web, with a model or a search service.",
+      "needs": "web-search",
+      "default": "openai/gpt-6.1-terra"
+    },
+    {
+      "key": "toolCall",
+      "title": "Tool calls",
+      "label": "Tool-calling model",
+      "help": "Short steps that pick a tool and fill in what it needs.",
+      "needs": "tool-call",
+      "default": "openai/gpt-oss-120b"
+    },
+    {
+      "key": "decision",
+      "title": "Decisions",
+      "label": "Decision model",
+      "help": "Typed choices with probabilities, such as which model a step should use.",
+      "needs": "decision.choose",
+      "default": "typesafe/jev-1.14"
+    }
+  ],
+  "models": [
+    {
+      "id": "openai/gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "maker": "OpenAI",
+      "summary": "OpenAI's most capable model, for the hardest work.",
+      "points": [
+        "Good at complex coding, engineering and professional work.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "content.remove-ai-tone",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 16.0,
+      "usdPerMillionOutput": 80.0
+    },
+    {
+      "id": "openai/gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "maker": "OpenAI",
+      "summary": "An efficient, versatile OpenAI model for everyday work, one step below Astra.",
+      "points": [
+        "A newer version of GPT-6.1 Sol.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "content.remove-ai-tone",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 4.0,
+      "usdPerMillionOutput": 20.0
+    },
+    {
+      "id": "openai/gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "maker": "OpenAI",
+      "summary": "OpenAI's mid-priced model for everyday writing, coding and agent work.",
+      "points": [
+        "Particularly good at understanding screenshots.",
+        "Mid-priced: capable everyday work at a lower price than the top tier."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 2.0,
+      "usdPerMillionOutput": 10.0
+    },
+    {
+      "id": "openai/gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "maker": "OpenAI",
+      "summary": "OpenAI's fast, low-cost model for high-volume work.",
+      "points": [
+        "Good for chat, sorting and other quick, light steps.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "tool-call",
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "memory",
+        "title.generate",
+        "vision",
+        "web-search",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.2,
+      "usdPerMillionOutput": 1.0
+    },
+    {
+      "id": "anthropic/claude-fable-5.2",
+      "name": "Claude Fable 5.2",
+      "maker": "Anthropic",
+      "summary": "Anthropic's most capable model, for the most demanding technical work.",
+      "points": [
+        "Better than Fable 5.1 at coding, reasoning and reading images.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "content.remove-ai-tone",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 16.0,
+      "usdPerMillionOutput": 80.0
+    },
+    {
+      "id": "anthropic/claude-opus-5.5",
+      "name": "Claude Opus 5.5",
+      "maker": "Anthropic",
+      "summary": "Anthropic's flagship for demanding reasoning, coding and long, multi-step agent work.",
+      "points": [
+        "Particularly good at large, multi-step changes in big codebases.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "content.remove-ai-tone",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 8.0,
+      "usdPerMillionOutput": 40.0
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.5",
+      "name": "Claude Sonnet 5.5",
+      "maker": "Anthropic",
+      "summary": "Anthropic's model for well-scoped everyday work.",
+      "points": [
+        "Especially good at building features and fixing bugs.",
+        "Mid-priced: capable everyday work at a lower price than the top tier."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 2.0,
+      "usdPerMillionOutput": 10.0
+    },
+    {
+      "id": "anthropic/claude-haiku-5.5",
+      "name": "Claude Haiku 5.5",
+      "maker": "Anthropic",
+      "summary": "Anthropic's small, fast model for high-volume, low-cost work.",
+      "points": [
+        "Good for summaries, helper agents and browsing.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "tool-call",
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "memory",
+        "title.generate",
+        "vision",
+        "web-search",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.1,
+      "usdPerMillionOutput": 0.5
+    },
+    {
+      "id": "google/gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "maker": "Google",
+      "summary": "Google's flagship reasoning model.",
+      "points": [
+        "Built for complex software engineering, math and science, and multi-step agents.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 4.0,
+      "usdPerMillionOutput": 20.0
+    },
+    {
+      "id": "google/gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "maker": "Google",
+      "summary": "A fast, mid-priced Google model for coding and agent work.",
+      "points": [
+        "Mid-priced: capable everyday work at a lower price than the top tier."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "web-search"
+      ],
+      "usdPerMillionInput": 1.5,
+      "usdPerMillionOutput": 7.5
+    },
+    {
+      "id": "google/gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "maker": "Google",
+      "summary": "Google's most capable Flash model: quick, with strong reasoning.",
+      "points": [
+        "Better than Gemini 3.7 Flash at software engineering, agent tasks and multi-step reasoning.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "tool-call",
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "memory",
+        "title.generate",
+        "vision",
+        "video.analyze",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.375,
+      "usdPerMillionOutput": 1.875
+    },
+    {
+      "id": "google/gemini-3.5-flash-lite",
+      "name": "Gemini 3.5 Flash Lite",
+      "maker": "Google",
+      "summary": "A high-efficiency Google model for focused tasks.",
+      "points": [
+        "Suited to helper agents that do one focused task inside a larger workflow.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "tool-call",
+        "artifact.generate",
+        "artifact.input",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "memory",
+        "title.generate",
+        "vision",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.15,
+      "usdPerMillionOutput": 1.25
+    },
+    {
+      "id": "x-ai/grok-4.7",
+      "name": "Grok 4.7",
+      "maker": "SpaceXSI",
+      "summary": "SpaceXSI's flagship for coding, agent tasks and knowledge work.",
+      "points": [
+        "Particularly good at long software tasks and at checking its own work.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate"
+      ],
+      "usdPerMillionInput": 2.0,
+      "usdPerMillionOutput": 6.0
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "maker": "Moonshot AI",
+      "summary": "Moonshot AI's flagship open-weight reasoning model.",
+      "points": [
+        "Reads text and images.",
+        "Built for long coding work.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision"
+      ],
+      "usdPerMillionInput": 0.2298,
+      "usdPerMillionOutput": 8.991
+    },
+    {
+      "id": "deepseek/deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "maker": "DeepSeek",
+      "summary": "DeepSeek's large model for advanced reasoning and coding.",
+      "points": [
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate"
+      ],
+      "usdPerMillionInput": 0.7116,
+      "usdPerMillionOutput": 1.524
+    },
+    {
+      "id": "deepseek/deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash",
+      "maker": "DeepSeek",
+      "summary": "DeepSeek's efficient model, built for fast answers at a very low price.",
+      "points": [
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "title.generate",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.09,
+      "usdPerMillionOutput": 0.18
+    },
+    {
+      "id": "qwen/qwen3.7-max",
+      "name": "Qwen3.7 Max",
+      "maker": "Alibaba Qwen",
+      "summary": "The flagship of Alibaba's Qwen3.7 series, for agent work.",
+      "points": [
+        "Particularly good at coding, office and productivity tasks.",
+        "Reads text only.",
+        "Top tier: the most capable and most expensive kind of model its maker offers."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate"
+      ],
+      "usdPerMillionInput": 1.475,
+      "usdPerMillionOutput": 4.425
+    },
+    {
+      "id": "qwen/qwen3.7-plus",
+      "name": "Qwen3.7 Plus",
+      "maker": "Alibaba Qwen",
+      "summary": "A lower-cost Qwen3.7 model that reads text and images.",
+      "points": [
+        "Mid-priced: capable everyday work at a lower price than the top tier."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate"
+      ],
+      "usdPerMillionInput": 0.32,
+      "usdPerMillionOutput": 1.28
+    },
+    {
+      "id": "qwen/qwen3.8-flash",
+      "name": "Qwen3.8 Flash",
+      "maker": "Alibaba Qwen",
+      "summary": "A fast Alibaba model that reasons over text, images, documents and video.",
+      "points": [
+        "Suited to coding help, agent workflows, documents, charts and long videos.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "title.generate",
+        "fast"
+      ],
+      "usdPerMillionInput": 0.15,
+      "usdPerMillionOutput": 0.47
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "name": "gpt-oss-120b",
+      "maker": "OpenAI",
+      "summary": "OpenAI's open-weight model, run on Cerebras hardware for speed.",
+      "points": [
+        "Built for short turns that pick a tool and fill its arguments.",
+        "Fast and low-cost: quick answers for short, high-volume steps."
+      ],
+      "does": [
+        "tool-call",
+        "chat",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.35,
+      "usdPerMillionOutput": 0.75
+    },
+    {
+      "id": "typesafe/jev-1.14",
+      "name": "Jev 1.14",
+      "maker": "Typesafe",
+      "summary": "A decision model: given a situation and a typed question, it returns a choice with calibrated probabilities instead of text.",
+      "points": [
+        "Used to route each step to the Fast, Standard or Platform model.",
+        "Does not write text."
+      ],
+      "does": [
+        "model.route",
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.042,
+      "usdPerMillionOutput": 0.0
+    },
+    {
+      "id": "bytedance-seed/seedream-5-5",
+      "name": "Seedream 5.5",
+      "maker": "ByteDance Seed",
+      "summary": "ByteDance Seed's image generation model, strong at photorealistic wide scenes.",
+      "points": [
+        "Best for places, things and empty scenes.",
+        "Strong at photorealistic wide scenes."
+      ],
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.035
+    },
+    {
+      "id": "black-forest-labs/flux-3-1-image",
+      "name": "FLUX 3.1",
+      "maker": "Black Forest Labs",
+      "summary": "Black Forest Labs' FLUX 3.1 image generation and editing model, strong with people and with pictures that need an exact composition.",
+      "points": [
+        "Best for pictures with people, or that need an exact composition.",
+        "Can also edit a picture."
+      ],
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.02
+    },
+    {
+      "id": "openai/gpt-image-2.6-flare",
+      "name": "GPT Image 2.6 Flare",
+      "maker": "OpenAI",
+      "summary": "OpenAI's fast GPT Image 2.6 tier, about 50% faster than GPT Image 2.5 at the same price, which keeps the faces and characters of the reference images it is given.",
+      "points": [
+        "Best for pictures drawn from reference images: keeps faces and characters.",
+        "About 50% faster than GPT Image 2.5 at the same price."
+      ],
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.08
+    },
+    {
+      "id": "fire-crawl-cloud",
+      "name": "Fire Crawl",
+      "maker": "Firecrawl",
+      "summary": "Firecrawl is a web data API for AI agents/apps.",
+      "points": [
+        "It lets you search the web, scrape pages, crawl sites, parse content, interact with pages, and return clean Markdown or structured data that you can feed into an LLM."
+      ],
+      "does": [
+        "web-search"
+      ],
+      "usdPerCall": 0.0035
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "maker": "Exa",
+      "summary": "Exa is a search engine built for AI agents: one call returns the results and each page's text from its own index, cut to the size the model can use, with publication dates.",
+      "points": [
+        "Plus $0.001 for each page it returns."
+      ],
+      "does": [
+        "web-search"
+      ],
+      "usdPerCall": 0.005
+    },
+    {
+      "id": "elevenlabs/scribe-v3",
+      "name": "ElevenLabs Scribe v3",
+      "maker": "ElevenLabs",
+      "summary": "The most accurate in English, and good in Chinese: the best single choice for both.",
+      "points": [
+        "English: the fewest mistakes in our test, about 7 words in 100 wrong for native speakers and 12 for other accents.",
+        "Chinese: about 3 characters in 100 wrong, always in simplified characters.",
+        "Answers about half a second after you stop speaking.",
+        "Does not take a list of names, so unusual names such as product names may be misspelled."
+      ],
+      "does": [
+        "audio.transcribe"
+      ],
+      "usdPerMinute": 0.0033
+    },
+    {
+      "id": "assemblyai/universal-3-6-pro",
+      "name": "AssemblyAI Universal 3.6 Pro",
+      "maker": "AssemblyAI",
+      "summary": "The fastest, and strong for native English speakers.",
+      "points": [
+        "English: about 7 or 8 words in 100 wrong for native speakers, but 19 for other accents.",
+        "Chinese: about 4 characters in 100 wrong.",
+        "Answers in about a quarter of a second.",
+        "Can be given a list of names to spell correctly."
+      ],
+      "does": [
+        "audio.transcribe"
+      ],
+      "usdPerMinute": 0.005
+    },
+    {
+      "id": "qwen/qwen-audio-3.1-asr-flash",
+      "name": "Qwen Audio 3.1 ASR Flash",
+      "maker": "Alibaba Qwen",
+      "summary": "The most accurate in Chinese, and the lowest price.",
+      "points": [
+        "Chinese: the fewest mistakes in our test, about 2 characters in 100 wrong.",
+        "English: about 8 words in 100 wrong for native speakers and 17 for other accents.",
+        "Answers in about a second.",
+        "By far the lowest price."
+      ],
+      "does": [
+        "audio.transcribe"
+      ],
+      "usdPerMinute": 0.0002
+    },
+    {
+      "id": "mistralai/voxtral-small-transcribe-3-1",
+      "name": "Mistral Voxtral Small Transcribe 3.1",
+      "maker": "Mistral AI",
+      "summary": "Good in both languages, and second best with English accents.",
+      "points": [
+        "English: about 9 words in 100 wrong for native speakers and 14 for other accents.",
+        "Chinese: about 4 characters in 100 wrong.",
+        "Answers in about a second."
+      ],
+      "does": [
+        "audio.transcribe"
+      ],
+      "usdPerMinute": 0.0038
+    },
+    {
+      "id": "openai/gpt-transcribe",
+      "name": "OpenAI GPT Transcribe",
+      "maker": "OpenAI",
+      "summary": "OpenAI's speech-to-text model for recorded audio, such as podcast episodes.",
+      "points": [
+        "English: about 10 words in 100 wrong for native speakers and 21 for other accents.",
+        "Chinese: about 5 characters in 100 wrong.",
+        "Answers in under a second."
+      ],
+      "does": [
+        "audio.transcribe"
+      ],
+      "usdPerMinute": 0.0045
+    },
+    {
+      "id": "heygen/heygen-voice-1",
+      "name": "HeyGen Voice 1",
+      "maker": "HeyGen",
+      "summary": "Best for reading a script aloud in a voice copied from a sample, in every language.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.015
+    },
+    {
+      "id": "bytedance-seed/seed-audio-1-0",
+      "name": "Seed Audio 1.0",
+      "maker": "ByteDance Seed",
+      "summary": "Best for designing a new voice from a portrait and a short brief.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerMinute": 0.15
+    },
+    {
+      "id": "bytedance/seedance-2.0",
+      "name": "Seedance 2.0",
+      "maker": "ByteDance",
+      "summary": "Best for keeping characters, style and camera movement from reference images.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1512
+    },
+    {
+      "id": "bytedance/seedance-2.0-fast",
+      "name": "Seedance 2.0 Fast",
+      "maker": "ByteDance",
+      "summary": "Best for quicker, cheaper takes of what Seedance 2.0 makes.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.12096
+    },
+    {
+      "id": "bytedance/seedance-1-5-pro",
+      "name": "Seedance 1.5 Pro",
+      "maker": "ByteDance",
+      "summary": "Best for video and speech made together, lip-synced in several languages.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.05184
+    },
+    {
+      "id": "google/veo-3.1",
+      "name": "Veo 3.1",
+      "maker": "Google",
+      "summary": "Best for final cuts at the highest fidelity, with dialogue and sound.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.4
+    },
+    {
+      "id": "google/veo-3.1-fast",
+      "name": "Veo 3.1 Fast",
+      "maker": "Google",
+      "summary": "Best for high-quality video with sound, faster and cheaper than Veo 3.1.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "google/veo-3.1-lite",
+      "name": "Veo 3.1 Lite",
+      "maker": "Google",
+      "summary": "Best for many short clips with sound, at low cost.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.05
+    },
+    {
+      "id": "openai/sora-2-pro",
+      "name": "Sora 2 Pro",
+      "maker": "OpenAI",
+      "summary": "Best for scenes of several shots with realistic motion that stay consistent.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.3
+    },
+    {
+      "id": "kwaivgi/kling-v3.0-pro",
+      "name": "Kling 3.0 Pro",
+      "maker": "Kuaishou Kling",
+      "summary": "Best for cinematic clips set by their first and last frames.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.168
+    },
+    {
+      "id": "kwaivgi/kling-v3.0-std",
+      "name": "Kling 3.0 Standard",
+      "maker": "Kuaishou Kling",
+      "summary": "Best for first- and last-frame control at a lower price.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.126
+    },
+    {
+      "id": "kwaivgi/kling-video-o1",
+      "name": "Kling Video O1",
+      "maker": "Kuaishou Kling",
+      "summary": "Best for cinematic clips of 5 or 10 seconds.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.112
+    },
+    {
+      "id": "minimax/hailuo-2.3",
+      "name": "Hailuo 2.3",
+      "maker": "MiniMax",
+      "summary": "Best for realistic motion and character animation.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.0817
+    },
+    {
+      "id": "alibaba/wan-2.7",
+      "name": "Wan 2.7",
+      "maker": "Alibaba",
+      "summary": "Best for scenes guided by several reference images.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "alibaba/wan-2.6",
+      "name": "Wan 2.6",
+      "maker": "Alibaba",
+      "summary": "Best for 1080p video with lip-sync, from text, images or audio.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "x-ai/grok-imagine-video",
+      "name": "Grok Imagine Video",
+      "maker": "SpaceXSI",
+      "summary": "Best for fast short clips in many shapes, square to tall.",
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.05
+    }
+  ]
+}
