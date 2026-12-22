@@ -13,7 +13,8 @@
     "start": "next start --hostname 127.0.0.1 --port 3101",
     "typecheck": "pnpm build:api && tsc --noEmit",
     "test": "pnpm build:api && node --test test/*.test.ts",
-    "build:api": "tsc -p packages/api/tsconfig.json"
+    "build:api": "tsc -p packages/api/tsconfig.json",
+    "pack:api": "pnpm build:api && npm pack ./packages/api --ignore-scripts"
   },
   "dependencies": {
     "@wrightery/api": "workspace:*",

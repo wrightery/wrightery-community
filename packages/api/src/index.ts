@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { openStore } from './store.js'
+export type { Agent } from './store.js'
 
 function objectWith(value: unknown, keys: string[]): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value) &&
@@ -29,7 +30,7 @@ export function parseOrganization(input: unknown) {
   return { organizationId: input.organizationId, users }
 }
 
-type Scope = { organizationId: string; userId: string; store: ReturnType<typeof openStore> }
+export type Scope = { organizationId: string; userId: string; store: ReturnType<typeof openStore> }
 export type Resolve = (credential: string) => Scope | undefined
 
 export function openOrganization(config: ReturnType<typeof parseOrganization>, directory: string) {

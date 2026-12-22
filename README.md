@@ -36,3 +36,7 @@ Keep credentials on the server. Use unique random tokens for local development. 
 ## Develop the shared API
 
 `packages/api` owns the handlers, request validation, storage and reusable contract tests. The Next.js route supplies the single organization. Use `pnpm typecheck`, `pnpm build` and `pnpm start` to check the production build. Restart the dev command after changing the shared package.
+
+## Package the server API
+
+Run `pnpm pack:api` from this repository to build the [shared npm package](packages/api/README.md) and create a versioned archive. This command performs no publication. A separate Node.js project can install the archive with `npm install ./wrightery-api-0.2.0.tgz`. Keep the web host thin and implement shared operations and their contract checks in the package.
