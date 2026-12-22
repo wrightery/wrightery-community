@@ -1,62 +1,81 @@
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { CosmosClient, type Container } from '@azure/cosmos'
 import { randomUUID } from 'node:crypto'
 
+export type Database = { data: Container; settings: Container; encryptionKey: Buffer }
 export type Agent = { id: string; name: string; instructions: string }
 type Draft = Omit<Agent, 'id'>
+type Document = Agent & { organizationId: string; partitionKey: string; ownedBy: string
+  entityName: string; _etag: string; solutionId?: string }
 
-// Each local database has one permanent installation identity.
-export function openStore(directory: string, organizationId: string) {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const db = new DatabaseSync(join(directory, 'agents.sqlite'))
-  try {
-    db.exec(`
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS installation (
-        slot INTEGER PRIMARY KEY CHECK (slot = 1), organization TEXT NOT NULL
-      );
-    `)
-    db.prepare('INSERT OR IGNORE INTO installation VALUES (1, ?)').run(organizationId)
-    const installation = db.prepare('SELECT organization FROM installation WHERE slot=1').get()
-    if (installation?.organization !== organizationId) throw Error('Installation already bound')
-    db.exec(`CREATE TABLE IF NOT EXISTS agents (
-      owner TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS member_agents ON agents(owner, id);`)
-  } catch (error) {
-    db.close()
-    throw error
+export function connect(env: Partial<NodeJS.ProcessEnv> = process.env): Database {
+  const { WRIGHTERY_PROFILE: profile, DATABASE_URI: endpoint, DATABASE_KEY: key,
+    DATABASE_ID: name, DATABASE_CONTAINER_ID_FOR_DATA: data,
+    DATABASE_CONTAINER_ID_FOR_SETTINGS: settings, ENCRYPTION_KEY } = env
+  const account = /^https:\/\/([a-z0-9-]+)\.documents\.azure\.com(?::443)?\/?$/.exec(endpoint ?? '')?.[1]
+  const encryptionKey = Buffer.from(ENCRYPTION_KEY ?? '', 'base64')
+  if (!endpoint || !account || !key || !name || !data || !settings || data === settings ||
+      encryptionKey.length !== 32 || !(profile === 'development' && account.endsWith('-dev') ||
+      profile === 'production' && env.NODE_ENV === 'production' && account.endsWith('-prod')))
+    throw Error('Invalid remote database settings')
+  const db = new CosmosClient({ endpoint, key }).database(name)
+  return { data: db.container(data), settings: db.container(settings), encryptionKey }
+}
+
+const project = ({ id, name, instructions }: Agent): Agent => ({ id, name, instructions })
+
+// Keep new private drafts distinct from full Platform Agent records until schema migration.
+export function agentStore(data: Container, organizationId: string, owner: string, solutionId?: string) {
+  const entityName = 'MemberAgentDraft'
+  async function read(id: string) {
+    const { resource: row } = await data.item(id, organizationId).read<Document>()
+    if (row && row.partitionKey === organizationId && row.organizationId === organizationId &&
+        row.entityName === entityName && row.ownedBy === owner && row.id === id) return row
   }
 
-  function get(owner: string, id: string) {
-    return db.prepare('SELECT id,name,instructions FROM agents WHERE owner=? AND id=?')
-      .get(owner, id) as Agent | undefined
+  async function change(id: string, draft?: Partial<Draft>) {
+    const row = await read(id)
+    if (!row) return
+    const item = data.item(id, organizationId)
+    const options = { accessCondition: { type: 'IfMatch', condition: row._etag } }
+    try {
+      if (!draft) {
+        await item.delete(options)
+        return project(row)
+      }
+      const updated = { ...row, name: draft.name ?? row.name, instructions: draft.instructions ?? row.instructions }
+      await item.replace(updated, options)
+      return project(updated)
+    } catch (error) {
+      if ((error as { code?: number }).code !== 404) throw error
+    }
   }
 
   return {
-    close: () => db.close(),
-    get,
-    list(owner: string, after: string, limit: number, query: string) {
-      const rows = db.prepare(`SELECT id,name,instructions FROM agents
-        WHERE owner=? AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`)
-        .all(owner, after, query, limit + 1) as Agent[]
-      const agents = rows.slice(0, limit)
-      return { agents, next: rows.length > limit ? agents.at(-1)!.id : null }
+    async get(id: string) {
+      const row = await read(id)
+      return row && project(row)
     },
-    add(owner: string, draft: Draft) {
-      const id = randomUUID()
-      db.prepare('INSERT INTO agents(owner,id,name,instructions) VALUES (?,?,?,?)')
-        .run(owner, id, draft.name, draft.instructions)
-      return { id, ...draft }
+    async list(after: string, limit: number, query: string) {
+      const { resources } = await data.items.query<Agent>({
+        query: `SELECT TOP @count c.id, c.name, c.instructions FROM c
+          WHERE c.organizationId = @org AND c.entityName = @kind AND c.ownedBy = @owner
+          AND c.id > @after AND CONTAINS(c.name, @query, true) ORDER BY c.id`,
+        parameters: [
+          { name: '@count', value: limit + 1 }, { name: '@org', value: organizationId },
+          { name: '@kind', value: entityName }, { name: '@owner', value: owner },
+          { name: '@after', value: after }, { name: '@query', value: query },
+        ],
+      }, { partitionKey: organizationId }).fetchAll()
+      const agents = resources.slice(0, limit)
+      return { agents, next: resources.length > limit ? agents.at(-1)!.id : null }
     },
-    update(owner: string, id: string, draft: Partial<Draft>) {
-      return db.prepare(`UPDATE agents SET name=coalesce(?,name), instructions=coalesce(?,instructions)
-        WHERE owner=? AND id=? RETURNING id,name,instructions`)
-        .get(draft.name ?? null, draft.instructions ?? null, owner, id)
+    async add(draft: Draft) {
+      const agent = { id: randomUUID(), ...draft }
+      await data.items.create({ ...agent, entityName, ownedBy: owner, createdBy: owner,
+        organizationId, partitionKey: organizationId, solutionId })
+      return agent
     },
-    remove(owner: string, id: string) {
-      return db.prepare('DELETE FROM agents WHERE owner=? AND id=?').run(owner, id).changes === 1
-    },
+    update: (id: string, draft: Partial<Draft>) => change(id, draft),
+    remove: (id: string) => change(id),
   }
 }

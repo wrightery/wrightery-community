@@ -1,4 +1,1 @@
-export default {
-  poweredByHeader: false,
-  transpilePackages: ['@wrightery/api'],
-}
+export { default } from '@wrightery/api/next-config'

@@ -1,28 +1,19 @@
 # @wrightery/api
 
-Shared server code for Wrightery, an AI agent platform for teams. This ESM package requires Node.js 24.16 or later. Its runtime uses built-in modules only.
+Shared server API for Wrightery, an AI agent platform for teams. Requires Node 24.16+, Clerk for browser sessions and remote Azure Cosmos DB for API credentials and drafts.
 
-| Import | Purpose |
+| Entry | Responsibility |
 |---|---|
-| `@wrightery/api` | Request handling, credential checks, single-organization configuration and local storage |
-| `@wrightery/api/next` | Route handlers for the Next.js Node.js runtime |
-| `@wrightery/api/testing` | Test credentials and the shared behavioral contract |
+| `@wrightery/api` | API key checks, installation binding, member sign-in, keys, roster and drafts |
+| `@wrightery/api/next` | Next.js handlers and Clerk session identity |
+| `@wrightery/api/testing` | Generated credentials, contract checks and development-only integration fixtures |
 
-## Mount the API
+Mount `createNextHandlers()` at `app/api/v1/[...path]/route.ts` and `sessionResponse` as GET at `app/api/me/route.ts`. Use the Node runtime. The host extension is `open(input, db)`. Return a resolver that verifies the complete bearer token for each request. Keep credentials and settings on the server. Never log bearer values.
 
-Place this entry in `app/api/v1/[...path]/route.ts`.
+Run `bindInstallation(organizationId, connect(), true)` once during explicit setup on a dedicated installation. Ordinary requests require an existing binding. Supply a single UUID encoded as JSON in `WRIGHTERY_ORGANIZATION`. See the Community README for the remote environment settings.
 
-```ts
-import { createNextHandlers } from '@wrightery/api/next'
+The 0.4 server API checks live Admin roles before member sign-in or key issuance. Configure trusted sign-ins with an exact provider map. The shared membership functions operate within one partition. Pass application configuration only from trusted server settings.
 
-export const runtime = 'nodejs'
-export const { GET, POST, PUT, DELETE } = createNextHandlers()
-```
+Version 0.6.1 adds owner-scoped work pages, profile and credit reads, full-text public library search and ordered chapter references. The integration tests use fresh partitions on the remote development database. Enable them with `TEST_REMOTE=1` and `WRIGHTERY_PROFILE=development` after loading development settings.
 
-Configure `WRIGHTERY_ORGANIZATION` on the server with one organization ID and a list of members. See the application README for local setup. The adapter reads settings once on the first successful request. Restart to reload credentials.
-
-A host can supply `{ configKey, open }` to select a different server configuration provider. The provider receives parsed settings and the data directory and returns a resolver. Resolve only verified credentials. Request fields must never grant access to another member's records.
-
-## Extend the package
-
-Add shared operations, validation and access checks in this package. Update `checkApi` alongside them so every host can exercise the same contract. Keep test helpers out of runtime imports. Types ship with each entry point.
+Version 0.7.1 adds owner-only Markdown drafts, inline brief slots, article metadata and member conversations. Bind the PATCH method alongside GET, POST, PUT and DELETE. Historical works require a separate conversion. The draft API rejects incompatible records without replacing them.

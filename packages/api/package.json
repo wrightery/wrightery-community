@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.2.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -15,14 +15,21 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
-    }
+    },
+    "./next-config": "./next-config.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "dev.mjs",
+    "next-config.mjs"
   ],
   "engines": {
     "node": ">=24.16.0"
   },
   "description": "Shared Wrightery server API, Next.js adapter and contract tests",
-  "types": "./dist/index.d.ts"
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@azure/cosmos": "4.10.4",
+    "@clerk/backend": "3.4.7"
+  }
 }

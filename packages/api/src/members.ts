@@ -1,0 +1,144 @@
+import { conversations } from './chats.js'
+import { ACTIVE, active, isUser, memberKeys, uuidPattern, type RecordHeader } from './credentials.js'
+import type { Database } from './store.js'
+import { roster, type Filters } from './roster.js'
+
+type Profile = { email: string; firstName?: string; lastName?: string; displayName?: string }
+export type SignIn = Profile & { authProvider: string; externalId: string }
+type User = RecordHeader & Profile & { externalId?: string; solutionIds?: string[]; createdAt?: string; updatedAt?: string; updatedBy?: string
+  avatar?: string; handle?: string; timeZone?: string; _etag: string }
+type Tenant = RecordHeader & { name?: string; plan?: string; creditBalance?: number }
+
+export function providerMap(input: unknown = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected provider mapping')
+  const map = new Map<string, string>()
+  for (const [provider, solution] of Object.entries(input)) {
+    const app = /^clerk:([a-z0-9-]+):https:\/\/[a-z0-9.-]+$/.exec(provider)?.[1]
+    if (!app || app !== solution || map.size && ![...map.values()].includes(app))
+      throw Error('Invalid application provider')
+    map.set(provider, app)
+  }
+  return map
+}
+
+async function tenantOf(db: Database, id: string) {
+  const { resource } = await db.data.item(id, id).read<Tenant>()
+  if (active(resource, id, id) && resource.entityName === 'Organization') return resource
+}
+
+// One partition per lookup. Defer mutation until the host has selected one unambiguous account.
+export async function findAccount(db: Database, org: string, input: SignIn, solution: string) {
+  const { authProvider, externalId, email } = input
+  const query = (filter: string, parameters: { name: string; value: string }[]) =>
+    db.data.items.query<User>({
+      query: `SELECT TOP 2 * FROM c WHERE c.organizationId = @org AND NOT IS_DEFINED(c.garbageBinAt)
+        AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))
+        AND ${filter}`,
+      parameters: [{ name: '@org', value: org }, ...parameters],
+    }, { partitionKey: org }).fetchAll()
+  const { resources: accounts } = await query('c.authProvider = @provider AND c.externalId = @subject',
+    [{ name: '@provider', value: authProvider }, { name: '@subject', value: externalId }])
+  if (accounts.length > 1) throw Error('Ambiguous account')
+  const row = accounts[0] ?? (await query(
+    'c.pending = true AND LOWER(c.email) = @email AND ARRAY_CONTAINS(c.solutionIds, @solution) ORDER BY c.createdAt DESC',
+    [{ name: '@email', value: email.toLowerCase() }, { name: '@solution', value: solution }])).resources[0]
+  if (!row) return
+  const invite = accounts.length === 0
+  return { invite, createdAt: row.createdAt ?? '', async accept() {
+    if (!uuidPattern.test(row.id) || !isUser(row) || !active({ ...row, pending: invite ? false : row.pending }, org, row.id))
+      return
+    if (invite && (!row.pending || row.externalId || row.email.toLowerCase() !== email.toLowerCase() ||
+        !Array.isArray(row.solutionIds) || !row.solutionIds.includes(solution) ||
+        row.authProvider && row.authProvider !== 'clerk' && row.authProvider !== authProvider)) return
+    const tenant = await tenantOf(db, org)
+    if (!tenant) return
+    let user = row
+    if (invite || !row.solutionIds?.includes(solution)) {
+      if (!row._etag) throw Error('Missing version')
+      user = { ...row, solutionIds: [...new Set([...(row.solutionIds ?? []), solution])],
+        updatedAt: new Date().toISOString(), updatedBy: row.id }
+      if (invite) Object.assign(user, { pending: false, externalId, authProvider,
+        displayName: row.displayName ?? input.displayName, firstName: row.firstName ?? input.firstName,
+        lastName: row.lastName ?? input.lastName })
+      await db.data.item(row.id, org).replace(user, { accessCondition: { type: 'IfMatch', condition: row._etag } })
+    }
+    const { id, name, plan = 'free', creditBalance = 0 } = tenant
+    return { isNew: invite, organization: { id, name, plan, creditBalance },
+      user: { id: user.id, organizationId: org, entityType: user.entityType, authProvider, email: user.email,
+        displayName: user.displayName, firstName: user.firstName, lastName: user.lastName, avatar: user.avatar,
+        handle: user.handle, timeZone: user.timeZone, solutionIds: user.solutionIds, status: ACTIVE } }
+  } }
+}
+
+export async function issueForMember(db: Database, org: string, userId: string, actor: string,
+  solution?: string, allowed?: (provider: string) => boolean) {
+  const { resource } = await db.data.item(userId, org).read<RecordHeader>()
+  if (!active(resource, org, userId) || !isUser(resource) || allowed && !allowed(resource.authProvider ?? '') ||
+      !await tenantOf(db, org)) return
+  return memberKeys(db, org, userId).issue(actor, solution)
+}
+
+function credits(row: Tenant) {
+  return { organizationId: row.id, plan: row.plan ?? 'free', balance: row.creditBalance ?? 0 }
+}
+
+export async function readCredits(db: Database, org: string) {
+  const row = await tenantOf(db, org)
+  return row && credits(row)
+}
+
+export async function readProfile(db: Database, org: string, id: string, allowed: (provider: string) => boolean) {
+  const { resource: row } = await db.data.item(id, org).read<RecordHeader & Record<string, unknown>>()
+  if (!active(row, org, id) || !isUser(row) || !allowed(row.authProvider ?? '') || !await tenantOf(db, org)) return
+  const fields = ['id', 'email', 'firstName', 'lastName', 'displayName', 'handle', 'avatar', 'specialty',
+    'tagline', 'description', 'timeZone']
+  return { profile: Object.fromEntries(fields.map(k => [k, typeof row[k] === 'string' ? row[k] : ''])) }
+}
+
+export type Extension = {
+  credits?: (target: string) => ReturnType<typeof readCredits>
+  profile?: (target: string, id: string) => ReturnType<typeof readProfile>
+  find?: (input: SignIn, solution: string) => ReturnType<typeof findAccount>
+  issue?: (target: string, userId: string) => ReturnType<typeof issueForMember>
+}
+
+export function access(db: Database, tenant: RecordHeader, member: RecordHeader, solution: string | undefined,
+  extension?: Extension, provider?: (value: string) => string | undefined) {
+  const org = tenant.id
+  async function admin() {
+    if (member.isRootAdmin === true || member.entityName === 'User' && member.entityType === 'Admin') return true
+    if (!Array.isArray(member.roleIds) || !member.roleIds.length) return false
+    const { resources } = await db.data.items.query<string>({
+      query: `SELECT TOP 2 VALUE c.id FROM c WHERE c.organizationId = @org AND c.entityName = 'Role'
+        AND NOT IS_DEFINED(c.garbageBinAt) AND LOWER(TRIM(c.name)) = 'admin'`,
+      parameters: [{ name: '@org', value: org }],
+    }, { partitionKey: org }).fetchAll()
+    return resources.length === 1 && member.roleIds.includes(resources[0])
+  }
+  async function profile(target: string, id: string, application: boolean) {
+    if (!solution) return
+    if (application ? !await admin() : (target !== org || id !== member.id)) return
+    if (target === org) return readProfile(db, org, id, value => provider?.(value) === solution)
+    return extension?.profile?.(target, id)
+  }
+  return {
+    admin,
+    async credits(target: string, application: boolean) {
+      if (target === org) return credits(tenant)
+      if (application && solution && await admin()) return extension?.credits?.(target)
+    },
+    profile,
+    async chats(target: string, id: string, application: boolean) {
+      if (solution && await profile(target, id, application)) return conversations(db,target,id,solution)
+    },
+    status: memberKeys(db, org, member.id).status,
+    issue: (target: string, id: string) => target === org
+      ? issueForMember(db, org, id, member.id, solution) : extension?.issue?.(target, id),
+    find(input: SignIn) {
+      if (!solution || provider?.(input.authProvider) !== solution) return
+      return extension?.find ? extension.find(input, solution) : findAccount(db, org, input, solution)
+    },
+    list: async (filters: Filters) => roster(db, org, filters,
+      tenant.ownedBy === member.id || await admin() ? undefined : member.id),
+  }
+}

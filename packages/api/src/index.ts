@@ -1,69 +1,124 @@
-import { createHash } from 'node:crypto'
-import { openStore } from './store.js'
-export type { Agent } from './store.js'
-
-function objectWith(value: unknown, keys: string[]): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) &&
-    Object.keys(value).every(k => keys.includes(k))
-}
+import { objectWith, headers, json, invalid, missing, allowed } from './responses.js'
+import { uuidPattern } from './credentials.js'
+import { parseFilters } from './roster.js'
+import type { SignIn } from './members.js'
+export { readCredits, readProfile, providerMap, issueForMember, findAccount, type Extension, type SignIn } from './members.js'
+import type { Resolve } from './auth.js'
+export { bindInstallation, parseOrganization, openOrganization, type Resolve } from './auth.js'
+export { connect, type Database, type Agent } from './store.js'
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(value)
 }
 
-function fingerprint(token: string) {
-  return createHash('sha256').update(token).digest('hex')
-}
-
-export function parseOrganization(input: unknown) {
-  if (!objectWith(input, ['organizationId', 'members']) || !validId(input.organizationId) ||
-      !Array.isArray(input.members) || !input.members.length) throw Error('Expected one organization')
-  const users = new Map<string, string>()
-  for (const member of input.members) {
-    if (!objectWith(member, ['userId', 'token']) || !validId(member.userId) ||
-        typeof member.token !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(member.token))
-      throw Error('Invalid member configuration')
-    const key = fingerprint(member.token)
-    if (users.has(key)) throw Error('Duplicate credential')
-    users.set(key, member.userId)
-  }
-  return { organizationId: input.organizationId, users }
-}
-
-export type Scope = { organizationId: string; userId: string; store: ReturnType<typeof openStore> }
-export type Resolve = (credential: string) => Scope | undefined
-
-export function openOrganization(config: ReturnType<typeof parseOrganization>, directory: string) {
-  const { organizationId, users } = config
-  const store = openStore(directory, organizationId)
-  const resolve: Resolve = credential => {
-    const userId = users.get(credential)
-    return userId ? { organizationId, userId, store } : undefined
-  }
-  return { resolve, close: store.close }
-}
-
-const headers = { 'Cache-Control': 'private, no-store' }
-const json = (body: unknown, status = 200) => Response.json(body, { status, headers })
-const invalid = () => json({ error: 'invalid-request' }, 400)
-const missing = () => json({ error: 'not-found' }, 404)
-
-function allowed(methods: string) {
-  return new Response(null, { status: 405, headers: { ...headers, Allow: methods } })
-}
-
 export function createApi(resolve: Resolve) {
   return async (request: Request) => {
-    const token = /^Bearer ([A-Za-z0-9_-]{32,128})$/i.exec(request.headers.get('authorization') ?? '')
-    const principal = token && resolve(fingerprint(token[1]))
-    if (!principal) return json({ error: 'unauthorized' }, 401)
-    const { organizationId, userId, store } = principal
+    const token = /^Bearer ([A-Za-z0-9_-]{32,180})$/i.exec(request.headers.get('authorization') ?? '')
     const { pathname, searchParams: params } = new URL(request.url)
-    const method = request.method
     const path = pathname.replace(/\/$/, '')
-    if (path === '/api/v1/me') {
+    const identity = path === '/api/v1/me'
+    const principal = token && (!identity || token[1].startsWith('wu_')) && await resolve(token[1])
+    if (!principal) return json({ error: 'unauthorized', message: 'A valid API key is required.' }, 401)
+    const { organizationId, userId, store } = principal
+    const method = request.method
+    if (path === '/api/published') {
+      if (principal.credential !== 'organization-key') return json({ error: 'unauthorized' }, 401)
+      if (method !== 'GET') return allowed('GET')
+      if (params.has('organization') || params.has('member')) return missing()
+      if (!params.has('q') && !params.has('page') && params.get('count') !== '1')
+        return json({ error: 'not-implemented' }, 501)
+      const offset = (Number(params.get('page') ?? 1) - 1) * Number(params.get('pageSize') ?? 25)
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483647) return invalid()
+      return json(await principal.library(params))
+    }
+    if (identity) {
       if (params.size) return invalid()
       return method === 'GET' ? json({ organizationId, userId }) : allowed('GET')
+    }
+    const secretRoute = /^\/api\/v1\/me\/secrets\/([a-z0-9-]+)$/.exec(path)
+    if (secretRoute) {
+      if (principal.credential !== 'user-key') return missing()
+      if (method !== 'GET') return allowed('GET')
+      if (params.size) return invalid()
+      const status = await principal.connectionStatus(secretRoute[1])
+      return status ? json(status) : missing()
+    }
+    const { members } = principal
+    if (path === '/api/v1/me/idea-searches') {
+      if (method !== 'GET') return allowed('GET')
+      return json(await principal.searches(params))
+    }
+    if (path === '/api/v1/works') {
+      if (method !== 'GET') return allowed('GET')
+      const page = await principal.works(params)
+      return typeof page === 'string' ? json({ error: page }, 400) : json(page)
+    }
+    const work = /^\/api\/v1\/works\/([^/]+)(?:\/(?:article|(chapters)(?:\/([^/]+))?|(memory)(?:\/brief\/([^/]+))?))?$/.exec(path)
+    if (work) {
+      if (params.size || !uuidPattern.test(work[1])) return invalid()
+      return principal.draft(request, work[1], !!work[4], work[5], !!work[2], work[3])
+    }
+    const chat = /^\/api\/v1\/organizations\/([^/]+)\/members\/([^/]+)\/(chats|chat-settings)(?:\/([^/]+))?$/.exec(path)
+    if (chat) {
+      if (!uuidPattern.test(chat[1]) || !uuidPattern.test(chat[2])) return missing()
+      const handle = await members.chats(chat[1],chat[2],principal.credential === 'organization-key')
+      return handle ? handle(request,chat[3],chat[4]) : missing()
+    }
+    const account = /^\/api\/v1\/organizations\/([^/]+)\/(?:credits|members\/([^/]+)\/profile)$/.exec(path)
+    if (account) {
+      if (method !== 'GET') return allowed('GET')
+      const [, org, id] = account
+      if (!uuidPattern.test(org) || id && !uuidPattern.test(id)) return missing()
+      const application = principal.credential === 'organization-key'
+      const result = id ? await members.profile(org, id, application) : await members.credits(org, application)
+      return result ? json(result) : missing()
+    }
+    if (path === '/api/v1/me/members') {
+      if (method !== 'GET') return allowed('GET')
+      const filters = parseFilters(params)
+      if (typeof filters === 'string') return json({ error: filters }, 400)
+      return json(await members.list(filters))
+    }
+    const keyRoute = /^\/api\/v1\/users\/([^/]+)\/api-key$/.exec(path)
+    if (keyRoute || path === '/api/v1/members') {
+      if (params.size) return invalid()
+      if (keyRoute && method === 'GET') {
+        if (keyRoute[1] !== userId) return missing()
+        return json({ userId, key: await members.status() })
+      }
+      if (method !== 'POST') return allowed(keyRoute ? 'GET, POST' : 'POST')
+      if (principal.credential !== 'organization-key') return json({ error: 'insufficient-scope' }, 403)
+      if (!await members.admin()) return json({ error: 'forbidden' }, 403)
+      const badBody = () => json({ error: 'invalid-body' }, 400)
+      if (keyRoute) {
+        const target = keyRoute[1]
+        if (!uuidPattern.test(target)) return missing()
+        const raw = await request.text()
+        let body: unknown = {}
+        try { if (raw) body = JSON.parse(raw) } catch { return badBody() }
+        if (!objectWith(body, ['organizationId'])) return badBody()
+        const org = body.organizationId === undefined ? organizationId : body.organizationId
+        if (typeof org !== 'string' || !uuidPattern.test(org)) return badBody()
+        const issued = await members.issue(org, target)
+        return issued ? json(issued, issued.created ? 201 : 200) : missing()
+      }
+      const body: unknown = await request.json().catch(() => null)
+      const fields = ['externalId', 'authProvider', 'email', 'firstName', 'lastName', 'displayName']
+      if (!objectWith(body, fields)) return badBody()
+      const input: Record<string, string> = {}
+      for (const [name, value] of Object.entries(body)) {
+        const max = name === 'email' ? 320 : name === 'authProvider' ? 300 : 200
+        if (typeof value !== 'string' || value.trim().length > max) return badBody()
+        if (value.trim()) input[name] = value.trim()
+      }
+      if (!input.externalId || !input.authProvider || !input.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.email))
+        return badBody()
+      const lookup = members.find(input as SignIn)
+      if (!lookup) return missing()
+      const candidate = await lookup
+      if (!candidate) return json({ error: 'invitation-required' }, 403)
+      const account = await candidate.accept()
+      return account ? json(account, account.isNew ? 201 : 200) : json({ error: 'account-unavailable' }, 403)
     }
     const route = /^\/api\/v1\/me\/agents(?:\/([a-z0-9-]+))?$/.exec(path)
     if (!route) return missing()
@@ -77,15 +132,15 @@ export function createApi(resolve: Resolve) {
       const query = params.get('q')?.trim() ?? ''
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || query.length > 200 ||
           (after && !validId(after))) return invalid()
-      return json(store.list(userId, after, limit, query))
+      return json(await store.list(after, limit, query))
     }
     if (params.size) return invalid()
     if (id && method === 'GET') {
-      const agent = store.get(userId, id)
+      const agent = await store.get(id)
       return agent ? json({ agent }) : missing()
     }
     if (id && method === 'DELETE')
-      return store.remove(userId, id) ? new Response(null, { status: 204, headers }) : missing()
+      return await store.remove(id) ? new Response(null, { status: 204, headers }) : missing()
     if (id ? method !== 'PUT' : method !== 'POST')
       return allowed(id ? 'GET, PUT, DELETE' : 'GET, POST')
 
@@ -97,21 +152,26 @@ export function createApi(resolve: Resolve) {
       return invalid()
     if (!id) {
       if (!name) return invalid()
-      return json({ agent: store.add(userId, { name: name.trim(), instructions: instructions ?? '' }) }, 201)
+      return json({ agent: await store.add({ name: name.trim(), instructions: instructions ?? '' }) }, 201)
     }
-    const agent = store.update(userId, id, { name: name?.trim(), instructions })
+    const agent = await store.update(id, { name: name?.trim(), instructions })
     return agent ? json({ agent }) : missing()
   }
 }
 
 // Load credentials only on the server, never at build time.
-export function host(start: () => Resolve) {
-  let api: ReturnType<typeof createApi> | undefined
+export function host(start: () => Resolve | Promise<Resolve>) {
+  let ready: Promise<ReturnType<typeof createApi>> | undefined
   return async (request: Request) => {
     try {
-      api ??= createApi(start())
+      ready ??= Promise.resolve(start()).then(createApi).catch(error => {
+        ready = undefined
+        throw error
+      })
+      const api = await ready
       return await api(request)
-    } catch {
+    } catch (error) {
+      if ((error as { code?: number })?.code === 412) return json({ error: 'conflict' }, 409)
       return json({ error: 'service-unavailable' }, 503)
     }
   }

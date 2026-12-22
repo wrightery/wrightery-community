@@ -1,42 +1,44 @@
 # Wrightery Community Edition
 
-Wrightery is an AI agent platform for teams. This initial TypeScript API runs in Next.js and serves one organization per installation. Each member manages a private set of agents. The current milestone covers identity and agent records. It does not run models or tasks.
+Wrightery is an AI agent platform for teams. This development preview serves one organization per installation. It supports session identity, member access and private agent drafts. Agent execution is still under development.
 
-## Run locally
+## Local startup
 
-Use Node.js 24.16+ and pnpm 10.30.3. The server listens on loopback. In one shell, generate a local credential, install the locked dependencies and run the tests.
+Use Node.js 24.16+ and pnpm 10.30.3. For a fresh checkout, copy [.env.development.local.example](.env.development.local.example) to `.env.development.local` and fill in the settings below. Keep this file private. Set `WRIGHTERY_DEV_SETTINGS` to a trusted local environment file if the six database and encryption settings are maintained separately. The launcher reads only those fields from that file.
 
-```sh
-export TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
-export WRIGHTERY_ORGANIZATION="{\"organizationId\":\"example\",\"members\":[{\"userId\":\"alice\",\"token\":\"$TOKEN\"}]}"
-pnpm install --frozen-lockfile
-pnpm test
-pnpm dev
-```
+Run `./run-dev.sh` or `pnpm dev`. Both bind to loopback. Check the [running build](http://127.0.0.1:3101/api/version). The version endpoint works before database setup. An explicit `--port` or `-p` wins over process `PORT`, then file `PORT`, then 3101. Running `PORT=3200 ./run-dev.sh` leaves the file unchanged. An occupied port never authorizes stopping another process.
 
-Open [the local API](http://127.0.0.1:3101/api/v1/me) with an HTTP client and send the generated token as a Bearer credential. A browser without the header receives 401. To try it from another terminal, keep the same environment available to the client.
+Use [.env.production.container.example](.env.production.container.example) as a template for production injection. The dev launcher never loads the production template. Keep live secrets out of git. `ORGANIZATION_IDS_FOR_PUBLISH` is the comma-separated set of organizations allowed to list public cards on their registered domains. An empty setting grants no publication rights.
 
-| Path | Operation |
+## Server configuration
+
+Use Node.js 24.16+ and pnpm 10.30.3. Run `pnpm install --frozen-lockfile` and `pnpm test`. Supply settings through the server environment. Keep credentials out of source control and browser bundles.
+
+| Setting | Value |
 |---|---|
-| `GET /api/v1/me` | Return the authenticated organization and user IDs |
-| `GET /api/v1/me/agents` | List your agents with optional `q`, `limit` (1–100) and `after` cursor |
-| `POST /api/v1/me/agents` | Create an agent with a name and optional instructions |
-| `GET /api/v1/me/agents/{id}` | Read your agent |
-| `PUT /api/v1/me/agents/{id}` | Update the supplied name or instructions |
-| `DELETE /api/v1/me/agents/{id}` | Delete your agent and return 204 |
+| `WRIGHTERY_PROFILE` | `development` on localhost, `production` only on the production deployment |
+| `DATABASE_URI`, `DATABASE_KEY`, `DATABASE_ID` | Remote Azure Cosmos DB endpoint, key and database name. Account names end in `-dev` or `-prod` to match the profile |
+| `DATABASE_CONTAINER_ID_FOR_DATA`, `DATABASE_CONTAINER_ID_FOR_SETTINGS` | Separate containers, each partitioned by `/partitionKey` |
+| `ENCRYPTION_KEY` | Base64 encoded 32-byte key for the environment's encrypted API key records |
+| `WRIGHTERY_ORGANIZATION` | One lowercase organization UUID encoded as a JSON string, including the double quotes |
+| `WRIGHTERY_AUTH_PROVIDERS` | Optional JSON object mapping each exact `clerk:<app>:<issuer>` provider to its `<app>` value. All entries must name one application. Omit to disable application sign-in |
+| `CLERK_JWT_KEY`, `CLERK_ISSUER`, `CLERK_AUTHORIZED_PARTIES` | Clerk public PEM, exact issuer and comma-separated frontend origins for the session endpoint |
 
-Example creation body
+This preview requires an existing organization, member and API key in the remote database. On a dedicated installation, run `pnpm build:api` and then `node setup.mjs` with the settings exported. Setup creates a permanent singleton in the settings container. All replicas must share these containers. A different organization or missing binding fails closed. Keep the development and production accounts separate.
 
-```json
-{"name":"Editor","instructions":"Review a draft for clarity."}
-```
+Run `pnpm dev`. [Session identity](http://127.0.0.1:3101/api/me) accepts a Clerk session bearer or session cookie and returns the Clerk subject. [Platform identity](http://127.0.0.1:3101/api/v1/me) requires a user API key as a Bearer credential and returns the organization and member IDs.
 
-Keep credentials on the server. Use unique random tokens for local development. The first request binds the SQLite database in `.data` (or `WRIGHTERY_DATA_DIR`) to the configured organization. A different organization cannot reopen that database. Missing or invalid installation settings return 503. Use persistent local disk. This prototype uses static development credentials and synchronous SQLite and is intended for local evaluation.
+An application server verifies the sign-in and email, then calls `POST /api/v1/members` with its Admin organization key and `{ externalId, authProvider, email }`. This resolves an existing member or claims an invitation for this application. An uninvited person gets 403. Call `POST /api/v1/users/{userId}/api-key` with the same server credential to create or reuse a member key. Keep that key on the server. Use it for `GET /api/v1/me/members` and the member's own `GET /api/v1/users/{userId}/api-key` status check. The read-only connection check at `GET /api/v1/me/secrets/openai` accepts only a user key and returns configuration status. It makes no model request.
 
-## Develop the shared API
+| Agent operation | Path |
+|---|---|
+| List with optional `q`, `limit`, `after` or create with `name` and optional `instructions` | GET or POST `/api/v1/me/agents` |
+| Read, update supplied fields or delete | GET, PUT or DELETE `/api/v1/me/agents/{id}` |
 
-`packages/api` owns the handlers, request validation, storage and reusable contract tests. The Next.js route supplies the single organization. Use `pnpm typecheck`, `pnpm build` and `pnpm start` to check the production build. Restart the dev command after changing the shared package.
+Drafts use the user key owner or the organization key creator. Each operation checks the current actor. There is no local persistence or fallback.
 
-## Package the server API
+## Verify and package
 
-Run `pnpm pack:api` from this repository to build the [shared npm package](packages/api/README.md) and create a versioned archive. This command performs no publication. A separate Node.js project can install the archive with `npm install ./wrightery-api-0.2.0.tgz`. Keep the web host thin and implement shared operations and their contract checks in the package.
+Run `pnpm typecheck` and `pnpm build`. With development database settings exported, run `TEST_REMOTE=1 pnpm test` to exercise drafts, invitation claims, role checks and roster paging in isolated development partitions. Test credentials are synthetic. The suite removes its test rows on completion.
+
+Run `pnpm pack:api` to build the [shared API](packages/api/README.md) and create a local archive without publishing.

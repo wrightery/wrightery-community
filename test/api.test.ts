@@ -1,31 +1,73 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import { parseOrganization, openOrganization, createApi } from '@wrightery/api'
-import { checkApi, member, client } from '@wrightery/api/testing'
+import { randomUUID } from 'node:crypto'
+import { bindInstallation, createApi, openOrganization, parseOrganization, type Database } from '@wrightery/api'
+import { fixture, client, checkApi, remoteFixture } from '@wrightery/api/testing'
 
-test('one installation, private agent CRUD and durable organization binding', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'community-'))
-  t.after(() => rmSync(directory, { recursive: true }))
-  const members = [member('alice'), member('bob')]
-  const config = { organizationId: 'studio-example', members }
-  const org = () => openOrganization(parseOrganization(config), directory)
-  assert.throws(() => parseOrganization([config]))
-  assert.throws(() => parseOrganization({ ...config, members: [members[0], members[0]] }))
-  assert.throws(() => parseOrganization({ ...config, organizations: [] }))
-  const first = org()
-  try {
-    await checkApi(createApi(first.resolve), config.organizationId, members[0], members[1])
-  } finally { first.close() }
+test('a concurrent setup and a restart cannot rebind Community', async () => {
+  const id = randomUUID()
+  for (const invalid of [[id], { organizationId: id }, '', '00000000-0000-0000-0000-000000000000'])
+    assert.throws(() => parseOrganization(invalid))
+  let resource: unknown
+  const db = { settings: {
+    item: () => ({ read: async () => ({ resource }) }),
+    items: { async create(row: unknown) {
+      if (resource) throw { code: 409 }
+      resource = row
+    } },
+  } } as unknown as Database
+  await assert.rejects(bindInstallation(id, db))
+  const results = await Promise.allSettled([bindInstallation(id, db, true), bindInstallation(randomUUID(), db, true)])
+  assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected'])
+  await bindInstallation(id, db)
+  await assert.rejects(bindInstallation(randomUUID(), db), /already bound/)
+})
 
-  assert.throws(() => openOrganization({ ...parseOrganization(config), organizationId: 'other' },
-    directory), /already bound/)
-  const restarted = org()
-  try {
-    const call = client(createApi(restarted.resolve), members[0].token)
-    const { agents } = await (await call('/agents')).json()
-    assert.deepEqual(agents.map((a: { name: string }) => a.name), ['Illustrator'])
-  } finally { restarted.close() }
+test('check current keys, organization and actor for every request', async () => {
+  const f = fixture()
+  const api = createApi(openOrganization(f.organizationId, f.db))
+  const [alice] = f.members
+  const call = client(api, alice.token)
+  assert.deepEqual(await (await call()).json(), { userId: alice.userId, organizationId: f.organizationId })
+  const org = client(api, f.orgKey.token)
+  assert.equal((await org()).status, 401)
+  assert.equal((await org('/agents', 'POST', { solutionId: 'fake' })).status, 400)
+  assert.equal((await client(api, alice.token.replace(f.organizationId, randomUUID()))()).status, 401)
+  assert.equal((await client(api, alice.token.slice(0,-1) + (alice.token.endsWith('a') ? 'b' : 'a'))()).status, 401)
+  const current = client(api, f.issue(alice.userId).token)
+  assert.equal((await call()).status, 401)
+  const row = f.rows.get(alice.userId)!
+  for (const flag of ['pending', 'garbageBinAt']) {
+    row[flag] = true
+    assert.equal((await current()).status, 401)
+    assert.equal((await org('/agents')).status, 401)
+    delete row[flag]
+  }
+  const tenant = f.rows.get(f.organizationId)!
+  for (const record of [row, tenant]) {
+    // Status codes are numbers: none or positive is usable; 0 and negative are not. Words are never read.
+    for (const status of [1, 2, null]) {
+      record.status = status
+      assert.equal((await current()).status, 200, `status ${JSON.stringify(status)}`)
+    }
+    for (const status of [0, -1, -2, 1.5, '1', 'active', 'released', 'disabled', '', true]) {
+      record.status = status
+      assert.equal((await current()).status, 401, `status ${JSON.stringify(status)}`)
+    }
+    delete record.status
+  }
+  row.organizationId = randomUUID()
+  assert.equal((await current()).status, 401)
+  row.organizationId = f.organizationId
+  f.rows.delete(f.organizationId)
+  assert.equal((await current()).status, 401)
+})
+
+test('remote draft CRUD, member isolation and restart', { skip: !process.env.TEST_REMOTE }, async t => {
+  const f = remoteFixture()
+  t.after(f.cleanup)
+  const start = () => createApi(openOrganization(f.organizationId, f.db))
+  await checkApi(start(), f.organizationId, f.members[0], f.members[1])
+  const list = await client(start(), f.members[0].token)('/agents')
+  assert.equal((await list.json()).agents[0].name, 'Illustrator')
 })

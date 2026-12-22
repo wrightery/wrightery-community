@@ -1,0 +1,69 @@
+import { works, draft, ideaSearches } from './works.js'
+import { library } from './library.js'
+import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
+import { access, providerMap, type Extension } from './members.js'
+import { agentStore, type Database } from './store.js'
+
+const userKey = new RegExp(`^wu_(${uuid})_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
+const orgKey = new RegExp(`^wo_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
+const platform = '00000000-0000-0000-0000-000000000000'
+const binding = 'community-installation'
+
+export function parseOrganization(input: unknown) {
+  if (typeof input !== 'string' || !uuidPattern.test(input) || input === platform)
+    throw Error('Expected one organization UUID')
+  return input
+}
+
+export type Origin = (organizationId: string, provider?: string) => string | undefined
+export function openOrganization(input: unknown, db: Database, origin?: Origin, extension?: Extension) {
+  const organizationId = parseOrganization(input)
+  return async (token: string) => {
+    const user = userKey.exec(token)
+    const org = orgKey.exec(token)
+    if ((user ?? org)?.[1] !== organizationId) return
+    const id = user ? 'user-api-key-' + user[2] : 'organization-api-key'
+    const { resource: key } = await db.settings.item(id, organizationId).read<Key & RecordHeader>()
+    if (!active(key, organizationId, id) || key.entityType !== 'Bearer' ||
+        key.entityName !== (user ? 'UserApiKey' : 'OrganizationApiKey') ||
+        (user && key.userId !== user[2])) return
+    const userId = user ? user[2] : key.createdBy
+    if (!userId || !uuidPattern.test(userId) ||
+        !matches(key, user ? user[3] : org![2], user ? user[4] : org![3], db.encryptionKey)) return
+    const [{ resource: tenant }, { resource: member }] = await Promise.all(
+      [organizationId, userId].map(id => db.data.item(id, organizationId).read<RecordHeader>()))
+    if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization' ||
+        !active(member, organizationId, userId) || !isUser(member)) return
+    const solutionId = origin?.(organizationId, user ? member.authProvider ?? '' : undefined)
+    return { organizationId, userId, credential: user ? 'user-key' : 'organization-key',
+      searches: ideaSearches(db, organizationId, userId),
+      works: works(db, organizationId, userId, solutionId),
+      draft: draft(db, organizationId, userId, solutionId),
+      library: library(db, organizationId),
+      connectionStatus: connectionStatus(db, organizationId, userId),
+      members: access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value)),
+      store: agentStore(db.data, organizationId, userId, solutionId) }
+  }
+}
+export type Resolve = ReturnType<typeof openOrganization>
+
+// Competing replicas can only create the same singleton. Never overwrite it.
+export async function bindInstallation(input: unknown, db: Database, setup = false, providers?: unknown) {
+  const organizationId = parseOrganization(input)
+  const item = db.settings.item(binding, platform)
+  const read = async () => (await item.read<{ organizationId: string; entityName: string }>()).resource
+  let row = await read()
+  if (!row && setup) {
+    try {
+      await db.settings.items.create({ id: binding, partitionKey: platform, entityName: 'Installation', organizationId })
+    } catch (error) {
+      if ((error as { code?: number }).code !== 409) throw error
+    }
+    row = await read()
+  }
+  if (row?.entityName !== 'Installation' || row.organizationId !== organizationId)
+    throw Error('Installation already bound')
+  const trusted = providerMap(providers)
+  return openOrganization(organizationId, db, (_, provider) => provider === undefined
+    ? trusted.values().next().value : trusted.get(provider))
+}

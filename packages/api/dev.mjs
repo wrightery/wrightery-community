@@ -1,0 +1,50 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
+import { execve } from 'node:process'
+
+export function developmentPort(fallback, configured, args) {
+  let port = configured ?? fallback
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--') continue
+    if (arg === '-p' || arg === '--port') port = args[++i]
+    else if (arg.startsWith('--port=')) port = arg.slice(7)
+    else throw Error('Expected -p PORT or --port PORT')
+  }
+  if (!/^[1-9]\d{0,4}$/.test(port ?? '') || Number(port) > 65535) throw Error('Invalid development port')
+  return port
+}
+
+export function developmentEnv(env, local, read = path => parseEnv(readFileSync(path, 'utf8'))) {
+  const settings = { ...local, ...env }
+  if (settings.NODE_ENV && settings.NODE_ENV !== 'development' ||
+      settings.WRIGHTERY_PROFILE && settings.WRIGHTERY_PROFILE !== 'development')
+    throw Error('Development profile required')
+  const source = settings.WRIGHTERY_DEV_SETTINGS
+  if (source) {
+    // Only import remote adapter settings. Never inherit another service's ports or application identities.
+    const remote = read(source)
+    for (const name of ['DATABASE_URI', 'DATABASE_KEY', 'DATABASE_ID', 'DATABASE_CONTAINER_ID_FOR_DATA',
+      'DATABASE_CONTAINER_ID_FOR_SETTINGS', 'ENCRYPTION_KEY']) {
+      if (remote[name] && !settings[name]) settings[name] = remote[name]
+    }
+  }
+  if (settings.DATABASE_URI && !/^https:\/\/[a-z0-9-]+-dev\.documents\.azure\.com(?::443)?\/?$/.test(settings.DATABASE_URI))
+    throw Error('Expected a remote development database')
+  return { ...settings, NODE_ENV: 'development', WRIGHTERY_PROFILE: 'development' }
+}
+
+if (import.meta.main) {
+  const file = '.env.development.local'
+  const env = developmentEnv(process.env, existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {})
+  const port = developmentPort(process.argv[2], env.PORT, process.argv.slice(4))
+  const require = createRequire(pathToFileURL(resolve('package.json')))
+  const next = require.resolve('next/dist/bin/next')
+  if (!env.DATABASE_URI || !env[process.argv[3]])
+    console.warn('Missing database or organization configuration. Protected requests will be refused.')
+  execve(process.execPath, [process.execPath, next, 'dev', '--hostname', '127.0.0.1', '--port', port],
+    { ...env, PORT: port })
+}

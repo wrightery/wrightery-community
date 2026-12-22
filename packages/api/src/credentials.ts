@@ -1,0 +1,94 @@
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { Database } from './store.js'
+
+export const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+export const uuidPattern = new RegExp(`^${uuid}$`)
+export type Key = { keyId: string; createdBy?: string; userId?: string
+  secretEncrypted: { version: number; iv: string; tag: string; cipher: string } }
+function decrypt(row: Key, key: Buffer) {
+  const field = row.secretEncrypted
+  if (field.version !== 1) throw Error('Unsupported key format')
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(field.iv, 'base64'), { authTagLength: 16 })
+  decipher.setAuthTag(Buffer.from(field.tag, 'base64'))
+  return Buffer.concat([decipher.update(field.cipher, 'base64'), decipher.final()]).toString()
+}
+
+export function matches(row: Key, keyId: string, secret: string, key: Buffer) {
+  const expected = Buffer.from(row.keyId + '_' + decrypt(row, key))
+  const supplied = Buffer.from(keyId + '_' + secret)
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
+export type RecordHeader = { id: string; partitionKey: string; organizationId: string; entityName: string
+  entityType?: string; pending?: boolean; status?: unknown; authProvider?: string; ownedBy?: string; roleIds?: string[]; isRootAdmin?: boolean }
+// Status is a numeric code: 1 active, -1 disabled; a record without status is active. A positive
+// code can be used; any other value is refused.
+export const ACTIVE = 1
+export const DISABLED = -1
+export function usable(status: unknown) {
+  return status === undefined || status === null || Number.isInteger(status) && (status as number) > 0
+}
+export function active(row: RecordHeader | undefined, org: string, id: string): row is RecordHeader {
+  return !!row && row.id === id && row.organizationId === org && row.partitionKey === org &&
+    !row.pending && !('garbageBinAt' in row) && usable(row.status)
+}
+
+type Stored = RecordHeader & Key & { createdAt: string; lastUsedAt?: string }
+export function isUser(row: RecordHeader) {
+  return row.entityName === 'User' || row.entityName === 'Member' && row.entityType === 'User'
+}
+
+export function memberKeys(db: Database, organizationId: string, userId: string) {
+  const id = 'user-api-key-' + userId
+  async function read(): Promise<Stored | undefined> {
+    const { resource } = await db.settings.item(id, organizationId).read<Stored>()
+    if (resource && (!active(resource, organizationId, id) || resource.entityName !== 'UserApiKey' ||
+        resource.entityType !== 'Bearer' || resource.userId !== userId || !uuidPattern.test(resource.keyId)))
+      throw Error('Invalid key record')
+    return resource
+  }
+  const status = (row?: Stored) => row ? { exists: true, createdAt: row.createdAt,
+    createdBy: row.createdBy, lastUsedAt: row.lastUsedAt } : { exists: false }
+  async function issue(createdBy: string, solutionId?: string) {
+    let row = await read()
+    let created = false
+    if (!row) {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', db.encryptionKey, iv)
+      const encrypted = Buffer.concat([cipher.update(randomBytes(24).toString('hex')), cipher.final()])
+      const now = new Date().toISOString()
+      const candidate = { id, partitionKey: organizationId, organizationId, entityName: 'UserApiKey',
+        entityType: 'Bearer', userId, createdBy, updatedBy: createdBy, ownedBy: createdBy, ownedAt: now,
+        createdAt: now, updatedAt: now, solutionId, keyId: randomUUID(),
+        secretEncrypted: { version: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'),
+          cipher: encrypted.toString('base64') } }
+      try {
+        await db.settings.items.create(candidate)
+        row = candidate
+        created = true
+      } catch (error) {
+        if ((error as { code?: number }).code !== 409) throw error
+        row = await read()
+        if (!row) throw Error('Concurrent change')
+      }
+    }
+    const secret = decrypt(row, db.encryptionKey)
+    if (!/^[0-9a-f]{48}$/.test(secret)) throw Error('Invalid key')
+    return { userId, created, key: status(row), token: `wu_${organizationId}_${userId}_${row.keyId}_${secret}` }
+  }
+  return { status: async () => status(await read()), issue }
+}
+
+// Only registered settings are visible. Never pass a client-supplied database path to Cosmos.
+const connections = new Map([['openai', { prefix: 'setting-user-openai-', type: 'UserOpenAI' }]])
+export function connectionStatus(db: Database, org: string, userId: string) {
+  return async (kind: string) => {
+    const spec = connections.get(kind)
+    if (!spec) return
+    const id = spec.prefix + userId
+    const { resource } = await db.settings.item(id, org).read<RecordHeader & { apiKeyEncrypted?: unknown }>()
+    if (resource && (!active(resource, org, id) || resource.entityName !== 'Setting' ||
+        resource.entityType !== spec.type)) throw Error('Invalid connection')
+    return { configured: !!resource?.apiKeyEncrypted, canReveal: false }
+  }
+}

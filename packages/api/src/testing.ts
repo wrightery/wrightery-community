@@ -1,15 +1,52 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { connect, type Database } from './store.js'
 
-export function member(userId: string) {
-  return { userId, token: randomBytes(32).toString('hex') }
+// Synthetic identity and key responses only. Agent CRUD integration tests use real development Cosmos.
+export function fixture(organizationId = randomUUID(), firstId = randomUUID(), encryptionKey: Buffer = randomBytes(32)) {
+  const rows = new Map<string, Record<string, unknown>>()
+  function put(id: string, entityName: string, fields = {}) {
+    rows.set(id, { id, organizationId, partitionKey: organizationId, entityName, ...fields })
+  }
+  function issue(userId: string, organization = false) {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', encryptionKey, iv)
+    const secret = randomBytes(24).toString('hex')
+    const encrypted = Buffer.concat([cipher.update(secret), cipher.final()])
+    const secretEncrypted = { version: 1, iv: iv.toString('base64'), cipher: encrypted.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64') }
+    const keyId = randomUUID()
+    const fields = { keyId, secretEncrypted, entityType: 'Bearer' }
+    if (organization) put('organization-api-key', 'OrganizationApiKey', { ...fields, createdBy: userId })
+    else put('user-api-key-' + userId, 'UserApiKey', { ...fields, userId })
+    const prefix = organization ? 'wo_' + organizationId : 'wu_' + organizationId + '_' + userId
+    return { userId, token: prefix + '_' + keyId + '_' + secret }
+  }
+  put(organizationId, 'Organization')
+  const members = [firstId, randomUUID()].map(id => {
+    put(id, 'Member', { entityType: 'User' })
+    return issue(id)
+  })
+  const orgKey = issue(firstId, true)
+  const item = (id: string, partition: string) => ({
+    read: async () => ({ resource: partition === organizationId ? rows.get(id) : undefined }),
+  })
+  const items = { async create(row: Record<string, unknown> & { id: string }) {
+    assert.equal(row.partitionKey, organizationId)
+    if (rows.has(row.id)) throw { code: 409 }
+    rows.set(row.id, row)
+  } }
+  const db = { encryptionKey, data: { item }, settings: { item, items } } as unknown as Database
+  return { organizationId, members, orgKey, rows, issue, db }
 }
+
+type Member = { userId: string; token: string }
 
 type Handler = (req: Request) => Promise<Response>
 
 export function client(api: Handler, token: string) {
   return (path = '', method = 'GET', body?: unknown) => api(new Request(
-    'http://localhost/api/v1/me' + path, {
+    'http://localhost/api/v1' + (path.startsWith('/v1/') ? path.slice(3) : '/me' + path), {
       method,
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -17,13 +54,13 @@ export function client(api: Handler, token: string) {
 }
 
 export async function checkApi(api: Handler, organizationId: string,
-  first: ReturnType<typeof member>, second: ReturnType<typeof member>) {
+  first: Member, second: Member) {
   const alice = client(api, first.token)
   const bob = client(api, second.token)
   const me = await alice()
   assert.deepEqual(await me.json(), { organizationId, userId: first.userId })
   assert.match(me.headers.get('cache-control')!, /no-store/)
-  assert.equal((await client(api, member('unknown').token)()).status, 401)
+  assert.equal((await client(api, 'invalid')()).status, 401)
   assert.equal((await alice('/agents?organizationId=other')).status, 400)
   assert.equal((await alice('/agents', 'POST', { name: 'Ignored', organizationId: 'other' })).status, 400)
   assert.equal((await alice('/agents', 'POST', { name: '  ' })).status, 400)
@@ -53,4 +90,24 @@ export async function checkApi(api: Handler, organizationId: string,
   assert.equal((await (await alice('/agents?q=writer')).json()).agents.length, 1)
   assert.equal((await alice(path, 'DELETE')).status, 204)
   assert.equal((await alice(path)).status, 404)
+}
+
+// Use a fresh partition and synthetic identity responses. No real account or key is provisioned.
+export function remoteFixture(firstId = randomUUID(), encryptionKey?: Buffer) {
+  if (process.env.WRIGHTERY_PROFILE !== 'development') throw Error('Development only')
+  const live = connect({ ...process.env, ENCRYPTION_KEY: randomBytes(32).toString('base64') })
+  const f = fixture(randomUUID(), firstId, encryptionKey)
+  const { data } = live
+  const db = { ...f.db, data: {
+    items: data.items,
+    item: (id: string, partition: string) => f.rows.has(id)
+      ? f.db.data.item(id, partition) : data.item(id, partition),
+  } } as Database
+  const cleanup = async () => {
+    const { resources } = await data.items.query<string>(
+      "SELECT VALUE c.id FROM c WHERE c.entityName = 'MemberAgentDraft'",
+      { partitionKey: f.organizationId }).fetchAll()
+    for (const id of resources) await data.item(id, f.organizationId).delete()
+  }
+  return { ...f, db, cleanup }
 }

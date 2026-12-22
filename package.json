@@ -8,11 +8,11 @@
     "node": ">=24.16.0"
   },
   "scripts": {
-    "dev": "pnpm build:api && next dev --hostname 127.0.0.1 --port 3101",
+    "dev": "bash run-dev.sh",
     "build": "pnpm build:api && next build --webpack",
-    "start": "next start --hostname 127.0.0.1 --port 3101",
+    "start": "next start --hostname 127.0.0.1 --port \"${PORT:-3101}\"",
     "typecheck": "pnpm build:api && tsc --noEmit",
-    "test": "pnpm build:api && node --test test/*.test.ts",
+    "test": "pnpm build:api && node --test test/*.test.ts test/*.test.mjs",
     "build:api": "tsc -p packages/api/tsconfig.json",
     "pack:api": "pnpm build:api && npm pack ./packages/api --ignore-scripts"
   },

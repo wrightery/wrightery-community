@@ -11,3 +11,5 @@ next-env.d.ts
 dist/
 
 /wrightery-api-*.tgz
+!.env.development.local.example
+!.env.production.container.example
