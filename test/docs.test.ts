@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { loadLibrary } from '@wrightery/docs'
+import { loadLibrary, type SectionSpec } from '@wrightery/docs'
 
 const languages = [{ code: 'en', label: 'English' }, { code: 'zh-CN', label: '中文' }]
 
@@ -67,6 +67,10 @@ test('rendering resolves links per language and refuses unsafe markup', async ()
   assert.equal(fallback.contentLang, 'en')
   assert.ok(fallback.html.includes('href="/docs/zh-CN/first"'))
   assert.deepEqual(docs.translations(page).map(t => t.href), ['/docs/first', '/docs/zh-CN/first'])
+  // A translation's link to its own original switches language, and a language suffix names one.
+  const chinese = docs.page('zh-CN', 'first')!.html
+  assert.ok(chinese.includes('href="/docs/first">English</a>') && chinese.includes('href="/docs/zh-CN/first">中文</a>'))
+  assert.ok(docs.page('en', 'third')!.html.includes('href="/docs/zh-CN/first"'))
 })
 
 test('files are served only from inside the folder, and search covers every page', async () => {
@@ -85,10 +89,11 @@ test('files are served only from inside the folder, and search covers every page
 test('explicit sections set labels and addresses, and reserved addresses are refused', async () => {
   const docs = await loadLibrary({
     root: 'test/fixtures/docs', title: { en: 'Book', 'zh-CN': '书' }, languages,
-    sections: [{ title: { en: 'Part one', 'zh-CN': '第一部分' }, pages: [{ file: '01-first', slug: 'chapter-01', label: { en: '01 · First' } }, '03-third'] }],
+    sections: (): SectionSpec[] => [{ title: { en: 'Part one', 'zh-CN': '第一部分' }, pages: [{ file: 'index', label: { en: 'Contents', 'zh-CN': '目录' } },
+      { file: '01-first', slug: 'chapter-01', label: { en: '01 · First' } }, '03-third'] }],
   })
   assert.deepEqual(docs.nav('zh-CN').map(section => [section.title, section.items.map(item => item.label)]), [
-    [null, ['Home']], ['第一部分', ['01 · First', 'Third']],
+    [null, ['目录']], ['第一部分', ['01 · First', 'Third']],
   ])
   assert.equal(docs.href('en', 'chapter-01'), '/chapter-01')
   assert.equal(docs.find(['chapter-01'])?.page.file, '01-first')

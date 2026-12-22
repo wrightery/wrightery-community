@@ -10,6 +10,8 @@ import { DocsView } from './view.tsx'
 import type { DocsConfig, Page } from './types.ts'
 
 export type DocsOptions = {
+  /** Reread the Markdown on every request, even in production, so edits show on refresh. */
+  reload?: boolean
   /** Content shown above a page, such as a video. */
   before?: (page: Page) => ReactNode
   after?: (page: Page) => ReactNode
@@ -33,11 +35,11 @@ function mermaidScript() {
  *   `generateMetadata` and `export const dynamicParams = false`
  * - `app/docs/files/[...path]/route.ts`: `export const GET = docs.GET` for images, search and diagrams
  *
- * Production builds read the Markdown once. Development rereads it on every request.
+ * Production builds read the Markdown once, unless `reload` is set. Development rereads it on every request.
  */
 export function createDocs(config: DocsConfig, options: DocsOptions = {}) {
   let cached: ReturnType<typeof loadLibrary> | undefined
-  const library = () => process.env.NODE_ENV === 'production' ? (cached ??= loadLibrary(config)) : loadLibrary(config)
+  const library = () => process.env.NODE_ENV === 'production' && !options.reload ? (cached ??= loadLibrary(config)) : loadLibrary(config)
   async function lookup(params: PageProps['params']) {
     const lib = await library()
     const { slug = [] } = await params

@@ -17,8 +17,11 @@ export type DocsConfig = {
   basePath?: string
   /** The first language is the default. Other languages use files named `page.<code>.md`. */
   languages?: Language[]
-  /** Explicit navigation. Without it, every Markdown file under `root` is a page and every folder a section. */
-  sections?: SectionSpec[]
+  /**
+   * Explicit navigation. A function is called each time the library loads, so a list built from the
+   * files stays current. Without it, every Markdown file under `root` is a page and every folder a section.
+   */
+  sections?: SectionSpec[] | (() => SectionSpec[] | Promise<SectionSpec[]>)
   /** The home page file, without `.md`. Defaults to `index` or `README`. */
   home?: string
   /** Base URL that the page's file path is appended to for an "Edit this page" link. */

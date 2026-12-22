@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/docs",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Shared Wrightery document library: Markdown pages with navigation, search, contents and a Next.js page",

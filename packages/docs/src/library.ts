@@ -64,11 +64,13 @@ export async function loadLibrary(config: DocsConfig) {
   if (home) entries.push({ file: home, slug: '', section: 0 })
 
   if (config.sections) {
-    for (const spec of config.sections) {
+    const specs = typeof config.sections === 'function' ? await config.sections() : config.sections
+    for (const spec of specs) {
       const section = sections.push({ title: spec.title }) - 1
       for (const item of spec.pages) {
         const page: PageSpec = typeof item === 'string' ? { file: item } : item
-        if (page.file === home) continue
+        // Listing the home page only names it. It stays first.
+        if (page.file === home) { if (page.label) entries[0].label = page.label; continue }
         entries.push({ file: page.file, slug: page.slug ?? slugOf(page.file), label: page.label, section })
       }
     }
@@ -145,7 +147,12 @@ export async function loadLibrary(config: DocsConfig) {
         : !posix.extname(rel) || target.endsWith('/') ? [rel, posix.join(rel, 'index'), posix.join(rel, 'README')] : []
       for (const candidate of candidates) {
         const entry = bySource.get(candidate)
-        if (entry) return { href: href(lang, entry.slug, anchor) }
+        if (!entry) continue
+        // A link names a language with its suffix (`page.zh-CN.md`). A link from a translation to its own
+        // original switches to the default language. Any other link stays in the reader's language.
+        const named = others.find(code => rel.endsWith(`.${code}.md`))
+        const self = candidate === stripLanguage(source.slice(0, -3))
+        return { href: href(named ?? (self && lang !== defaultLanguage ? defaultLanguage : lang), entry.slug, anchor) }
       }
       const asset = assetUrl(rel)
       return asset ? { href: asset + (anchor ? '#' + anchor : '') } : null
