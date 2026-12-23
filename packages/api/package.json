@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -33,6 +33,7 @@
     "@azure/storage-blob": "12.31.0",
     "@azure/storage-queue": "12.29.0",
     "@clerk/backend": "3.4.7",
+    "fflate": "0.8.2",
     "mongodb": "6.21.0"
   },
   "peerDependencies": {

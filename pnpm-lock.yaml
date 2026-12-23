@@ -57,6 +57,9 @@ importers:
       '@clerk/backend':
         specifier: 3.4.7
         version: 3.4.7(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       mongodb:
         specifier: 6.21.0
         version: 6.21.0
@@ -851,6 +854,9 @@ packages:
   fast-xml-parser@5.12.1:
     resolution: {integrity: sha512-wR8dO/fx+z8C5exuem1e7BKOWvjsuzvjS/tvA/Xu3Z1zQqJGcXrPzXbcAiaMgp2KjreEROcTkmnnisrcmJ2hYQ==}
     hasBin: true
+
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
 
   glob-to-regexp@0.4.1:
     resolution: {integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==}
@@ -1977,6 +1983,8 @@ snapshots:
       path-expression-matcher: 1.6.2
       strnum: 2.5.1
       xml-naming: 0.3.1
+
+  fflate@0.8.2: {}
 
   glob-to-regexp@0.4.1: {}
 

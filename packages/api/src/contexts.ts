@@ -1,3 +1,5 @@
+import { editorChat, editorDraft } from './editor-chat.js'
+import { runCapability, type Saved } from './capability-run.js'
 import { randomUUID } from 'node:crypto'
 import { catalog, findUseCase, findModel, type Model } from '@wrightery/models'
 import { AS_MEMORY, AS_TEXT, AS_TOOL, AUTH_PLACEMENTS, BEARER, BY_PERSON, CACHE_EVERY_CALLER, CACHE_LEVELS, CACHE_ORGANIZATION,
@@ -8,7 +10,7 @@ import { BAD, PROVENANCE, code, fields, list, maskUri, onOff, parameters, secret
   type Check } from './capabilities.js'
 import { ACTIVE, DISABLED, seal, unseal, usable, uuidPattern, type Sealed } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
-import { allowed, badBody, condition, empty, invalid, json, missing } from './responses.js'
+import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import { hasRunner } from './runners/index.js'
 import { modelFor, readChoices } from './settings.js'
 import { lookup as reachSource } from './sources.js'
@@ -116,13 +118,13 @@ const fixedFilter = object({ field: fieldName, value: v => typeof v === 'number'
 const platformDatabase = object({ entityName: word(PLATFORM_RECORD_TYPES.map(t => t.entityName)), matches: list(match, 10),
   fixedFilters: list(fixedFilter, 10), fields: list(fieldName, 30), maxResults: int(1, 50) }, ['entityName', 'matches'])
 const platformStorage = object({ keyTemplate, maxChars: int(500, 200000) }, ['keyTemplate'])
-const webSearchOptions = object({ service: v => typeof v === 'string' && doing('web-search').some(m => m.id === v) ? v : BAD,
+export const webSearchOptions = object({ service: v => typeof v === 'string' && doing('web-search').some(m => m.id === v) ? v : BAD,
   resultsPerSearch: int(1, 20), depth: code(codes(SEARCH_DEPTHS)), maxSearches: int(1, 20),
   category: code(codes(SEARCH_CATEGORIES)), publishedWithinHours: hours, excludeDomains: list(v => typeof v === 'string' &&
     DOMAIN.test(v) ? v : BAD, 100), pageContent: code(codes(PAGE_CONTENTS)), charsPerResult: int(200, 30000) })
 const plannedSearch = object({ query: v => typeof v === 'string' && v.trim().length >= 3 && v.trim().length <= 300 ? v.trim() : BAD,
   resultsPerSearch: int(1, 20), category: code(codes(SEARCH_CATEGORIES)), publishedWithinHours: hours }, ['query'])
-const cacheRefreshAt = object({ time: v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : BAD, timeZone },
+export const cacheRefreshAt = object({ time: v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : BAD, timeZone },
   ['time', 'timeZone'])
 
 const common: Record<string, Check> = { entityType: word([...CONTEXT_KINDS]), name: text(160), description: text(4000),
@@ -321,6 +323,49 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     if (row?.entityType === 'Memory' && (input.entityType !== 'Memory' ||
         (input.subjectScope ?? 0) !== (row.subjectScope ?? 0)) && await holdsItems(row.id))
       return json({ error: 'memory-not-empty' }, 409)
+  }
+
+  // Library and Anthology may reference records outside the editable Context list.
+  // Mirror reach() without selecting files, credentials or the work's content.
+  async function referencePage(params: URLSearchParams) {
+    for (const name of params.keys())
+      if (!['limit', 'after', 'q', 'kinds', 'ids'].includes(name) || params.getAll(name).length !== 1) return invalid()
+    const f = parsePage(params, 50)
+    if (typeof f === 'string') return json({ error: f }, 400)
+    const kinds = params.get('kinds')?.split(',') ?? [...WORKS, 'File']
+    if (kinds.some(k => !WORKS.includes(k) && k !== 'File')) return json({ error: 'invalid-kinds' }, 400)
+    const ids = params.get('ids')?.split(',')
+    if (ids && (ids.length > 50 || ids.some(id => !uuidPattern.test(id)) || f.time)) return invalid()
+    const workKinds = WORKS.filter(k => kinds.includes(k))
+    const args: Arg[] = [{ name: '@me', value: userId }]
+    const choices: string[] = []
+    if (workKinds.length) {
+      choices.push("(c.entityName = 'Context' AND c.draftVersion = 1 AND c.createdBy = @me AND ARRAY_CONTAINS(@works, c.entityType))")
+      args.push({ name: '@works', value: workKinds })
+    }
+    if (kinds.includes('File')) choices.push(`(c.entityName = 'Source' AND c.sourceVersion = 1
+      AND (c.status != 2 OR c.createdBy = @me))`)
+    const where = ['c.organizationId = @org', 'c.partitionKey = @org', app, 'NOT IS_DEFINED(c.garbageBinAt)',
+      '(' + choices.join(' OR ') + ')']
+    const q = params.get('q')?.trim().slice(0, 200)
+    if (q) {
+      where.push('(CONTAINS(c.name, @q, true) OR CONTAINS(c.title, @q, true) OR CONTAINS(c.description, @q, true))')
+      args.push({ name: '@q', value: q })
+    }
+    const projection = 'c.id, c.entityName, c.entityType, c.name, c.title, c.description, c.tagline, c.updatedAt'
+    type Reference = { id: string; updatedAt: string; entityType: string; entityName: string; name?: string
+      title?: string; description?: string; tagline?: string }
+    const present = (r: Reference) => ({ id: r.id, name: r.name ?? r.title ?? '',
+      entityType: r.entityName === 'Source' ? 'File' : r.entityType, description: r.description, tagline: r.tagline })
+    if (ids) {
+      const rows = await query<Reference>(`SELECT ${projection} FROM c WHERE ${where.join(' AND ')} AND ARRAY_CONTAINS(@ids, c.id)`,
+        [...args, { name: '@ids', value: ids }])
+      const found = new Map(rows.map(r => [r.id, present(r)]))
+      return json({ contexts: [...new Set(ids)].flatMap(id => found.get(id) ?? []), next: null })
+    }
+    where.push('IS_STRING(c.updatedAt)')
+    const page = await pageByChange<Reference>(db, org, f, where, [...base, ...args], projection)
+    return json({ contexts: page.rows.map(present), next: page.next })
   }
 
   async function page(params: URLSearchParams) {
@@ -647,10 +692,53 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     if (row?.apiKeyEncrypted) return unseal(row.apiKeyEncrypted, key)
   }
 
-  const SUBS = ['clone', 'agents', 'memory', 'saved-queries']
+  async function execute(row: Row, input: unknown, req: Request) {
+    if (!objectWith(input, ['args','query','returnRequest']) ||
+        input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 50000)) return badBody()
+    const args = input.args ?? {}
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return badBody()
+    if (row.entityType === 'Prompt') {
+      if (row.webSearch || (row.contextIds as string[] | undefined)?.length) return json({ error: 'tools-required' }, 501)
+      const instruction = await prompt(row)
+      if (!instruction) return badBody()
+      const turn = new Request(req.url, { method: 'POST', headers: { authorization: req.headers.get('authorization') ?? '' },
+        signal: req.signal, body: JSON.stringify({ messages: [{ role: 'user', content: JSON.stringify(args) }] }) })
+      const answer = await editorChat(db, turn, { id: row.id, name: row.name ?? 'Prompt', role: 'Prompt' }, instruction, [],
+        row.defaultModel as string | undefined)
+      if (!answer.ok) return answer
+      const reply = (await answer.text()).trim().split('\n').map(line => JSON.parse(line)).find(e => e.type === 'reply')
+      return json({ ok: 1, body: reply.text })
+    }
+    // Reuse the checked HTTP and database transports. Never reinterpret a caller credential
+    // as a stored API key or silently skip a required processing step.
+    if (row.entityType === 'API' && !row.postprocessJS && !row.postprocessPrompt && row.useCallerKey !== 1) {
+      return runCapability({ ...row, entityType: 'WebApi', httpMethod: row.httpMethod ?? 'GET' } as unknown as Saved,
+        args as Record<string, unknown>, db)
+    }
+    if (row.entityType === 'Database' && row.engine) {
+      if (input.query !== undefined && input.query !== row.query) return badBody()
+      const query = row.query
+      if (!query || typeof query !== 'string') return badBody()
+      return runCapability({ ...row, query, operations: [0, 1] } as unknown as Saved, args as Record<string, unknown>, db)
+    }
+    return json({ error: 'unsupported-executor', message: 'This connection requires a different executor.' }, 501)
+  }
+  async function prompt(row: Row) {
+    const parts = [String(row.instruction ?? '')]
+    for (const id of (row.instructionContextIds ?? []) as string[]) {
+      const item = await lookup(id)
+      if (item?.entityType !== 'Text') return
+      parts.push(String(item.content ?? ''))
+    }
+    return parts.join('\n').trim()
+  }
+
+  const SUBS = ['clone', 'agents', 'memory', 'saved-queries', 'run', 'test', 'chat', 'schema']
   const handle = async (req: Request, id?: string, sub?: string, childId?: string) => {
     const method = req.method
     const params = new URL(req.url).searchParams
+    if (id === 'ai' && sub && !childId) return method === 'POST' ? editorDraft(db, req, sub) : allowed('POST')
+    if (id === 'references' && !sub) return method === 'GET' ? referencePage(params) : allowed('GET')
     if (id === 'options' && !sub) {
       if (method !== 'GET') return allowed('GET')
       if (params.size) return invalid()
@@ -662,7 +750,6 @@ export function contexts(db: Database, organizationId: string, userId: string, s
       if (params.size) return invalid()
       return create(req)
     }
-    // Runs, tests, schema drafts, chats and the AI helpers are later steps; they answer like any unknown path.
     if (!uuidPattern.test(id) || sub && !SUBS.includes(sub) ||
         childId && (sub !== 'memory' && sub !== 'saved-queries' || !uuidPattern.test(childId))) return missing()
     const listing = method === 'GET' && !childId && (sub === 'memory' || sub === 'saved-queries')
@@ -670,6 +757,34 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     const row = await lookup(id)
     if (!row) return missing()
     try {
+      if (sub && ['run','chat','schema','test'].includes(sub)) {
+        if (method !== 'POST') return allowed('POST')
+        if (sub === 'schema') return row.entityType === 'Database' ? editorDraft(db, req, 'output-schema') : missing()
+        if (sub === 'chat') {
+          const system = row.entityType === 'Prompt' ? await prompt(row) : row.description ?? row.name
+          const actions = row.entityType === 'API' || row.entityType === 'Database' ? [{
+            name: 'lookup', description: String(row.description || row.name || 'Look up data'),
+            parameters: { type: 'object', properties: Object.fromEntries(((row.parameters ?? []) as Parameter[]).map(p =>
+              [p.name, { type: p.kind === 1 ? 'number' : p.kind === 2 ? 'boolean' : 'string' }])) },
+            run: (args: Record<string, unknown>) => execute(row, { args }, req),
+          }] : []
+          if (!actions.length && row.entityType !== 'Prompt') return json({ error: 'unsupported-executor' }, 501)
+          return editorChat(db, req, { id, name: row.name ?? row.entityType, role: row.entityType },
+            String(system ?? 'Answer using the attached data.'), actions, row.defaultModel as string | undefined)
+        }
+        const body = await req.json().catch(() => null)
+        if (sub === 'run') return execute(row, body, req)
+        if (row.entityType !== 'Database' || !row.engine) return json({ error: 'unsupported-probe' }, 501)
+        const table = body?.table || row.tableName
+        if (typeof table !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(table)) return badBody()
+        const sample = row.engine === 2 ? JSON.stringify({ collection: table, filter: {}, limit: 1 })
+          : row.engine === 3 ? 'SELECT TOP 1 * FROM c' : [1,5,7].includes(Number(row.engine)) ? 'SELECT * FROM ' + table + ' LIMIT 1' : undefined
+        if (!sample) return json({ error: 'unsupported-probe' }, 501)
+        const result = await execute({ ...row, tableName: table, query: sample, parameters: [] }, {}, req)
+        if (!result.ok) return result
+        const report = await result.json()
+        return report.ok === 1 ? json({ ok: 1, sample: report.rows?.[0] ?? null }) : json(report)
+      }
       if (sub === 'clone') return method === 'POST' ? await clone(req, row) : allowed('POST')
       if (sub === 'agents') return method === 'GET' ? await users(row) : allowed('GET')
       if (sub === 'memory') return await memory(req, row, childId)
@@ -684,5 +799,5 @@ export function contexts(db: Database, organizationId: string, userId: string, s
       throw error
     }
   }
-  return Object.assign(handle, { reveal })
+  return Object.assign(handle, { reveal, lookup, options, ownSandbox, execute })
 }

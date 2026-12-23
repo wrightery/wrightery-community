@@ -139,6 +139,6 @@ export function access(db: Database, tenant: RecordHeader, member: RecordHeader,
       return extension?.find ? extension.find(input, solution) : findAccount(db, org, input, solution)
     },
     list: async (filters: Filters) => roster(db, org, filters,
-      tenant.ownedBy === member.id || await admin() ? undefined : member.id),
+      tenant.ownedBy === member.id || await admin() ? undefined : member.id, solution),
   }
 }

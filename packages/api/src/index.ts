@@ -72,6 +72,15 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return principal.draft(request,documents[1],false,undefined,false,documents[2],true)
     }
+    if (path.startsWith('/api/v1/portability/') && principal.credential === 'user-key')
+      return principal.archives(request, path.slice('/api/v1/portability/'.length))
+    const mcp = /^\/api\/mcp\/(capabilities|contexts)\/([^/]+)$/.exec(path)
+    if (mcp && uuidPattern.test(mcp[2])) return principal.mcp(request, mcp[1], mcp[2])
+    const editor = /^\/api\/v1\/agents(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
+    if (editor) {
+      if (principal.credential !== 'user-key') return missing()
+      return principal.agents(request, editor[1], editor[2])
+    }
     const capability = /^\/api\/v1\/capabilities(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
     if (capability) return principal.capabilities(request, capability[1], capability[2])
     const context = /^\/api\/v1\/contexts(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/.exec(path)
