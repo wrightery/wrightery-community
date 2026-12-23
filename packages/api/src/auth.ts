@@ -6,6 +6,7 @@ import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key,
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { modelSettings } from './settings.js'
+import { capabilities } from './capabilities.js'
 import { dictation } from './dictation.js'
 
 const userKey = new RegExp(`^wu_(${uuid})_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
@@ -39,6 +40,9 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization' ||
         !active(member, organizationId, userId) || !isUser(member)) return
     const solutionId = origin?.(organizationId, user ? member.authProvider ?? '' : undefined)
+    const members = access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value))
+    // The organization's owner and its Admins manage every member's records.
+    const manager = async () => tenant.ownedBy === userId || await members.admin()
     return { organizationId, userId, credential: user ? 'user-key' : 'organization-key',
       searches: ideaSearches(db, organizationId, userId),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
@@ -49,7 +53,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       settings: modelSettings(db.settings, organizationId, userId),
       dictation: dictation(db, organizationId, userId),
       connectionStatus: connectionStatus(db, organizationId, userId),
-      members: access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value)),
+      members,
+      capabilities: capabilities(db, organizationId, userId, solutionId, manager),
       store: agentStore(db.data, organizationId, userId, solutionId) }
   }
 }
