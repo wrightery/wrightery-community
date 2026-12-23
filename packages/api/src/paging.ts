@@ -12,7 +12,7 @@ export function parsePage(params: URLSearchParams, max: number): Page | string {
 
 export async function pageByChange<Row extends { id: string; updatedAt: string }>(
   db: Database, org: string, f: Page, where: string[],
-  parameters: { name: string; value: string | string[] | number }[], projection = '*') {
+  parameters: { name: string; value: string | string[] | number | number[] }[], projection = '*') {
   const options = { partitionKey: org }
   // Use single-field indexes. Resolve the boundary timestamp in ID order even on the first page.
   async function read(count: number, time?: string, exact = false, id?: string) {

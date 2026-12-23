@@ -14,21 +14,22 @@ type Row = Record<string, unknown> & { id: string; organizationId: string; parti
   entityType: Kind; capabilityVersion: number; ownedBy: string; createdBy: string; createdAt: string; updatedAt: string
   solutionId?: string; uriEncrypted?: Sealed; apiKeyEncrypted?: Sealed; _etag: string }
 
-const BAD = Symbol('bad')
-type Check = (value: unknown) => unknown
-const text = (max: number): Check => v => typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : BAD
-const code = (allowed: Set<number>): Check => v => typeof v === 'number' && allowed.has(v) ? v : BAD
-const word = (allowed: string[]): Check => v => typeof v === 'string' && allowed.includes(v) ? v : BAD
-const list = (item: Check, max: number): Check => v => {
+// The body checks Contexts (API 09) share: each returns the value to store or BAD.
+export const BAD = Symbol('bad')
+export type Check = (value: unknown) => unknown
+export const text = (max: number): Check => v => typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : BAD
+export const code = (allowed: Set<number>): Check => v => typeof v === 'number' && allowed.has(v) ? v : BAD
+export const word = (allowed: string[]): Check => v => typeof v === 'string' && allowed.includes(v) ? v : BAD
+export const list = (item: Check, max: number): Check => v => {
   if (!Array.isArray(v) || !v.length || v.length > max) return BAD
   const out = v.map(item)
   return out.includes(BAD) || new Set(out).size !== out.length ? BAD : out
 }
 // A secret may be set (string) or cleared (null) in a request; it is never stored as null.
-const secret = (max: number): Check => v => v === null ? null : typeof v === 'string' && v.length && v.length <= max ? v : BAD
-const onOff: Check = v => v === 1 || v === -1 ? v : BAD
+export const secret = (max: number): Check => v => v === null ? null : typeof v === 'string' && v.length && v.length <= max ? v : BAD
+export const onOff: Check = v => v === 1 || v === -1 ? v : BAD
 
-function fields(input: unknown, checks: Record<string, Check>) {
+export function fields(input: unknown, checks: Record<string, Check>) {
   if (!objectWith(input, Object.keys(checks))) return
   const out: Record<string, unknown> = {}
   for (const [name, value] of Object.entries(input)) {
@@ -41,7 +42,7 @@ function fields(input: unknown, checks: Record<string, Check>) {
 
 const parameter: Check = v => fields(v, { name: text(64), label: text(120), description: text(1000),
   required: onOff, kind: code(codes(PARAMETER_KINDS)), default: text(280), format: text(64) }) ?? BAD
-const parameters: Check = v => {
+export const parameters: Check = v => {
   const out = list(parameter, 50)(v)
   if (out === BAD) return BAD
   const items = out as { name?: string; required?: number; kind?: number }[]
@@ -77,7 +78,7 @@ export function maskUri(uri: string) {
 }
 
 // Written only by an import: where the record came from.
-const PROVENANCE = ['fromId', 'fromTS', 'fromSyncedAt', 'lineageId', 'syncBase']
+export const PROVENANCE = ['fromId', 'fromTS', 'fromSyncedAt', 'lineageId', 'syncBase']
 const hidden = new Set(['partitionKey', 'solutionId', 'capabilityVersion', 'uriEncrypted', 'apiKeyEncrypted'])
 function present(row: Row, key: Buffer) {
   const out: Record<string, unknown> = {}
@@ -88,7 +89,7 @@ function present(row: Row, key: Buffer) {
 }
 
 // workSearchWords: lowercase words of letters, digits and marks, at most 8 of up to 60 characters.
-const words = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean))]
+export const words = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean))]
   .slice(0, 8).map(w => w.slice(0, 60))
 
 export function capabilities(db: Database, organizationId: string, userId: string, solutionId: string | undefined,

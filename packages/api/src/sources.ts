@@ -50,7 +50,7 @@ function scope({ organizationId, solutionId }: Scope) {
   return { where, args }
 }
 
-async function lookup(db: Database, actor: Scope, id: string) {
+export async function lookup(db: Database, actor: Scope, id: string) {
   const { organizationId: org, solutionId } = actor
   const { resource: s } = await db.data.item(id,org).read<Source>()
   if (s && s.id === id && s.organizationId === org && s.partitionKey === org && s.sourceVersion === 1 &&
