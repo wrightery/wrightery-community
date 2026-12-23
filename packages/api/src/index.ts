@@ -45,6 +45,22 @@ export function createApi(resolve: Resolve) {
       const status = await principal.connectionStatus(secretRoute[1])
       return status ? json(status) : missing()
     }
+    const socialGroup = /^\/api\/v1\/me\/social-groups(?:\/([^/]+))?$/.exec(path)
+    if (socialGroup) {
+      if (principal.credential !== 'user-key') return missing()
+      return principal.socialGroups(request,socialGroup[1])
+    }
+    const source = /^\/api\/v1\/me\/sources(?:\/([^/]+)(?:\/(file|process|dna|retry-transcript))?)?$/.exec(path)
+    if (source) {
+      if (principal.credential !== 'user-key' || source[1] && !uuidPattern.test(source[1])) return missing()
+      return principal.sources(request,source[1],source[2])
+    }
+    const documents = /^\/api\/v1\/works\/([^/]+)\/documents(?:\/([^/]+))?$/.exec(path)
+    if (documents) {
+      if (principal.credential !== 'user-key' || !uuidPattern.test(documents[1])) return missing()
+      if (params.size) return invalid()
+      return principal.draft(request,documents[1],false,undefined,false,documents[2],true)
+    }
     const { members } = principal
     if (path === '/api/v1/dictation') {
       // The member pays (API 07), so only a member key can dictate.
@@ -69,11 +85,12 @@ export function createApi(resolve: Resolve) {
       if (params.size || !uuidPattern.test(work[1])) return invalid()
       return principal.draft(request, work[1], !!work[4], work[5], !!work[2], work[3])
     }
-    const chat = /^\/api\/v1\/organizations\/([^/]+)\/members\/([^/]+)\/(chats|chat-settings)(?:\/([^/]+))?$/.exec(path)
+    const chat = /^\/api\/v1\/organizations\/([^/]+)\/members\/([^/]+)\/(chats|chat-settings|shared-chats)(?:\/([^/]+))?(\/invitations)?$/.exec(path)
     if (chat) {
       if (!uuidPattern.test(chat[1]) || !uuidPattern.test(chat[2])) return missing()
+      if (chat[5] && (chat[3] !== 'chats' || !uuidPattern.test(chat[4])) || chat[3] === 'shared-chats' && chat[4]) return missing()
       const handle = await members.chats(chat[1],chat[2],principal.credential === 'organization-key')
-      return handle ? handle(request,chat[3],chat[4]) : missing()
+      return handle ? handle(request,chat[5] ? 'invitations' : chat[3],chat[4]) : missing()
     }
     const account = /^\/api\/v1\/organizations\/([^/]+)\/(?:credits|members\/([^/]+)\/profile)$/.exec(path)
     if (account) {

@@ -1,3 +1,4 @@
+import { chatInvitations } from './chat-invitations.js'
 import { uuidPattern } from './credentials.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import type { Database } from './store.js'
@@ -105,6 +106,12 @@ export function conversations(db: Database, org: string, userId: string, solutio
     const params = new URL(req.url).searchParams
     const { method } = req
     if (params.has('shared')) return missing()
+    if (route === 'shared-chats' || route === 'invitations') {
+      if (method !== 'GET') return allowed('GET')
+      if (params.size) return invalid()
+      if (route === 'invitations' && (!chatId || !await read(chatId))) return missing()
+      return json(await chatInvitations(db,org,solutionId,userId,chatId))
+    }
     if (route === 'chat-settings') return chatId ? missing() : preferences(req)
     if (!chatId) return method === 'GET' ? list(params) : allowed('GET')
     if (chatId === 'latest') {

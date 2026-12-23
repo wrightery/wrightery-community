@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.8.0",
+  "version": "0.11.2",
   "private": true,
   "type": "module",
   "exports": {
@@ -30,6 +30,8 @@
   "types": "./dist/index.d.ts",
   "dependencies": {
     "@azure/cosmos": "4.10.4",
+    "@azure/storage-blob": "12.31.0",
+    "@azure/storage-queue": "12.29.0",
     "@clerk/backend": "3.4.7"
   },
   "peerDependencies": {
