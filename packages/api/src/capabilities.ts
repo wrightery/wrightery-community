@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { runCapability, type Saved } from './capability-run.js'
 import { AUTH_PLACEMENTS, DATABASE_ENGINES, DATABASE_OPERATIONS, EMAIL_PROVIDERS, PARAMETER_KINDS, codes } from './catalog.js'
 import { seal, unseal, uuidPattern, type Sealed } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
@@ -38,7 +39,7 @@ function fields(input: unknown, checks: Record<string, Check>) {
   return out
 }
 
-const parameter: Check = v => fields(v, { name: text(64), label: text(120), description: text(280),
+const parameter: Check = v => fields(v, { name: text(64), label: text(120), description: text(1000),
   required: onOff, kind: code(codes(PARAMETER_KINDS)), default: text(280), format: text(64) }) ?? BAD
 const parameters: Check = v => {
   const out = list(parameter, 50)(v)
@@ -49,7 +50,7 @@ const parameters: Check = v => {
   return items
 }
 const engines = new Set([...codes(DATABASE_ENGINES)].filter(c => c !== 0))
-const common: Record<string, Check> = { entityType: word([...CAPABILITY_KINDS]), name: text(80), description: text(2000),
+const common: Record<string, Check> = { entityType: word([...CAPABILITY_KINDS]), name: text(80), description: text(4000),
   tagline: text(200), authPlacement: code(codes(AUTH_PLACEMENTS)), authParameterName: text(120),
   uri: secret(2048), apiKey: secret(8192) }
 const byKind: Record<Kind, Record<string, Check>> = {
@@ -75,6 +76,8 @@ export function maskUri(uri: string) {
       (_, start, name) => `${start}${name}=****`)
 }
 
+// Written only by an import: where the record came from.
+const PROVENANCE = ['fromId', 'fromTS', 'fromSyncedAt', 'lineageId', 'syncBase']
 const hidden = new Set(['partitionKey', 'solutionId', 'capabilityVersion', 'uriEncrypted', 'apiKeyEncrypted'])
 function present(row: Row, key: Buffer) {
   const out: Record<string, unknown> = {}
@@ -192,10 +195,19 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       const { resource } = await db.data.items.create(row)
       return json({ capability: present(resource as unknown as Row, db.encryptionKey) }, 201)
     }
-    if (!uuidPattern.test(id) || sub) return missing()
+    if (!uuidPattern.test(id) || sub && sub !== 'run') return missing()
     if (params.size) return invalid()
     const row = await lookup(id)
     if (!row) return missing()
+    if (sub) {
+      // A run takes values for the saved capability, never a query or an address of its own.
+      if (method !== 'POST') return allowed('POST')
+      const input: unknown = await req.json().catch(() => null)
+      if (!objectWith(input, ['args'])) return badBody()
+      const args = input.args === undefined ? {} : input.args
+      if (!args || typeof args !== 'object' || Array.isArray(args)) return badBody()
+      return runCapability(row as unknown as Saved, args as Record<string, unknown>, db)
+    }
     if (method === 'GET') return json({ capability: present(row, db.encryptionKey) })
     try {
       if (method === 'DELETE') {
@@ -207,9 +219,10 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       if (!input) return badBody()
       const sealed = secrets(input, row)
       if (!sealed) return json({ error: 'masked-uri' }, 400)
-      // A save replaces every field. Who made and owns the capability never changes.
+      // A save replaces every field. Who made and owns the capability, and an import's provenance, never change.
       const { id: _, partitionKey, organizationId: o, entityName, capabilityVersion, createdAt, createdBy, ownedBy } = row
-      const next = { id, partitionKey, organizationId: o, entityName, capabilityVersion,
+      const provenance = Object.fromEntries(PROVENANCE.flatMap(f => row[f] === undefined ? [] : [[f, row[f]]]))
+      const next = { id, partitionKey, organizationId: o, entityName, capabilityVersion, ...provenance,
         ...(solutionId ? { solutionId } : {}), ...record(input), ...sealed,
         createdAt, createdBy, ownedBy, updatedAt: new Date().toISOString(), updatedBy: userId }
       const { resource } = await db.data.item(id, org).replace(next, condition(row))

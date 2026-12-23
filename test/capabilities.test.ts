@@ -112,7 +112,7 @@ test('capabilities: owners and Admins see every record; other designs and apps n
   }
   f.rows.set(capability.id, row)
   assert.equal((await alice('/v1/capabilities/not-an-id')).status, 404)
-  assert.equal((await alice(path + '/run', 'POST', {})).status, 404)
+  assert.equal((await alice(path + '/secret', 'POST', {})).status, 404)
   assert.equal((await alice(path + '?raw=1')).status, 400)
 })
 
@@ -145,4 +145,19 @@ test('remote capabilities: list pages, searches, filters by kind and reads by id
   assert.equal((await (await bob('/v1/capabilities')).json()).capabilities.length, 1)
   assert.equal((await alice('/v1/capabilities?after=bad')).status, 400)
   assert.equal((await alice('/v1/capabilities?limit=51')).status, 400)
+})
+
+test('capabilities: a save keeps an import’s provenance, which requests cannot send', async () => {
+  const f = fixture()
+  const alice = client(createApi(openOrganization(f.organizationId, f.db)), f.members[0].token)
+  const { capability } = await (await alice('/v1/capabilities', 'POST', email)).json()
+  const path = '/v1/capabilities/' + capability.id
+  const origin = { fromId: randomUUID(), fromTS: 1766500000, lineageId: randomUUID() }
+  Object.assign(f.rows.get(capability.id)!, origin)
+  const saved = await (await alice(path, 'PUT', { entityType: 'SendEmail', name: 'Digest', authPlacement: 1 })).json()
+  assert.equal(saved.capability.fromId, origin.fromId)
+  assert.equal(f.rows.get(capability.id)!.lineageId, origin.lineageId)
+  assert.equal((await alice(path, 'PUT', { entityType: 'SendEmail', authPlacement: 1, fromId: randomUUID() })).status, 400)
+  assert.equal((await alice('/v1/capabilities', 'POST', { ...email, description: 'x'.repeat(4000) })).status, 201)
+  assert.equal((await alice('/v1/capabilities', 'POST', { ...email, description: 'x'.repeat(4001) })).status, 400)
 })
