@@ -1,3 +1,6 @@
+import { editorArchives } from './editor-archives.js'
+import { editorMcp } from './editor-mcp.js'
+import { agents } from './agents.js'
 import { socialGroups } from './social-groups.js'
 import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
@@ -44,6 +47,9 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     const members = access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value))
     // The organization's owner and its Admins manage every member's records.
     const manager = async () => tenant.ownedBy === userId || await members.admin()
+    const contextsApi = contexts(db, organizationId, userId, solutionId, manager)
+    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager)
+    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager)
     return { organizationId, userId, credential: user ? 'user-key' : 'organization-key',
       searches: ideaSearches(db, organizationId, userId),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
@@ -55,8 +61,11 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       dictation: dictation(db, organizationId, userId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
-      capabilities: capabilities(db, organizationId, userId, solutionId, manager),
-      contexts: contexts(db, organizationId, userId, solutionId, manager),
+      capabilities: capabilitiesApi,
+      contexts: contextsApi,
+      mcp: editorMcp(db, contextsApi, capabilitiesApi),
+      agents: agentsApi,
+      archives: editorArchives(db, organizationId, userId, solutionId, { Agent: agentsApi, Context: contextsApi, Capability: capabilitiesApi }),
       store: agentStore(db.data, organizationId, userId, solutionId) }
   }
 }

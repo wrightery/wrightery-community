@@ -302,6 +302,19 @@ test('contexts: references must be reachable records of an allowed kind, and sto
   const library = await make(alice, { entityType: 'Library', memberIds: [article, source, book, video] })
   assert.deepEqual(library.memberIds, [article, source, book, video])
   await make(alice, { entityType: 'Anthology', memberIds: [video, article] })
+  const lookup = '/v1/contexts/references'
+  const ids = [source, article, theirs, uploading, book, video, text.id]
+  const resolved = await (await alice(lookup + '?ids=' + ids.join(','))).json()
+  assert.deepEqual(resolved.contexts.map((r: { id: string }) => r.id), [source, article, book, video])
+  assert.deepEqual(resolved.contexts[0], { id: source, name: 'Report', entityType: 'File' })
+  for (const id of ids) Object.assign(f.rows.get(id)!, { updatedAt: '2026-12-20', description: 'Test search' })
+  const search = await (await alice(lookup + '?kinds=File,Article&q=search&limit=1')).json()
+  assert.ok(search.next)
+  const next = await (await alice(lookup + '?kinds=File,Article&q=search&limit=1&after=' + encodeURIComponent(search.next))).json()
+  assert.deepEqual([...search.contexts, ...next.contexts].map(r => r.id).sort(), [article,source].sort())
+  const other = client(createApi(openOrganization(f.organizationId, f.db, () => 'other')), f.members[0].token)
+  assert.deepEqual((await (await other(lookup + '?ids=' + ids.join(','))).json()).contexts, [])
+  assert.equal((await alice(lookup + '?kinds=Prompt')).status, 400)
   await refused({ entityType: 'Anthology', memberIds: [source] }, 'memberIds')
   await refused({ entityType: 'Library', memberIds: [theirs] }, 'memberIds')
   await refused({ entityType: 'Library', memberIds: [uploading] }, 'memberIds')
@@ -611,11 +624,13 @@ test('contexts: a save keeps creator, owner and provenance, counts result-shapin
   data.item = item
 })
 
-test('contexts: runs, tests, schema drafts, chats, AI helpers and the sandbox read are not here yet', async () => {
+test('contexts: execution and drafting require valid inputs, unrelated paths remain unavailable', async () => {
   const { alice } = setup()
   const db = await make(alice, bodies.Database)
-  for (const [method, path] of [['POST', `/${db.id}/run`], ['GET', `/${db.id}/runs/${randomUUID()}`], ['POST', `/${db.id}/test`],
-    ['POST', `/${db.id}/schema`], ['POST', `/${db.id}/chat`], ['POST', '/ai/tagline'], ['POST', '/ai/query'],
+  for (const path of ['/' + db.id + '/schema', '/' + db.id + '/chat', '/ai/tagline', '/ai/query'])
+    assert.equal(await status(alice, '/v1/contexts' + path, 'POST', {}), 400, path)
+  assert.equal(await status(alice, '/v1/contexts/' + db.id + '/run', 'POST', { args: 'bad' }), 400)
+  for (const [method, path] of [['GET', `/${db.id}/runs/${randomUUID()}`],
     ['GET', `/sandboxes/${sandboxId}/capabilities`], ['GET', `/${db.id}/documents`], ['GET', `/${db.id}/memory/${randomUUID()}/x`]])
     assert.equal(await status(alice, '/v1/contexts' + path, method, method === 'POST' ? {} : undefined), 404, path)
 })

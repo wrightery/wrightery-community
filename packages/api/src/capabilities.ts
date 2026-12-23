@@ -1,3 +1,4 @@
+import { editorChat, editorDraft, emailAction } from './editor-chat.js'
 import { randomUUID } from 'node:crypto'
 import { runCapability, type Saved } from './capability-run.js'
 import { AUTH_PLACEMENTS, DATABASE_ENGINES, DATABASE_OPERATIONS, EMAIL_PROVIDERS, PARAMETER_KINDS, codes } from './catalog.js'
@@ -175,6 +176,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
   const handle = async (req: Request, id?: string, sub?: string) => {
     const method = req.method
     const params = new URL(req.url).searchParams
+    if (id === 'ai' && sub === 'tagline') return method === 'POST' ? editorDraft(db, req, sub) : allowed('POST')
     if (id === 'options' && !sub) {
       if (method !== 'GET') return allowed('GET')
       if (params.size) return invalid()
@@ -196,10 +198,18 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       const { resource } = await db.data.items.create(row)
       return json({ capability: present(resource as unknown as Row, db.encryptionKey) }, 201)
     }
-    if (!uuidPattern.test(id) || sub && sub !== 'run') return missing()
+    if (!uuidPattern.test(id) || sub && sub !== 'run' && sub !== 'chat') return missing()
     if (params.size) return invalid()
     const row = await lookup(id)
     if (!row) return missing()
+    if (sub === 'chat') {
+      if (method !== 'POST') return allowed('POST')
+      if (row.entityType !== 'SendEmail') return missing()
+      return editorChat(db, req, { id, name: String(row.name || 'Send Email'), role: 'Send Email' },
+        'Help compose email. A tool call sends real mail. Only send on an explicit request. Ask about missing details. Saved recipients: ' +
+          JSON.stringify(row.emailRecipients ?? []),
+        [emailAction(args => runCapability(row as unknown as Saved, args, db))])
+    }
     if (sub) {
       // A run takes values for the saved capability, never a query or an address of its own.
       if (method !== 'POST') return allowed('POST')
@@ -234,5 +244,5 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       throw error
     }
   }
-  return Object.assign(handle, { reveal })
+  return Object.assign(handle, { reveal, lookup })
 }

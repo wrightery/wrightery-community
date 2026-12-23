@@ -1,3 +1,4 @@
+import { chatOrigin } from './editor-chat.js'
 import { sourceStorage } from './source-storage.js'
 import { gatewayFrom, type Gateway } from './gateway.js'
 import { CosmosClient, type Container } from '@azure/cosmos'
@@ -6,7 +7,7 @@ import type { MongoConnect } from './network.js'
 
 // fetch and mongo are the outbound network a capability run uses: the platform's own unless a test passes stubs.
 export type Database = { data: Container; settings: Container; encryptionKey: Buffer; sourceFiles?: ReturnType<typeof sourceStorage>
-  gateway?: Gateway; fetch?: typeof fetch; mongo?: MongoConnect }
+  memberChatOrigin?: string; gateway?: Gateway; fetch?: typeof fetch; mongo?: MongoConnect }
 export type Agent = { id: string; name: string; instructions: string }
 type Draft = Omit<Agent, 'id'>
 type Document = Agent & { organizationId: string; partitionKey: string; ownedBy: string
@@ -25,6 +26,7 @@ export function connect(env: Partial<NodeJS.ProcessEnv> = process.env): Database
   const db = new CosmosClient({ endpoint, key }).database(name)
   const gateway = gatewayFrom(env)
   return { data: db.container(data), settings: db.container(settings), encryptionKey, sourceFiles: sourceStorage(env),
+    memberChatOrigin: chatOrigin(env.MEMBER_CHAT_ORIGIN, profile === 'development'),
     ...(gateway ? { gateway } : {}) }
 }
 
@@ -36,7 +38,7 @@ export function agentStore(data: Container, organizationId: string, owner: strin
   async function read(id: string) {
     const { resource: row } = await data.item(id, organizationId).read<Document>()
     if (row && row.partitionKey === organizationId && row.organizationId === organizationId &&
-        row.entityName === entityName && row.ownedBy === owner && row.id === id) return row
+        row.solutionId === solutionId && row.entityName === entityName && row.ownedBy === owner && row.id === id) return row
   }
 
   async function change(id: string, draft?: Partial<Draft>) {
@@ -66,8 +68,10 @@ export function agentStore(data: Container, organizationId: string, owner: strin
       const { resources } = await data.items.query<Agent>({
         query: `SELECT TOP @count c.id, c.name, c.instructions FROM c
           WHERE c.organizationId = @org AND c.entityName = @kind AND c.ownedBy = @owner
+          AND ${solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)'}
           AND c.id > @after AND CONTAINS(c.name, @query, true) ORDER BY c.id`,
         parameters: [
+          ...(solutionId ? [{ name: '@app', value: solutionId }] : []),
           { name: '@count', value: limit + 1 }, { name: '@org', value: organizationId },
           { name: '@kind', value: entityName }, { name: '@owner', value: owner },
           { name: '@after', value: after }, { name: '@query', value: query },

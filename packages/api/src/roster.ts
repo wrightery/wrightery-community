@@ -32,16 +32,17 @@ function project(row: Row) {
   } }
 }
 
-export async function roster(db: Database, org: string, f: Filters, owner?: string) {
+export async function roster(db: Database, org: string, f: Filters, owner?: string, solutionId?: string) {
   if (!f.kinds.length || f.ids?.length === 0) return { members: [], next: null }
   const options = { partitionKey: org }
   const parameters: { name: string; value: string | string[] | number }[] = [{ name: '@org', value: org }]
   const where = ['c.organizationId = @org', 'NOT IS_DEFINED(c.garbageBinAt)', 'IS_STRING(c.updatedAt)']
+  if (solutionId && f.kinds.includes('Agent')) parameters.push({ name: '@app', value: solutionId })
   const choices = [...new Set(f.kinds)].map(kind => {
     // kind has already been validated. All caller-supplied values remain query parameters.
     if (!kinds.includes(kind)) throw Error('Invalid kind')
     let clause = `(c.entityName = '${kind}' OR (c.entityName = 'Member' AND c.entityType = '${kind}'))`
-    if (kind === 'Agent') clause += ` AND (NOT IS_DEFINED(c.agentType) OR c.agentType != 'User')
+    if (kind === 'Agent') clause += ` AND ((NOT IS_DEFINED(c.agentVersion) AND NOT IS_DEFINED(c.solutionId)) OR ${solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)'}) AND (NOT IS_DEFINED(c.agentType) OR c.agentType != 'User')
       AND (NOT IS_DEFINED(c.entityType) OR c.entityType != 'User')`
     if (kind !== 'User' && owner) {
       clause += ' AND (c.ownedBy = @owner OR (NOT IS_DEFINED(c.ownedBy) AND c.createdBy = @owner))'
