@@ -40,8 +40,15 @@ export function createApi(resolve: Resolve) {
     const secretRoute = /^\/api\/v1\/me\/secrets\/([a-z0-9-]+)$/.exec(path)
     if (secretRoute) {
       if (principal.credential !== 'user-key') return missing()
-      if (method !== 'GET') return allowed('GET')
       if (params.size) return invalid()
+      if (secretRoute[1] === 'capability') {
+        if (method !== 'POST') return allowed('POST')
+        const body: unknown = await request.json().catch(() => null)
+        if (!objectWith(body, ['recordId'])) return invalid()
+        const apiKey = await principal.capabilities.reveal(body.recordId)
+        return apiKey ? json({ apiKey }) : missing()
+      }
+      if (method !== 'GET') return allowed('GET')
       const status = await principal.connectionStatus(secretRoute[1])
       return status ? json(status) : missing()
     }
@@ -61,6 +68,8 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return principal.draft(request,documents[1],false,undefined,false,documents[2],true)
     }
+    const capability = /^\/api\/v1\/capabilities(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
+    if (capability) return principal.capabilities(request, capability[1], capability[2])
     const { members } = principal
     if (path === '/api/v1/dictation') {
       // The member pays (API 07), so only a member key can dictate.

@@ -38,6 +38,13 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
       rows.set(id, { ...row, _etag: 'v' + ++version })
       return { resource: rows.get(id) }
     },
+    async delete(options?: { accessCondition?: { condition: string } }) {
+      const current = partition === organizationId ? rows.get(id) : undefined
+      if (!current) throw { code: 404 }
+      if (options?.accessCondition && options.accessCondition.condition !== current._etag) throw { code: 412 }
+      rows.delete(id)
+      return {}
+    },
   })
   const items = { async create(row: Record<string, unknown> & { id: string }) {
     assert.equal(row.partitionKey, organizationId)

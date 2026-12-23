@@ -3,15 +3,23 @@ import type { Database } from './store.js'
 
 export const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
 export const uuidPattern = new RegExp(`^${uuid}$`)
-export type Key = { keyId: string; createdBy?: string; userId?: string
-  secretEncrypted: { version: number; iv: string; tag: string; cipher: string } }
-function decrypt(row: Key, key: Buffer) {
-  const field = row.secretEncrypted
+export type Sealed = { version: number; iv: string; tag: string; cipher: string }
+export type Key = { keyId: string; createdBy?: string; userId?: string; secretEncrypted: Sealed }
+
+// AES-256-GCM with a fresh IV per value, under the installation's encryption key.
+export function seal(text: string, key: Buffer): Sealed {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const encrypted = Buffer.concat([cipher.update(text), cipher.final()])
+  return { version: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), cipher: encrypted.toString('base64') }
+}
+export function unseal(field: Sealed, key: Buffer) {
   if (field.version !== 1) throw Error('Unsupported key format')
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(field.iv, 'base64'), { authTagLength: 16 })
   decipher.setAuthTag(Buffer.from(field.tag, 'base64'))
   return Buffer.concat([decipher.update(field.cipher, 'base64'), decipher.final()]).toString()
 }
+const decrypt = (row: Key, key: Buffer) => unseal(row.secretEncrypted, key)
 
 export function matches(row: Key, keyId: string, secret: string, key: Buffer) {
   const expected = Buffer.from(row.keyId + '_' + decrypt(row, key))
