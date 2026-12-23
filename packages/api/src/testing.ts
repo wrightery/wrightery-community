@@ -2,6 +2,64 @@ import assert from 'node:assert/strict'
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { connect, type Database } from './store.js'
 
+// A small evaluator for the Cosmos SQL the API sends, enough for isolated tests: SELECT [TOP n] *, VALUE c.f,
+// VALUE COUNT(1) or c.a, c.b FROM c [WHERE …] [ORDER BY c.f ASC|DESC, …]. Remote tests check the real database.
+type Value = (...args: unknown[]) => unknown
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const within = (a: unknown, b: unknown) => !!a && typeof a === 'object' && !!b && typeof b === 'object' &&
+  Object.entries(b).every(([k, v]) => same((a as Record<string, unknown>)[k], v))
+const text = (v: unknown): v is string => typeof v === 'string'
+const functions: Record<string, Value> = {
+  IS_DEFINED: v => v !== undefined, IS_STRING: text,
+  ARRAY_CONTAINS: (list, v, partial) => Array.isArray(list) && list.some(x => partial ? within(x, v) : same(x, v)),
+  CONTAINS: (s, t, ci) => text(s) && text(t) && (ci ? s.toLowerCase().includes(t.toLowerCase()) : s.includes(t)),
+  STARTSWITH: (s, t) => text(s) && text(t) && s.startsWith(t),
+  ENDSWITH: (s, t) => text(s) && text(t) && s.endsWith(t),
+  LOWER: s => text(s) ? s.toLowerCase() : undefined, TRIM: s => text(s) ? s.trim() : undefined,
+}
+const get = (row: Record<string, unknown>, path: string) =>
+  path.split('.').reduce<unknown>((v, k) => v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined, row)
+function predicate(where: string) {
+  const tokens = where.match(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|@\w+|[A-Za-z_]\w*(?:\.\w+)*|!=|<=|>=|-?\d+(?:\.\d+)?|\S/g) ?? []
+  const js = tokens.map(t => {
+    const word = t.toUpperCase()
+    if (/^['"]/.test(t)) return t
+    if (t.startsWith('@')) return `p[${JSON.stringify(t)}]`
+    if (word === 'AND') return '&&'
+    if (word === 'OR') return '||'
+    if (word === 'NOT') return '!'
+    if (['TRUE', 'FALSE', 'NULL'].includes(word)) return t.toLowerCase()
+    if (word in functions) return `f.${word}`
+    if (t === '=') return '==='
+    if (t === '!=') return '!=='
+    if (/^c(\.\w+)+$/.test(t)) return `get(c, ${JSON.stringify(t.slice(2))})`
+    return t
+  }).join(' ')
+  const run = new Function('c', 'p', 'f', 'get', `return (${js})`)
+  return (row: Record<string, unknown>, p: Record<string, unknown>) => !!run(row, p, functions, get)
+}
+export function select(sql: string, parameters: { name: string; value: unknown }[], rows: Record<string, unknown>[]) {
+  const m = /^\s*SELECT\s+(?:TOP\s+(@\w+|\d+)\s+)?([\s\S]+?)\s+FROM\s+c\b(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?\s*$/i
+    .exec(sql)
+  if (!m) throw Error('Unsupported query: ' + sql)
+  const p = Object.fromEntries(parameters.map(x => [x.name, x.value]))
+  const keep = m[3] ? predicate(m[3]) : () => true
+  let out = rows.filter(r => keep(r, p))
+  for (const order of (m[4]?.split(',') ?? []).reverse()) {
+    const [, field, direction] = /^\s*c\.(\w+)(?:\s+(ASC|DESC))?\s*$/i.exec(order)!
+    const sign = direction?.toUpperCase() === 'DESC' ? -1 : 1
+    out = out.toSorted((a, b) => a[field] === b[field] ? 0 : (a[field] as string) < (b[field] as string) ? -sign : sign)
+  }
+  const projection = m[2].trim()
+  if (/^VALUE\s+COUNT\(1\)$/i.test(projection)) return [out.length]
+  out = out.slice(0, m[1] ? Number(m[1].startsWith('@') ? p[m[1]] : m[1]) : undefined).map(r => structuredClone(r))
+  if (projection === '*') return out
+  const value = /^VALUE\s+c\.(\w+)$/i.exec(projection)
+  if (value) return out.map(r => r[value[1]])
+  const names = projection.split(',').map(f => /^\s*c\.(\w+)\s*$/.exec(f)![1])
+  return out.map(r => Object.fromEntries(names.flatMap(n => r[n] === undefined ? [] : [[n, r[n]]])))
+}
+
 // Synthetic identity and key responses only. Agent CRUD integration tests use real development Cosmos.
 export function fixture(organizationId = randomUUID(), firstId = randomUUID(), encryptionKey: Buffer = randomBytes(32)) {
   const rows = new Map<string, Record<string, unknown>>()
@@ -51,6 +109,11 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
     if (rows.has(row.id)) throw { code: 409 }
     rows.set(row.id, { ...row, _etag: 'v' + ++version })
     return { resource: rows.get(row.id) }
+  },
+  query(spec: string | { query: string; parameters?: { name: string; value: unknown }[] }, options?: { partitionKey?: string }) {
+    const { query, parameters = [] } = typeof spec === 'string' ? { query: spec } : spec
+    const partition = [...rows.values()].filter(r => options?.partitionKey === undefined || r.partitionKey === options.partitionKey)
+    return { fetchAll: async () => ({ resources: select(query, parameters, partition) }) }
   } }
   const db = { encryptionKey, data: { item, items }, settings: { item, items } } as unknown as Database
   return { organizationId, members, orgKey, rows, issue, db }
