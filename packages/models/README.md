@@ -2,7 +2,7 @@
 
 The one model catalog every Wrightery edition and app reads. `models.json` lists every model an installation can use and every use case:
 
-- each model's gateway ID, maker, the kinds of work it can do (`does`), its price in USD (a field per unit, such as `usdPerMinute`), a one-line `summary` and the `points` a settings page shows in its help;
+- each model's gateway ID, maker, the kinds of work it can do (`does`), its price in USD (a field per unit, such as `usdPerMinute`; text models also `usdPerMillionCachedInput` when cached prompt tokens cost less), a one-line `summary` and the `points` a settings page shows in its help;
 - each use case's key, its title, label and help line for a settings page, the work its models must do (`needs`) and its default;
 - the groups a settings page shows, in order, and `creditsPerUsd`, what a dollar of a model's price costs a member in credits.
 

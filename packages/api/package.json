@@ -33,7 +33,7 @@
     "@clerk/backend": "3.4.7"
   },
   "peerDependencies": {
-    "@wrightery/models": "0.1.0"
+    "@wrightery/models": "0.2.0"
   },
   "devDependencies": {
     "@wrightery/models": "workspace:*"

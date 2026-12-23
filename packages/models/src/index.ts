@@ -1,7 +1,7 @@
 import data from './models.json' with { type: 'json' }
 
 /** The price fields a model can have, each named by its unit, in USD. */
-export const PRICE_FIELDS = ['usdPerMillionInput', 'usdPerMillionOutput', 'usdPerImage', 'usdPerMinute', 'usdPerSecond',
+export const PRICE_FIELDS = ['usdPerMillionInput', 'usdPerMillionCachedInput', 'usdPerMillionOutput', 'usdPerImage', 'usdPerMinute', 'usdPerSecond',
   'usdPerThousandCharacters', 'usdPerCall'] as const
 export type PriceField = (typeof PRICE_FIELDS)[number]
 

@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/models",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "The one Wrightery model catalog: every model, every use case and the help shown beside each choice",
@@ -9,10 +9,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./models.json": "./dist/models.json"
+    "./models.json": "./src/models.json"
   },
   "files": [
     "dist",
+    "src/models.json",
     "README.md"
   ],
   "engines": {
