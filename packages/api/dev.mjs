@@ -31,6 +31,8 @@ export function developmentEnv(env, local, read = path => parseEnv(readFileSync(
       'DATABASE_CONTAINER_ID_FOR_SETTINGS', 'ENCRYPTION_KEY']) {
       if (remote[name] && !settings[name]) settings[name] = remote[name]
     }
+    // The model gateway key, under the serving Platform's name for it.
+    if (remote.LLM_OPENROUTER_KEY && !settings.MODEL_GATEWAY_KEY) settings.MODEL_GATEWAY_KEY = remote.LLM_OPENROUTER_KEY
   }
   if (settings.DATABASE_URI && !/^https:\/\/[a-z0-9-]+-dev\.documents\.azure\.com(?::443)?\/?$/.test(settings.DATABASE_URI))
     throw Error('Expected a remote development database')

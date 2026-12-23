@@ -1,0 +1,92 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { host, openOrganization } from '@wrightery/api'
+import { fixture } from '@wrightery/api/testing'
+
+type Sent = { url: string; body: { model: string; input_audio: { data: string; format: string }; language?: string } }
+function setup(balance = 100, answer: (sent: Sent) => Response = () => Response.json({ text: ' My idea is a book. ', usage: { seconds: 12, cost: 0.00066 } })) {
+  const f = fixture()
+  Object.assign(f.rows.get(f.organizationId)!, { creditBalance: balance, _etag: 'v0' })
+  const sent: Sent[] = []
+  f.db.gateway = { url: 'https://gateway.example/api/v1', key: 'k', fetch: (async (url: string, init: RequestInit) => {
+    const call = { url, body: JSON.parse(String(init.body)) }
+    sent.push(call)
+    return answer(call)
+  }) as typeof fetch }
+  const api = host(() => openOrganization(f.organizationId, f.db))
+  const dictate = (body: BodyInit | null, type = 'audio/webm;codecs=opus', query = '', token = f.members[0].token, headers = {}) =>
+    api(new Request('http://localhost/api/v1/dictation' + query, { method: 'POST', body, headers: { authorization: 'Bearer ' + token, 'content-type': type, ...headers } }))
+  const balanceNow = () => f.rows.get(f.organizationId)!.creditBalance as number
+  return { f, sent, dictate, balanceNow }
+}
+const audio = new Uint8Array([26, 69, 223, 163, 1, 2, 3, 4])
+
+test('a recording becomes text on the default dictation model, and the reported cost is charged once', async () => {
+  const { sent, dictate, balanceNow, f } = setup()
+  const response = await dictate(audio, undefined, '?language=en')
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.text, 'My idea is a book.')
+  assert.equal(body.model, 'elevenlabs/scribe-v3')
+  assert.equal(body.seconds, 12)
+  assert.ok(Math.abs(body.cost.credits - 0.66) < 1e-9)
+  assert.equal(sent[0].url, 'https://gateway.example/api/v1/audio/transcriptions')
+  assert.deepEqual([sent[0].body.model, sent[0].body.input_audio.format, sent[0].body.language], ['elevenlabs/scribe-v3', 'webm', 'en'])
+  assert.deepEqual(Buffer.from(sent[0].body.input_audio.data, 'base64'), Buffer.from(audio))
+  assert.ok(Math.abs(balanceNow() - 99.34) < 1e-9)
+  const usage = [...f.rows.values()].find(row => row.entityName === 'CreditUsage')!
+  assert.deepEqual([usage.status, usage.actionType], [1, 1])
+})
+
+test("the organization's dictation choice is the model called", async () => {
+  const { f, sent, dictate } = setup()
+  f.rows.set('model-settings', { id: 'model-settings', partitionKey: f.organizationId, entityName: 'Setting', entityType: 'ModelSettings',
+    models: { dictation: 'qwen/qwen-audio-3.1-asr-flash' } })
+  assert.equal((await dictate(audio, 'audio/mp4')).status, 200)
+  assert.deepEqual([sent[0].body.model, sent[0].body.input_audio.format], ['qwen/qwen-audio-3.1-asr-flash', 'm4a'])
+})
+
+test('not enough credits for the longest recording is 402 and nothing is sent', async () => {
+  const { sent, dictate } = setup(5)
+  const response = await dictate(audio)
+  assert.equal(response.status, 402)
+  const body = await response.json()
+  assert.equal(body.error, 'insufficient-credits')
+  assert.equal(body.balance, 5)
+  assert.ok(Math.abs(body.required - 6.6) < 1e-9, '2 minutes at $0.0033 a minute')
+  assert.equal(sent.length, 0)
+})
+
+test('bad requests are refused before anything is held or sent', async () => {
+  const { f, sent, dictate, balanceNow } = setup()
+  assert.equal((await dictate(audio, 'text/plain')).status, 400)
+  assert.equal((await dictate(new Uint8Array())).status, 400)
+  assert.equal((await dictate(audio, undefined, '?language=english')).status, 400)
+  assert.equal((await dictate(audio, undefined, '?model=x')).status, 400)
+  assert.equal((await dictate(audio, undefined, '', undefined, { 'idempotency-key': 'not-a-uuid' })).status, 400)
+  assert.equal((await dictate(new Uint8Array(5 * 1024 * 1024 + 1))).status, 413)
+  assert.equal((await dictate(audio, undefined, '', f.orgKey.token)).status, 403)
+  assert.equal(sent.length, 0)
+  assert.equal(balanceNow(), 100)
+})
+
+test('a provider failure without cost gives the hold back; one with a reported cost is charged', async () => {
+  const refused = setup(100, () => Response.json({ error: 'bad audio' }, { status: 400 }))
+  assert.equal((await refused.dictate(audio)).status, 502)
+  assert.equal(refused.balanceNow(), 100)
+  const usage = [...refused.f.rows.values()].find(row => row.entityName === 'CreditUsage')!
+  assert.equal(usage.status, -1)
+  const costly = setup(100, () => Response.json({ error: 'timeout', usage: { cost: 0.001 } }, { status: 502 }))
+  assert.equal((await costly.dictate(audio)).status, 502)
+  assert.ok(Math.abs(costly.balanceNow() - 99) < 1e-9)
+})
+
+test('a finished action ID is 409; no gateway is 503', async () => {
+  const { dictate, f } = setup()
+  const key = randomUUID()
+  assert.equal((await dictate(audio, undefined, '', undefined, { 'idempotency-key': key })).status, 200)
+  assert.equal((await dictate(audio, undefined, '', undefined, { 'idempotency-key': key })).status, 409)
+  delete f.db.gateway
+  assert.equal((await dictate(audio)).status, 503)
+})

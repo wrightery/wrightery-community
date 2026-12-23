@@ -36,14 +36,16 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
       if (!current) throw { code: 404 }
       if (options?.accessCondition && options.accessCondition.condition !== current._etag) throw { code: 412 }
       rows.set(id, { ...row, _etag: 'v' + ++version })
+      return { resource: rows.get(id) }
     },
   })
   const items = { async create(row: Record<string, unknown> & { id: string }) {
     assert.equal(row.partitionKey, organizationId)
     if (rows.has(row.id)) throw { code: 409 }
     rows.set(row.id, { ...row, _etag: 'v' + ++version })
+    return { resource: rows.get(row.id) }
   } }
-  const db = { encryptionKey, data: { item }, settings: { item, items } } as unknown as Database
+  const db = { encryptionKey, data: { item, items }, settings: { item, items } } as unknown as Database
   return { organizationId, members, orgKey, rows, issue, db }
 }
 

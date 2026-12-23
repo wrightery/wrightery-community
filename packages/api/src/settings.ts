@@ -80,13 +80,22 @@ export function applyChange(current: Choices, body: unknown): Choices | undefine
   return next
 }
 
+async function readRow(settings: Container, organizationId: string) {
+  const { resource: row } = await settings.item(SETTING, organizationId).read<Row>()
+  if (row && row.id === SETTING && row.partitionKey === organizationId && row.entityName === 'Setting' &&
+      row.entityType === 'ModelSettings' && row.models && typeof row.models === 'object') return row
+}
+
+/** The organization's choices, only those it made. */
+export const readChoices = async (settings: Container, organizationId: string): Promise<Choices> =>
+  (await readRow(settings, organizationId))?.models ?? {}
+
+/** The model a use case runs for the organization: its choice while offered, else its default. */
+export const modelFor = (key: string, choices: Choices): string => offered(choices, key) ?? defaultModel(key, choices)
+
 export function modelSettings(settings: Container, organizationId: string, userId: string) {
   const item = settings.item(SETTING, organizationId)
-  async function read() {
-    const { resource: row } = await item.read<Row>()
-    if (row && row.id === SETTING && row.partitionKey === organizationId && row.entityName === 'Setting' &&
-        row.entityType === 'ModelSettings' && row.models && typeof row.models === 'object') return row
-  }
+  const read = () => readRow(settings, organizationId)
   return async (request: Request, admin: () => Promise<boolean>) => {
     if (request.method === 'GET') return json(view((await read())?.models ?? {}))
     if (request.method !== 'PATCH') return allowed('GET, PATCH')

@@ -4,6 +4,7 @@ import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key,
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { modelSettings } from './settings.js'
+import { dictation } from './dictation.js'
 
 const userKey = new RegExp(`^wu_(${uuid})_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
 const orgKey = new RegExp(`^wo_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
@@ -42,6 +43,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       draft: draft(db, organizationId, userId, solutionId),
       library: library(db, organizationId),
       settings: modelSettings(db.settings, organizationId, userId),
+      dictation: dictation(db, organizationId, userId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members: access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value)),
       store: agentStore(db.data, organizationId, userId, solutionId) }

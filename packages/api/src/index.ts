@@ -6,6 +6,8 @@ export { readCredits, readProfile, providerMap, issueForMember, findAccount, typ
 import type { Resolve } from './auth.js'
 export { bindInstallation, parseOrganization, openOrganization, type Resolve } from './auth.js'
 export { connect, type Database, type Agent } from './store.js'
+export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, type Organization, type Usage } from './credits.js'
+export { gatewayFrom, transcribe, GatewayError, type Gateway } from './gateway.js'
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(value)
@@ -44,6 +46,11 @@ export function createApi(resolve: Resolve) {
       return status ? json(status) : missing()
     }
     const { members } = principal
+    if (path === '/api/v1/dictation') {
+      // The member pays (API 07), so only a member key can dictate.
+      if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
+      return principal.dictation(request)
+    }
     if (path === '/api/v1/settings') {
       if (params.size) return invalid()
       return principal.settings(request, members.admin)
