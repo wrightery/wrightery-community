@@ -2,9 +2,11 @@ import { sourceStorage } from './source-storage.js'
 import { gatewayFrom, type Gateway } from './gateway.js'
 import { CosmosClient, type Container } from '@azure/cosmos'
 import { randomUUID } from 'node:crypto'
+import type { MongoConnect } from './network.js'
 
+// fetch and mongo are the outbound network a capability run uses: the platform's own unless a test passes stubs.
 export type Database = { data: Container; settings: Container; encryptionKey: Buffer; sourceFiles?: ReturnType<typeof sourceStorage>
-  gateway?: Gateway }
+  gateway?: Gateway; fetch?: typeof fetch; mongo?: MongoConnect }
 export type Agent = { id: string; name: string; instructions: string }
 type Draft = Omit<Agent, 'id'>
 type Document = Agent & { organizationId: string; partitionKey: string; ownedBy: string

@@ -8,6 +8,8 @@ export { bindInstallation, parseOrganization, openOrganization, type Resolve } f
 export { connect, type Database, type Agent } from './store.js'
 export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, type Organization, type Usage } from './credits.js'
 export { gatewayFrom, transcribe, GatewayError, type Gateway } from './gateway.js'
+export { runQuery, hasRunner, bindQuery, classifyOperation, gateOperation, type Connection, type Rows } from './runners/index.js'
+export type { Network, MongoConnect } from './network.js'
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(value)
