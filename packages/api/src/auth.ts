@@ -1,3 +1,5 @@
+import { socialGroups } from './social-groups.js'
+import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
 import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
@@ -39,6 +41,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     const solutionId = origin?.(organizationId, user ? member.authProvider ?? '' : undefined)
     return { organizationId, userId, credential: user ? 'user-key' : 'organization-key',
       searches: ideaSearches(db, organizationId, userId),
+      socialGroups: socialGroups(db, organizationId, userId, solutionId),
+      sources: sources(db, organizationId, userId, solutionId),
       works: works(db, organizationId, userId, solutionId),
       draft: draft(db, organizationId, userId, solutionId),
       library: library(db, organizationId),

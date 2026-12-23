@@ -1,8 +1,10 @@
+import { sourceStorage } from './source-storage.js'
+import { gatewayFrom, type Gateway } from './gateway.js'
 import { CosmosClient, type Container } from '@azure/cosmos'
 import { randomUUID } from 'node:crypto'
-import { gatewayFrom, type Gateway } from './gateway.js'
 
-export type Database = { data: Container; settings: Container; encryptionKey: Buffer; gateway?: Gateway }
+export type Database = { data: Container; settings: Container; encryptionKey: Buffer; sourceFiles?: ReturnType<typeof sourceStorage>
+  gateway?: Gateway }
 export type Agent = { id: string; name: string; instructions: string }
 type Draft = Omit<Agent, 'id'>
 type Document = Agent & { organizationId: string; partitionKey: string; ownedBy: string
@@ -20,7 +22,8 @@ export function connect(env: Partial<NodeJS.ProcessEnv> = process.env): Database
     throw Error('Invalid remote database settings')
   const db = new CosmosClient({ endpoint, key }).database(name)
   const gateway = gatewayFrom(env)
-  return { data: db.container(data), settings: db.container(settings), encryptionKey, ...(gateway ? { gateway } : {}) }
+  return { data: db.container(data), settings: db.container(settings), encryptionKey, sourceFiles: sourceStorage(env),
+    ...(gateway ? { gateway } : {}) }
 }
 
 const project = ({ id, name, instructions }: Agent): Agent => ({ id, name, instructions })

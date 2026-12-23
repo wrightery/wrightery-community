@@ -1,0 +1,48 @@
+import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
+import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
+
+export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
+  const { STORAGE_URI: uri, STORAGE_KEY: key, STORAGE_PRIVATE_CONTAINER: container, WRIGHTERY_PROFILE: profile } = env
+  if (!uri && !key && !container) return
+  const account = /^https:\/\/([a-z0-9]+)\.blob\.core\.windows\.net\/?$/.exec(uri ?? '')?.[1]
+  if (!uri || !key || !container || !account || !(profile === 'development' && account.endsWith('dev') ||
+    profile === 'production' && env.NODE_ENV === 'production' && account.endsWith('prod')))
+    throw Error('Invalid private source storage settings')
+  const blobs = new BlobServiceClient(uri, new StorageSharedKeyCredential(account,key)).getContainerClient(container)
+  const queueName = env.TASK_REQUEST_QUEUE_NAME || 'worker-task-requests'
+  if (!/^[a-z0-9-]{3,63}$/.test(queueName)) throw Error('Invalid worker queue name')
+  const queue = /^(1|true)$/i.test(env.RAG_ENABLED ?? '') ? new QueueClient(
+    `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
+  return {
+    indexing: !!queue,
+    // Enable only after the worker has the URL resolver and its own provider credentials.
+    video: queue && env.VIDEO_DNA_ENABLED === '1' ? async (id:string, organizationId:string, userId:string, sourceId:string, documentId:string, indexTaskId:string) => {
+      const task = { schemaVersion:1, id, entityName:'TaskRequest', organizationId, createdAt:new Date().toISOString(),
+        createdBy:userId, type:'rag.video.dna', typeVersion:1, input:{ sourceId,userId,documentId,indexTaskId } }
+      await queue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal:AbortSignal.timeout(8000) })
+    } : undefined,
+    async put(path: string, bytes: Buffer) {
+      await blobs.getBlockBlobClient(path).uploadData(bytes, { conditions: { ifNoneMatch: '*' } })
+    },
+    async read(path: string, limit?: number, offset = 0) {
+      try {
+        const response = await blobs.getBlobClient(path).download(offset,limit)
+        const chunks = []
+        for await (const part of response.readableStreamBody!) chunks.push(Buffer.from(part))
+        return Buffer.concat(chunks)
+      } catch (e) {
+        if (![404,416].includes((e as { statusCode: number }).statusCode)) throw e
+      }
+    },
+    async remove(path: string) {
+      await blobs.getBlobClient(path).deleteIfExists()
+    },
+    async index(id: string, organizationId: string, userId: string, ownerId: string, documentId: string) {
+      if (!queue) throw Error('Indexing unavailable')
+      const task = { schemaVersion: 1, id, entityName: 'TaskRequest', organizationId,
+        createdAt: new Date().toISOString(), createdBy: userId, type: 'rag.document.index', typeVersion: 1,
+        input: { organizationId, userId, ownerEntityName: 'Source', ownerId, documentId } }
+      await queue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal: AbortSignal.timeout(8000) })
+    },
+  }
+}

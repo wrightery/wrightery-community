@@ -1,3 +1,4 @@
+import { workDocuments } from './sources.js'
 import { bookChapters, type BookOutline } from './book-chapters.js'
 import { randomUUID } from 'node:crypto'
 import { uuidPattern } from './credentials.js'
@@ -78,7 +79,7 @@ type Draft = Row & BookOutline & {
   mainLanguage?: string; slug?: string; coverImageThemed?: number; visibility?: number; publishAudience?: number
   webSites?: string[]; ownedBy: string; translationModel?: string
   partitionKey: string; organizationId: string; createdBy: string; entityName: string; _etag: string
-  draftVersion: number; solutionId?: string; writerId?: string; markdown?: string; citations?: unknown
+  sourceIds?: string[]; draftVersion: number; solutionId?: string; writerId?: string; markdown?: string; citations?: unknown
   memory?: { id: string; brief: Slot[]; notes: never[] }
 }
 
@@ -105,10 +106,10 @@ const collision = () => json({ error: 'id-taken' },409)
 // Each private draft is a single conditional write, including its Markdown and brief.
 // A separate conversion must import chapter-based works before the editor may replace them.
 export function draft(db: Database, org: string, owner: string, solutionId?: string) {
-  return async (req: Request, id: string, memory: boolean, key?: string, chapters = false, target?: string) => {
+  return async (req: Request, id: string, memory: boolean, key?: string, chapters = false, target?: string, documents = false) => {
     const { method } = req
     const article = new URL(req.url).pathname.replace(/\/$/,'').endsWith('/article')
-    const saving = !chapters && !article && !memory && method === 'PUT'
+    const saving = !documents && !chapters && !article && !memory && method === 'PUT'
     const item = db.data.item(id,org)
     const { resource: row } = await item.read<Draft>()
     if (row && (row.organizationId !== org || row.partitionKey !== org || row.id !== id ||
@@ -118,6 +119,7 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
     if (row && row.draftVersion === 1 && row.solutionId !== solutionId) return saving ? collision() : missing()
     if (row && row.draftVersion !== 1) return json({ error: 'conversion-required' },409)
     if (!row && !saving) return missing()
+    if (documents && row) return workDocuments(db,row,req,target)
     if (chapters && row) return bookChapters(db,row,req,target)
     const now = new Date().toISOString()
     const detail = async (work: Draft) => {
