@@ -95,6 +95,12 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return principal.settings(request, members.admin)
     }
+    if (path === '/api/v1/me/settings') {
+      // A person's own choices: only a member key has a person behind it.
+      if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
+      if (params.size) return invalid()
+      return principal.memberSettings(request)
+    }
     if (path === '/api/v1/me/idea-searches') {
       if (method !== 'GET') return allowed('GET')
       return json(await principal.searches(params))

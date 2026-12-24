@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -37,7 +37,7 @@
     "mongodb": "6.21.0"
   },
   "peerDependencies": {
-    "@wrightery/models": "0.2.0"
+    "@wrightery/models": "0.3.0"
   },
   "devDependencies": {
     "@wrightery/models": "workspace:*"

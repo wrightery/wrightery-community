@@ -2,17 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { findModel } from '@wrightery/models'
 import { ACTION_DICTATION, credits, creditsFor } from './credits.js'
 import { GatewayError, transcribe, type AudioFormat } from './gateway.js'
-import { modelFor, readChoices } from './settings.js'
+import { memberModelFor, readChoices, readMemberChoices } from './settings.js'
 import { uuidPattern } from './credentials.js'
 import { allowed, badBody, json } from './responses.js'
 import type { Database } from './store.js'
 
-// POST /api/v1/dictation (API 06): one recording to text, on the organization's dictation model, paid by the member's
-// organization (API 07). The recording is sent to the gateway and never stored.
+// POST /api/v1/dictation (API 06): one recording to text, on the member's own dictation model while it is offered, else
+// the organization's, paid by the member's organization (API 07). The recording is sent to the gateway and never stored.
 const TYPES: Record<string, AudioFormat> = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
   'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mpeg': 'mp3' }
 export const DICTATION_MAX_BYTES = 5 * 1024 * 1024
-/** The button stops at 2 minutes; the hold covers that much. */
+/** The button stops recording at 2 minutes; the hold covers that much. */
 export const DICTATION_MAX_SECONDS = 120
 
 /** The body, or undefined when it is larger than `max` bytes (read no further than that). */
@@ -52,7 +52,9 @@ export function dictation(db: Database, organizationId: string, userId: string) 
     if (!audio.byteLength) return badBody()
     if (!db.gateway) return json({ error: 'dictation-unavailable' }, 503)
 
-    const model = modelFor('dictation', await readChoices(db.settings, organizationId))
+    const [own, organization] = await Promise.all([readMemberChoices(db.settings, organizationId, userId),
+      readChoices(db.settings, organizationId)])
+    const model = memberModelFor('dictation', own, organization)
     const price = findModel(model)?.usdPerMinute
     if (price === undefined) return json({ error: 'dictation-unavailable' }, 503)
     const id = key ?? randomUUID()

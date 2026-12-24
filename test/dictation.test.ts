@@ -47,6 +47,39 @@ test("the organization's dictation choice is the model called", async () => {
   assert.deepEqual([sent[0].body.model, sent[0].body.input_audio.format], ['qwen/qwen-audio-3.1-asr-flash', 'm4a'])
 })
 
+test("a member's own dictation choice wins while it is offered; else the organization's, else the catalog default", async () => {
+  const { f, sent, dictate } = setup()
+  const [alice, bob] = f.members
+  const mine = (userId: string, model: string) => f.rows.set('member-model-settings-' + userId, { id: 'member-model-settings-' + userId,
+    partitionKey: f.organizationId, entityName: 'Setting', entityType: 'MemberModelSettings', userId, models: { dictation: model } })
+  f.rows.set('model-settings', { id: 'model-settings', partitionKey: f.organizationId, entityName: 'Setting', entityType: 'ModelSettings',
+    models: { dictation: 'qwen/qwen-audio-3.1-asr-flash' } })
+  mine(alice.userId, 'assemblyai/universal-3-6-pro')
+  assert.equal((await dictate(audio)).status, 200)
+  assert.equal((await dictate(audio, undefined, '', bob.token)).status, 200)
+  mine(alice.userId, 'retired/model')
+  assert.equal((await dictate(audio)).status, 200)
+  f.rows.set('model-settings', { ...f.rows.get('model-settings')!, models: { dictation: 'retired/model' } })
+  assert.equal((await dictate(audio)).status, 200)
+  assert.deepEqual(sent.map(call => call.body.model), ['assemblyai/universal-3-6-pro', 'qwen/qwen-audio-3.1-asr-flash',
+    'qwen/qwen-audio-3.1-asr-flash', 'elevenlabs/scribe-v3'])
+})
+
+test("a member's choice saved through the API is the model called and the price held", async () => {
+  const { f, sent, dictate, balanceNow } = setup(100, () => Response.json({ text: 'ok' }))
+  const api = host(() => openOrganization(f.organizationId, f.db))
+  const save = await api(new Request('http://localhost/api/v1/me/settings', { method: 'PATCH',
+    headers: { authorization: 'Bearer ' + f.members[1].token, 'content-type': 'application/json' },
+    body: JSON.stringify({ models: { dictation: 'qwen/qwen-audio-3.1-asr-flash' } }) }))
+  assert.equal(save.status, 200)
+  const response = await dictate(audio, undefined, '', f.members[1].token)
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).model, 'qwen/qwen-audio-3.1-asr-flash')
+  assert.equal(sent[0].body.model, 'qwen/qwen-audio-3.1-asr-flash')
+  // No reported length or cost: the longest recording at this model's price, $0.0002 a minute for 2 minutes.
+  assert.ok(Math.abs(balanceNow() - 99.6) < 1e-9)
+})
+
 test('not enough credits for the longest recording is 402 and nothing is sent', async () => {
   const { sent, dictate } = setup(5)
   const response = await dictate(audio)
