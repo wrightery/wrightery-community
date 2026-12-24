@@ -138,9 +138,10 @@
       "key": "dictation",
       "title": "Dictation",
       "label": "Dictation model",
-      "help": "Turning what you say into text: hold the microphone beside a text box and speak. Paid from your credits for each minute you speak.",
+      "help": "Turning what you say into text: press the microphone beside a text box, speak, then press stop. Each person can choose their own model in their profile. Paid from your credits for each minute you speak.",
       "needs": "audio.transcribe",
-      "default": "elevenlabs/scribe-v3"
+      "default": "elevenlabs/scribe-v3",
+      "personal": 1
     },
     {
       "key": "transcription",
@@ -796,6 +797,7 @@
       "points": [
         "English: the fewest mistakes in our test, about 7 words in 100 wrong for native speakers and 12 for other accents.",
         "Chinese: about 3 characters in 100 wrong, always in simplified characters.",
+        "Chinese with English words mixed in: about 6 characters in 100 wrong, in a small test of 3 sentences.",
         "Answers about half a second after you stop speaking.",
         "Does not take a list of names, so unusual names such as product names may be misspelled."
       ],
@@ -812,6 +814,7 @@
       "points": [
         "English: about 7 or 8 words in 100 wrong for native speakers, but 19 for other accents.",
         "Chinese: about 4 characters in 100 wrong.",
+        "Chinese with English words mixed in: about 5 characters in 100 wrong, and under 2 when given a list of names, in a small test of 3 sentences.",
         "Answers in about a quarter of a second.",
         "Can be given a list of names to spell correctly."
       ],
@@ -824,9 +827,10 @@
       "id": "qwen/qwen-audio-3.1-asr-flash",
       "name": "Qwen Audio 3.1 ASR Flash",
       "maker": "Alibaba Qwen",
-      "summary": "The most accurate in Chinese, and the lowest price.",
+      "summary": "The most accurate in Chinese, also when English words are mixed in, and the lowest price.",
       "points": [
         "Chinese: the fewest mistakes in our test, about 2 characters in 100 wrong.",
+        "Chinese with English words mixed in: the fewest mistakes of these five, under 5 characters in 100 wrong, in a small test of 3 sentences.",
         "English: about 8 words in 100 wrong for native speakers and 17 for other accents.",
         "Answers in about a second.",
         "By far the lowest price."
@@ -844,6 +848,7 @@
       "points": [
         "English: about 9 words in 100 wrong for native speakers and 14 for other accents.",
         "Chinese: about 4 characters in 100 wrong.",
+        "Chinese with English words mixed in: about 8 characters in 100 wrong, and about 3 when given a list of names, in a small test of 3 sentences.",
         "Answers in about a second."
       ],
       "does": [
@@ -859,6 +864,7 @@
       "points": [
         "English: about 10 words in 100 wrong for native speakers and 21 for other accents.",
         "Chinese: about 5 characters in 100 wrong.",
+        "Chinese with English words mixed in: about 8 characters in 100 wrong, in a small test of 3 sentences.",
         "Answers in under a second."
       ],
       "does": [

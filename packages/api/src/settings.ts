@@ -19,11 +19,16 @@ const PICTURES = ['imagePlace', 'imagePeople', 'imageReference']
 const follow = (root: string): ModelOption => ({ model: '@default:' + root, name: 'Same as ' + root[0].toUpperCase() + root.slice(1),
   maker: 'Wrightery', summary: `Uses whatever model the ${root[0].toUpperCase() + root.slice(1)} setting uses.` })
 const SETTING = 'model-settings'
+// A person's own choices: one record each, its id from their user ID, beside the organization's in the same partition.
+const MEMBER_SETTING = 'member-model-settings-'
 const MAX_MODEL = 200
+/** The use cases each person may also choose for themselves (`personal: 1` in the catalog), in the catalog's order. */
+export const PERSONAL = useCases.filter(useCase => useCase.personal === 1).map(useCase => useCase.key)
+const personal = new Set(PERSONAL)
 
 type Choices = Record<string, string>
 type Row = { id: string; partitionKey: string; entityName: string; entityType: string; models: Choices; _etag: string
-  createdAt: string; createdBy: string; updatedAt?: string; updatedBy?: string }
+  createdAt: string; createdBy: string; updatedAt?: string; updatedBy?: string; userId?: string }
 
 const option = ({ id, does: _, ...model }: Model): ModelOption => ({ model: id, ...model })
 const serves = (id: string | undefined, useCase: UseCase) => !!id && !!byId.get(id)?.does.includes(useCase.needs)
@@ -61,21 +66,41 @@ export function view(choices: Choices) {
     ({ key, defaultModel: defaultModel(key, choices), options: offers(key, choices) })), creditsPerUsd: catalog.creditsPerUsd }
 }
 
-// A change is `{ models: { key: model | null } }`: every key a use case, every model one of its options. The options of
-// photo and of a text use case depend on other choices, so each is checked against the settings after the change.
-export function applyChange(current: Choices, body: unknown): Choices | undefined {
+// A change is `{ models: { key: model | null } }`: every key one the caller may set, every model a string or null.
+// Returns the choices after the change and the keys it touched.
+function changed(current: Choices, body: unknown, may: (key: string) => boolean) {
   if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'models') return
   const change = (body as { models: unknown }).models
   if (!change || typeof change !== 'object' || Array.isArray(change)) return
   const next = { ...current }
   for (const [key, value] of Object.entries(change)) {
-    if (!byKey.has(key)) return
+    if (!may(key)) return
     if (value === null) delete next[key]
     else if (typeof value === 'string' && value.length <= MAX_MODEL) next[key] = value
     else return
   }
-  for (const key of Object.keys(change)) {
+  return { next, keys: Object.keys(change) }
+}
+
+// The organization's change: every key a use case, every model one of its options. The options of photo and of a text
+// use case depend on other choices, so each is checked against the settings after the change.
+export function applyChange(current: Choices, body: unknown): Choices | undefined {
+  const result = changed(current, body, key => byKey.has(key))
+  if (!result) return
+  const { next, keys } = result
+  for (const key of keys) {
     if (next[key] !== undefined && !offers(key, next).some(o => o.model === next[key])) return
+  }
+  return next
+}
+
+// A person's change: only personal use cases, every model one of the options the organization's settings give it.
+export function applyMemberChange(current: Choices, body: unknown, organization: Choices): Choices | undefined {
+  const result = changed(current, body, key => personal.has(key))
+  if (!result) return
+  const { next, keys } = result
+  for (const key of keys) {
+    if (next[key] !== undefined && !offers(key, organization).some(o => o.model === next[key])) return
   }
   return next
 }
@@ -92,6 +117,39 @@ export const readChoices = async (settings: Container, organizationId: string): 
 
 /** The model a use case runs for the organization: its choice while offered, else its default. */
 export const modelFor = (key: string, choices: Choices): string => offered(choices, key) ?? defaultModel(key, choices)
+
+/**
+ * The model a use case runs for one person: their own choice while the use case is personal and still offers it, else
+ * the organization's model.
+ */
+export function memberModelFor(key: string, own: Choices, organization: Choices): string {
+  const value = personal.has(key) ? own[key] : undefined
+  return value !== undefined && offers(key, organization).some(o => o.model === value) ? value : modelFor(key, organization)
+}
+
+/**
+ * What a person sees: their own choices, and each personal use case with what runs when they choose nothing (the
+ * organization's model) and the options the organization's settings give it.
+ */
+export function memberView(own: Choices, organization: Choices) {
+  return { settings: { models: own }, useCases: PERSONAL.map(key =>
+    ({ key, defaultModel: modelFor(key, organization), options: offers(key, organization) })), creditsPerUsd: catalog.creditsPerUsd }
+}
+
+async function readMemberRow(settings: Container, organizationId: string, userId: string) {
+  const id = MEMBER_SETTING + userId
+  const { resource: row } = await settings.item(id, organizationId).read<Row>()
+  if (row && row.id === id && row.partitionKey === organizationId && row.userId === userId && row.entityName === 'Setting' &&
+      row.entityType === 'MemberModelSettings' && row.models && typeof row.models === 'object') return row
+}
+
+// Only the use cases still personal: a key the catalog no longer lets a person choose is neither shown nor used.
+const ownChoices = (row: Row | undefined): Choices =>
+  Object.fromEntries(Object.entries(row?.models ?? {}).filter(([key]) => personal.has(key)))
+
+/** One person's own choices in their organization, only those they made. */
+export const readMemberChoices = async (settings: Container, organizationId: string, userId: string): Promise<Choices> =>
+  ownChoices(await readMemberRow(settings, organizationId, userId))
 
 export function modelSettings(settings: Container, organizationId: string, userId: string) {
   const item = settings.item(SETTING, organizationId)
@@ -116,5 +174,33 @@ export function modelSettings(settings: Container, organizationId: string, userI
       }
     }
     return json(view(next))
+  }
+}
+
+// GET and PATCH /api/v1/me/settings: the caller's own choices. The record's id comes from the authenticated user ID and
+// its partition from the authenticated organization, so no request can name another person's record.
+export function memberModelSettings(settings: Container, organizationId: string, userId: string) {
+  const id = MEMBER_SETTING + userId
+  const item = settings.item(id, organizationId)
+  return async (request: Request) => {
+    if (request.method !== 'GET' && request.method !== 'PATCH') return allowed('GET, PATCH')
+    const [row, organization] = await Promise.all([readMemberRow(settings, organizationId, userId),
+      readChoices(settings, organizationId)])
+    if (request.method === 'GET') return json(memberView(ownChoices(row), organization))
+    const next = applyMemberChange(ownChoices(row), await request.json().catch(() => null), organization)
+    if (!next) return badBody()
+    const now = new Date().toISOString()
+    if (row) {
+      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId }, condition(row))
+    } else {
+      try {
+        await settings.items.create({ id, partitionKey: organizationId, entityName: 'Setting', entityType: 'MemberModelSettings',
+          userId, models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId })
+      } catch (error) {
+        if ((error as { code?: number }).code === 409) return json({ error: 'conflict' }, 409)
+        throw error
+      }
+    }
+    return json(memberView(next, organization))
   }
 }

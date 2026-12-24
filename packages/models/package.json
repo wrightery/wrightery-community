@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/models",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "The one Wrightery model catalog: every model, every use case and the help shown beside each choice",

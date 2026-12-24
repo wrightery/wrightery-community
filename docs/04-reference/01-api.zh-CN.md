@@ -14,6 +14,10 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/users/{userId}/api-key` | 成员密钥 | 你自己的密钥是否存在，以及创建和最近使用的时间 |
 | `GET /api/v1/me/members` | 成员密钥 | 你有权看到的人和 Agent，见[成员与访问](../03-guides/01-members-and-access.md#列出成员) |
 | `GET /api/v1/me/secrets/openai` | 成员密钥 | 模型连接是否已配置 |
+| `GET /api/v1/settings` | 成员或组织密钥 | 组织为每类工作选的模型，以及所有选项和说明 |
+| `PATCH /api/v1/settings` | 管理员的成员密钥或组织密钥 | 修改组织的选择后，返回同样的内容 |
+| `GET`、`PATCH /api/v1/me/settings` | 成员密钥 | 你自己为每个人可以自选的工作（目前是语音输入）选的模型。没有选择时使用组织的模型 |
+| `POST /api/v1/dictation` | 成员密钥 | 一段录音的文字，使用你自己的语音输入模型，没有则用组织的，从积分中付费 |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
 

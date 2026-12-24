@@ -8,7 +8,7 @@ import { library } from './library.js'
 import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
-import { modelSettings } from './settings.js'
+import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
@@ -58,6 +58,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       draft: draft(db, organizationId, userId, solutionId),
       library: library(db, organizationId),
       settings: modelSettings(db.settings, organizationId, userId),
+      memberSettings: memberModelSettings(db.settings, organizationId, userId),
       dictation: dictation(db, organizationId, userId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,

@@ -14,6 +14,10 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `GET /api/v1/users/{userId}/api-key` | Member key | Whether your own key exists, and when it was created and last used |
 | `GET /api/v1/me/members` | Member key | People and agents you may see. See [Members and access](../03-guides/01-members-and-access.md#list-members) |
 | `GET /api/v1/me/secrets/openai` | Member key | Whether a model connection is configured |
+| `GET /api/v1/settings` | Member or organization key | The organization's model for each kind of work, with every option and its help |
+| `PATCH /api/v1/settings` | Admin's member key or organization key | The same, after changing the organization's choices |
+| `GET`, `PATCH /api/v1/me/settings` | Member key | Your own model for the kinds of work each person may choose, today dictation. Without a choice, the organization's model runs |
+| `POST /api/v1/dictation` | Member key | The text of one recording, on your own dictation model or else the organization's, paid from credits |
 | `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
 | `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
 

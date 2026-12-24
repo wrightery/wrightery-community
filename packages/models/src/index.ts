@@ -14,9 +14,11 @@ export type Model = { id: string; name: string; maker: string; summary: string; 
 
 /**
  * One use case: what a settings page calls it (`title`, `label`, `help`), the work its models must do (`needs`) and
- * its default. `role` is the serving Platform's name for a text use case.
+ * its default. `personal` is on/off: `1` when each person may also choose their own model for it, absent or `-1` when
+ * only the organization chooses. `role` is the serving Platform's name for a text use case.
  */
-export type UseCase = { key: string; title: string; label: string; help: string; needs: string; default: string; role?: string }
+export type UseCase = { key: string; title: string; label: string; help: string; needs: string; default: string
+  personal?: 1 | -1; role?: string }
 
 /** A settings page's section: its use cases, in order. */
 export type UseCaseGroup = { key: string; title: string; useCases: string[] }
