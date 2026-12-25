@@ -16,7 +16,7 @@ function setup() {
     const id = 'action-' + String(++n).padStart(3, '0')
     f.rows.set(id, { id, partitionKey: f.organizationId, organizationId: f.organizationId, entityName: 'CreditUsage', actionType: 1,
       actorUserId, status: 1, outcome: 1, credits: n, usd: n / 1000, creditsPerUsd: 1000,
-      breakdown: [{ model: 'elevenlabs/scribe-v3', usd: n / 1000, credits: n, seconds: 5 }],
+      breakdown: [{ model: 'elevenlabs/scribe-v3', service: 3, usd: n / 1000, credits: n, seconds: 5 }],
       createdAt, createdBy: actorUserId, updatedAt: '2026-12-24T23:00:00.000Z', updatedBy: actorUserId, _etag: 'v' + n, ...fields })
     return id
   }
@@ -59,7 +59,7 @@ test("a member's activity pages newest first by when each action began, none ski
   assert.equal(first.next, null)
   assert.equal(first.activity.length, 7)
   assert.deepEqual(first.activity[0], { id: ids[6], actionType: 1, status: 1, outcome: 1, credits: 7, usd: 0.007,
-    breakdown: [{ model: 'elevenlabs/scribe-v3', usd: 0.007, credits: 7, seconds: 5 }], createdAt: '2026-12-24T10:05:00.000Z' })
+    breakdown: [{ model: 'elevenlabs/scribe-v3', service: 3, usd: 0.007, credits: 7, seconds: 5 }], createdAt: '2026-12-24T10:05:00.000Z' })
 })
 
 test("a member reads only their own activity; the organization's owner and its Admins read anyone's", async () => {
