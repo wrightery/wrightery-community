@@ -11,6 +11,8 @@ import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
+import { commands } from './commands.js'
+import { roles } from './roles.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
 import { activity } from './activity.js'
@@ -87,6 +89,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
       capabilities: capabilitiesApi,
+      commands: commands(db, organizationId, userId, solutionId, manager),
+      roles: roles(db, organizationId, userId, solutionId, manager),
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,

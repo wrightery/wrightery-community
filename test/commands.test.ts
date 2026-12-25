@@ -1,0 +1,93 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createApi, openOrganization } from '@wrightery/api'
+import { client, fixture } from '@wrightery/api/testing'
+
+const title = { entityType: 'Prompt', name: 'title', label: 'Write or improve the title', apply: 1, options: 3,
+  workKinds: ['Article', 'Book'], next: ['outline'],
+  prompts: { default: 'Suggest three titles.', Book: 'Suggest three book titles.', Post: '  ' } }
+
+function team() {
+  const f = fixture()
+  const api = createApi(openOrganization(f.organizationId, f.db))
+  const [alice, bob] = f.members.map(m => client(api, m.token))
+  return { f, alice, bob, org: client(api, f.orgKey.token) }
+}
+
+test('commands: the organization reads them, their owner changes them, a name is one command', async () => {
+  const { f, alice, bob, org } = team()
+  const created = await alice('/v1/commands', 'POST', title)
+  assert.equal(created.status, 201)
+  const { command } = await created.json()
+  assert.equal(command.name, 'title')
+  assert.deepEqual(command.prompts, { default: 'Suggest three titles.', Book: 'Suggest three book titles.' })
+  assert.equal(command.commandVersion, undefined)
+  assert.equal(command.partitionKey, undefined)
+  const row = f.rows.get(command.id)!
+  assert.equal(row.commandVersion, 1)
+  assert.equal(row.entityName, 'Command')
+  assert.equal(row.ownedBy, f.members[0].userId)
+
+  const path = '/v1/commands/' + command.id
+  // Every member reads it, by itself, in the list and by id.
+  assert.equal((await (await bob(path)).json()).command.label, title.label)
+  const listed = await (await bob('/v1/commands')).json()
+  assert.deepEqual(listed.commands.map((c: { id: string }) => c.id), [command.id])
+  assert.equal(listed.next, null)
+  assert.equal((await (await org(`/v1/commands?ids=${command.id}`)).json()).commands.length, 1)
+  assert.equal((await (await bob('/v1/commands?q=improve')).json()).commands.length, 1)
+  assert.equal((await (await bob('/v1/commands?q=draft')).json()).commands.length, 0)
+  assert.equal((await (await bob('/v1/commands?kinds=WebApi')).json()).commands.length, 0)
+  assert.equal((await bob('/v1/commands?kinds=Nope')).status, 400)
+
+  // Only its owner, or a manager, changes or deletes it.
+  assert.equal((await bob(path, 'PUT', title)).status, 403)
+  assert.equal((await bob(path, 'DELETE')).status, 403)
+  assert.equal((await alice('/v1/commands', 'POST', title)).status, 409)
+  const draft = await (await bob('/v1/commands', 'POST', { ...title, name: 'draft', label: 'Write a first draft', apply: 2 })).json()
+  assert.equal((await bob('/v1/commands/' + draft.command.id, 'PUT', title)).status, 409)
+
+  // A save replaces every field; the owner and the first writer stay.
+  const saved = await (await alice(path, 'PUT', { entityType: 'Prompt', name: 'title', label: 'Titles', apply: 1,
+    prompts: { default: 'Ten titles.' } })).json()
+  assert.equal(saved.command.label, 'Titles')
+  assert.equal(saved.command.options, undefined)
+  assert.equal(saved.command.workKinds, undefined)
+  assert.equal(saved.command.createdBy, f.members[0].userId)
+
+  // The organization's owner manages every member's commands.
+  f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
+  assert.equal((await alice('/v1/commands/' + draft.command.id, 'DELETE')).status, 204)
+  assert.equal((await alice(path, 'DELETE')).status, 204)
+  assert.equal((await alice(path)).status, 404)
+})
+
+test('commands: bodies follow the kind, the codes and the references', async () => {
+  const { alice } = team()
+  const options = await (await alice('/v1/commands/options')).json()
+  assert.deepEqual(options.kinds, ['Prompt', 'WebApi', 'Database', 'SendEmail'])
+  assert.deepEqual(options.workKinds, ['Article', 'Book', 'Post', 'Audio', 'Report'])
+  assert.equal(options.applyActions[1].label, 'Title')
+  assert.ok(options.parameterKinds.length)
+
+  for (const bad of [
+    { ...title, name: 'Title' }, { ...title, name: '1title' }, { ...title, name: 'a'.repeat(41) },
+    { ...title, apply: 99 }, { ...title, options: 13 }, { ...title, prompts: {} }, { ...title, prompts: { Video: 'x' } },
+    { ...title, workKinds: ['Video'] }, { ...title, capabilityId: '00000000-0000-4000-8000-000000000000' },
+    { ...title, entityType: 'Nope' }, { ...title, label: undefined }, { ...title, extra: 1 },
+    { entityType: 'WebApi', name: 'quote', label: 'Get a quote' },
+  ]) assert.equal((await alice('/v1/commands', 'POST', bad)).status, 400, JSON.stringify(bad))
+
+  // A command runs or uses only this organization's records, a capability of its own kind.
+  const missingId = '00000000-0000-4000-8000-000000000001'
+  assert.equal((await alice('/v1/commands', 'POST', { ...title, capabilityIds: [missingId] })).status, 400)
+  const web = await (await alice('/v1/capabilities', 'POST', { entityType: 'WebApi', name: 'Quotes', authPlacement: 0,
+    uri: 'https://api.example.com/q', httpMethod: 'GET' })).json()
+  const quote = { entityType: 'WebApi', name: 'quote', label: 'Get a quote', capabilityId: web.capability.id,
+    instruction: 'Ask for the symbol.' }
+  assert.equal((await alice('/v1/commands', 'POST', { ...quote, entityType: 'Database' })).status, 400)
+  const made = await alice('/v1/commands', 'POST', quote)
+  assert.equal(made.status, 201)
+  assert.equal((await made.json()).command.capabilityId, web.capability.id)
+  assert.equal((await alice('/v1/commands', 'POST', { ...title, capabilityIds: [web.capability.id] })).status, 201)
+})

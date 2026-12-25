@@ -26,6 +26,11 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | Your own member key | Saves your profile's names, handle, photo, specialty, tagline, description and time zone, never your email, status or roles. A taken handle is 409 `handle-taken` |
 | `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
 | `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
+| `GET`, `POST /api/v1/commands` | Member or organization key | The organization's commands, what members ask the team to do from a conversation's "/" menu, newest change first, 50 a page (`limit`, `after`, `q`, `kinds`, `ids`). A new command's name must be free: 409 `name-taken` |
+| `GET`, `PUT`, `DELETE /api/v1/commands/{id}` | Read: any member. Change: its owner or a manager | One command. A save replaces every field |
+| `GET /api/v1/commands/options` | Member or organization key | The command kinds, the `apply` codes, the kinds of work and the parameter kinds, with labels |
+| `GET`, `POST /api/v1/roles` | Member or organization key | The organization's roles and the commands each holds, newest change first, 50 a page (`limit`, `after`, `q`, `ids`; retired ones with `archived=1`) |
+| `GET`, `PUT`, `DELETE /api/v1/roles/{id}` | Read: any member. Change: its creator or a manager | One role. DELETE retires a role someone holds and deletes an unused one |
 
 ## Errors
 
@@ -37,12 +42,12 @@ An error response has a short code you can rely on, sometimes with a message:
 
 | Status | Codes | Meaning |
 | --- | --- | --- |
-| 400 | `invalid-request`, `invalid-body`, `invalid-kinds`, `invalid-ids`, `invalid-limit`, `invalid-after` | The request is malformed or has a field the endpoint does not take |
+| 400 | `invalid-request`, `invalid-body`, `invalid-kinds`, `invalid-ids`, `invalid-limit`, `invalid-after`, `invalid-reference` | The request is malformed or has a field the endpoint does not take |
 | 401 | `unauthorized` | No key, a wrong key, or a key whose member or organization can no longer act |
 | 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable` | The credential is valid but may not do this |
 | 404 | `not-found` | Nothing there, or nothing you may see |
 | 405 | No body | Wrong method. The `Allow` header lists the right ones |
-| 409 | `conflict` | Someone changed the record first. Read it again and retry |
+| 409 | `conflict`, `changed`, `name-taken` | Someone changed the record first (read it again and retry), or the name is another record's |
 | 503 | `service-unavailable` | The server cannot reach its settings or database |
 
 Responses that carry key or secret information are sent with `Cache-Control: no-store`.

@@ -185,4 +185,23 @@ export const CONTEXT_USES: Choice[] = [
 ]
 export const AS_TOOL = 0, AS_TEXT = 1, AS_MEMORY = 2
 
+// What a Prompt command's answer does (API 10): the shared library's Apply actions, by number.
+export const COMMAND_APPLY: Choice[] = [
+  { code: 0, label: 'Reply in the conversation' },
+  { code: 1, label: 'Title' },
+  { code: 2, label: 'Body' },
+  { code: 3, label: 'Opening' },
+  { code: 4, label: 'Ending' },
+  { code: 5, label: 'Selected text' },
+  { code: 6, label: 'Added at the end' },
+  { code: 7, label: 'Citation' },
+  { code: 8, label: 'One fix at a time' },
+  { code: 9, label: 'Kept in the piece\'s memory' },
+  { code: 10, label: 'Notes' },
+  { code: 11, label: 'Chapters' },
+  { code: 12, label: 'Subtitle' },
+  { code: 13, label: 'Store description' },
+  { code: 14, label: 'Cover idea' },
+]
+
 export const codes = (list: Choice[]) => new Set(list.map(c => c.code))
