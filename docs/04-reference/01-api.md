@@ -23,6 +23,7 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `GET /api/v1/users/{userId}/activity?limit=&after=` | Member or organization key | What a member did that used credits, newest first, 50 a page at most: each action's code, status, outcome, credits, USD and what each model used. Send `next` back as `after` for the page after. Your own, or, for the organization's owner and its Admins, anyone's; anyone else's is 403 `forbidden` |
 | `GET /api/v1/organizations/{orgId}/usage?limit=&after=` | Member or organization key | Your organization's usage, every action that used its credits, newest first, 50 a page by default and 100 at most, without who did it. Send `next` back as `after`. Another organization's is 404 |
 | `GET /api/v1/organizations/{orgId}/usage/summary` | Member or organization key | The balance, the plan and the latest 500 actions added up by action, service, model and day, each with credits and USD |
+| `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | Your own member key | Saves your profile's names, handle, photo, specialty, tagline, description and time zone, never your email, status or roles. A taken handle is 409 `handle-taken` |
 | `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
 | `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
 

@@ -132,8 +132,14 @@ export function createApi(resolve: Resolve) {
     }
     const account = /^\/api\/v1\/organizations\/([^/]+)\/(?:credits|members\/([^/]+)\/profile)$/.exec(path)
     if (account) {
-      if (method !== 'GET') return allowed('GET')
       const [, org, id] = account
+      if (id && method === 'PUT') {
+        // A person saves only their own profile, with their own key.
+        if (principal.credential !== 'user-key' || org !== organizationId || id !== userId) return missing()
+        if (params.size) return invalid()
+        return principal.saveProfile(request)
+      }
+      if (method !== 'GET') return allowed(id ? 'GET, PUT' : 'GET')
       if (!uuidPattern.test(org) || id && !uuidPattern.test(id)) return missing()
       const application = principal.credential === 'organization-key'
       const result = id ? await members.profile(org, id, application) : await members.credits(org, application)
