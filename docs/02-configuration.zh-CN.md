@@ -19,6 +19,9 @@ Wrightery 从服务器环境读取设置。开发时这些设置来自 `.env.dev
 | `CLERK_JWT_KEY` | Clerk 的 PEM 格式公钥 |
 | `CLERK_ISSUER` | 准确的 Clerk 签发方 |
 | `CLERK_AUTHORIZED_PARTIES` | 允许发送会话的网页来源，用逗号分隔 |
+| `MODEL_GATEWAY_KEY` | 模型网关的密钥，所有模型都经由它调用。没有它时，语音输入返回 503，实时语音输入返回 409 |
+| `MODEL_GATEWAY_URL` | 网关兼容 OpenRouter 的地址，默认 `https://openrouter.ai/api/v1` |
+| `MODEL_GATEWAY_REALTIME_URL` | 网关用于实时语音输入的 WebSocket 地址，须为 `wss://`。网关是 OpenRouter 时默认为 `wss://openrouter.ai/api/alpha/realtime` |
 | `ORGANIZATION_IDS_FOR_PUBLISH` | 允许在其注册域名上展示公开卡片的组织，用逗号分隔。留空表示都不允许 |
 | `WRIGHTERY_DEV_SETTINGS` | 仅用于开发。提供六项数据库和加密设置的文件 |
 

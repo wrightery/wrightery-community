@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -11,6 +11,10 @@
     "./next": {
       "types": "./dist/next.d.ts",
       "import": "./dist/next.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
@@ -34,12 +38,14 @@
     "@azure/storage-queue": "12.29.0",
     "@clerk/backend": "3.4.7",
     "fflate": "0.8.2",
-    "mongodb": "6.21.0"
+    "mongodb": "6.21.0",
+    "ws": "8.23.4"
   },
   "peerDependencies": {
-    "@wrightery/models": "0.3.0"
+    "@wrightery/models": "0.4.0"
   },
   "devDependencies": {
+    "@types/ws": "8.18.2",
     "@wrightery/models": "workspace:*"
   }
 }

@@ -1,14 +1,21 @@
 // The model gateway: one OpenRouter-compatible endpoint the installation's models are called through, set by
-// MODEL_GATEWAY_URL (default https://openrouter.ai/api/v1) and MODEL_GATEWAY_KEY. It never logs the key or the audio.
+// MODEL_GATEWAY_URL (default https://openrouter.ai/api/v1) and MODEL_GATEWAY_KEY. Live sessions use its realtime
+// WebSocket endpoint, MODEL_GATEWAY_REALTIME_URL, by default OpenRouter's wss://openrouter.ai/api/alpha/realtime. It
+// never logs the key or the audio.
 
-export type Gateway = { url: string; key: string; fetch?: typeof fetch }
+export type Gateway = { url: string; key: string; realtimeUrl?: string; fetch?: typeof fetch }
+
+const OPENROUTER = 'https://openrouter.ai/api/v1'
 
 export function gatewayFrom(env: Partial<Record<string, string>>): Gateway | undefined {
   const key = env.MODEL_GATEWAY_KEY?.trim()
   if (!key) return
-  const url = (env.MODEL_GATEWAY_URL?.trim() || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')
+  const url = (env.MODEL_GATEWAY_URL?.trim() || OPENROUTER).replace(/\/+$/, '')
   if (!/^https:\/\//.test(url)) throw Error('MODEL_GATEWAY_URL must be https')
-  return { url, key }
+  const realtimeUrl = env.MODEL_GATEWAY_REALTIME_URL?.trim() ||
+    (url === OPENROUTER ? 'wss://openrouter.ai/api/alpha/realtime' : undefined)
+  if (realtimeUrl !== undefined && !/^wss:\/\//.test(realtimeUrl)) throw Error('MODEL_GATEWAY_REALTIME_URL must be wss')
+  return { url, key, ...(realtimeUrl ? { realtimeUrl } : {}) }
 }
 
 /** A failed gateway call, with the cost the provider reported for it when it reported one. */

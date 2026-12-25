@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "bash run-dev.sh",
     "build": "pnpm build:models && pnpm build:api && pnpm build:docs && next build --webpack",
-    "start": "next start --hostname 127.0.0.1 --port \"${PORT:-3101}\"",
+    "start": "NODE_ENV=production PORT=\"${PORT:-3101}\" node server.mjs",
     "typecheck": "pnpm build:models && pnpm build:api && pnpm build:docs && tsc --noEmit",
     "test": "pnpm build:models && pnpm build:api && pnpm build:docs && node --test test/*.test.ts test/*.test.mjs",
     "build:api": "tsc -p packages/api/tsconfig.json",
@@ -33,6 +33,8 @@
     "@types/node": "22.20.5",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "typescript": "5.9.3"
+    "@types/ws": "8.18.2",
+    "typescript": "5.9.3",
+    "ws": "8.23.4"
   }
 }
