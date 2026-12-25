@@ -6,18 +6,20 @@ import { allowed, badBody, condition, empty, invalid, json, missing } from './re
 import type { Database } from './store.js'
 
 // API 10. A Role is a job members hold (agents, users, humans: a Member's `roleIds`, the first its primary one) and the
-// Commands that come with it (`commandIds`, in menu order). A Role marked `base` (1) is held by every agent of the
-// organization without being in anyone's roleIds. Roles are the organization's: every member reads them; their creator
-// or a manager changes them. One held by anyone is retired (`archivedAt`) instead of deleted. The Admin role (the one
-// named admin, any letter case: holding it makes a member an Admin, members.ts) keeps its name and is never retired or
-// deleted, and no other role may take that name.
+// Commands that come with it (`commandIds`, in menu order). A Role marked `common` (1) is held by every agent of the
+// organization without being in anyone's roleIds; an organization may have several. Roles are the organization's:
+// every member reads them; their creator or a manager changes them. Common roles are what an application gives every
+// agent, so only an application's own organization has them, and only its owner and Admins make a role common or
+// change or retire one that is (403 `common-not-allowed`). One held by anyone is retired (`archivedAt`) instead of
+// deleted. The Admin role (the one named admin, any letter case: holding it makes a member an Admin, members.ts) keeps
+// its name and is never retired or deleted, and no other role may take that name.
 type Row = Record<string, unknown> & { id: string; organizationId: string; partitionKey: string; entityName: string
   name: string; ownedBy?: string; createdBy?: string; createdAt: string; updatedAt: string; solutionId?: string
   archivedAt?: string; _etag: string }
 
 const id: Check = v => typeof v === 'string' && uuidPattern.test(v) ? v.toLowerCase() : BAD
 const checks: Record<string, Check> = { name: text(80), expertise: text(500), responsibilities: text(4000),
-  commandIds: list(id, 50), base: onOff }
+  commandIds: list(id, 50), common: onOff }
 // What a save sets; every other field a row already has (its search text aside) is kept.
 const EDITABLE = Object.keys(checks)
 
@@ -41,8 +43,10 @@ function present(row: Row) {
 }
 
 export function roles(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>) {
+  manager: () => Promise<boolean>, applicationOrganization: boolean) {
   const org = organizationId
+  // Whether this caller makes roles common: the owner or an Admin of an application's own organization.
+  const commonAllowed = async () => applicationOrganization && await manager()
   const scope = () => {
     const where = ["c.entityName = 'Role'", 'c.organizationId = @org', 'c.partitionKey = @org', 'NOT IS_DEFINED(c.garbageBinAt)',
       solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)']
@@ -129,6 +133,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
       if (isAdminName(input.name)) return json({ error: 'reserved-name' }, 409)
+      if (input.common === 1 && !await commonAllowed()) return json({ error: 'common-not-allowed' }, 403)
       if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
       if (await taken(input.name)) return json({ error: 'name-taken' }, 409)
       const now = new Date().toISOString()
@@ -138,6 +143,12 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       const { resource } = await db.data.items.create(row)
       return json({ role: present(resource as unknown as Row) }, 201)
     }
+    if (id === 'options') {
+      // What the caller may do with a role's form: `canSetCommon` 1 when they may make a role common, else -1.
+      if (method !== 'GET') return allowed('GET')
+      if (params.size) return invalid()
+      return json({ canSetCommon: await commonAllowed() ? 1 : -1 })
+    }
     if (!uuidPattern.test(id)) return missing()
     if (params.size) return invalid()
     const row = await lookup(id)
@@ -145,6 +156,8 @@ export function roles(db: Database, organizationId: string, userId: string, solu
     if (method === 'GET') return json({ role: present(row) })
     if (method !== 'PUT' && method !== 'DELETE') return allowed('GET, PUT, DELETE')
     if (!await mayChange(row)) return json({ error: 'forbidden' }, 403)
+    // A common role is every agent's: only the owner or an Admin changes or retires it.
+    if (row.common === 1 && !await manager()) return json({ error: 'common-not-allowed' }, 403)
     try {
       if (method === 'DELETE') {
         if (isAdminName(row.name)) return json({ error: 'built-in-role' }, 409)
@@ -159,6 +172,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       if (!input) return badBody()
       if (isAdminName(row.name) !== isAdminName(input.name))
         return json({ error: isAdminName(row.name) ? 'built-in-role' : 'reserved-name' }, 409)
+      if (input.common === 1 && !await commonAllowed()) return json({ error: 'common-not-allowed' }, 403)
       if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
       if (!row.archivedAt && await taken(input.name, id)) return json({ error: 'name-taken' }, 409)
       // A save replaces what the form edits; a role written before (its owner, when it was retired) keeps the rest.

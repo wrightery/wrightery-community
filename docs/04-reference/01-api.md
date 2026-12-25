@@ -31,6 +31,7 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `GET /api/v1/commands/options` | Member or organization key | The command kinds, the `apply` codes, the kinds of work and the parameter kinds, with labels |
 | `GET`, `POST /api/v1/roles` | Member or organization key | The organization's roles and the commands each holds, newest change first, 50 a page (`limit`, `after`, `q`, `ids`; retired ones with `archived=1`) |
 | `GET`, `PUT`, `DELETE /api/v1/roles/{id}` | Read: any member. Change: its creator or a manager | One role. DELETE retires a role someone holds and deletes an unused one |
+| `GET /api/v1/roles/options` | Member or organization key | `canSetCommon`: `1` when you may make a role common (every agent of the organization holds it), else `-1`. Only the owner and Admins of an application's own organization may, and only they change or retire a common role (403 `common-not-allowed`) |
 
 ## Errors
 
@@ -44,7 +45,7 @@ An error response has a short code you can rely on, sometimes with a message:
 | --- | --- | --- |
 | 400 | `invalid-request`, `invalid-body`, `invalid-kinds`, `invalid-ids`, `invalid-limit`, `invalid-after`, `invalid-reference` | The request is malformed or has a field the endpoint does not take |
 | 401 | `unauthorized` | No key, a wrong key, or a key whose member or organization can no longer act |
-| 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable` | The credential is valid but may not do this |
+| 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable`, `common-not-allowed` | The credential is valid but may not do this |
 | 404 | `not-found` | Nothing there, or nothing you may see |
 | 405 | No body | Wrong method. The `Allow` header lists the right ones |
 | 409 | `conflict`, `changed`, `name-taken`, `reserved-name`, `built-in-role` | Someone changed the record first (read it again and retry), the name is another record's or is reserved, or the record is built in (the Admin role keeps its name and stays) |

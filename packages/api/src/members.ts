@@ -1,5 +1,5 @@
 import { conversations } from './chats.js'
-import { ACTIVE, active, isUser, memberKeys, uuidPattern, type RecordHeader } from './credentials.js'
+import { ACTIVE, active, isUser, memberKeys, providersOf, signInsOf, usable, uuidPattern, type RecordHeader } from './credentials.js'
 import type { Database } from './store.js'
 import { roster, type Filters } from './roster.js'
 
@@ -27,25 +27,34 @@ async function tenantOf(db: Database, id: string) {
 }
 
 // One partition per lookup. Defer mutation until the host has selected one unambiguous account.
+// A sign-in answers to the account whose own identity (`authProvider` + `externalId`) it is, or one that lists it in
+// `signIns` (an identity an operator linked to it, matched exactly the same way): never to an email address. Of the
+// accounts that answer, a usable one wins; a disabled one (a retired duplicate) answers only when no usable one does,
+// and then refuses. Two usable ones are ambiguous.
 export async function findAccount(db: Database, org: string, input: SignIn, solution: string) {
   const { authProvider, externalId, email } = input
-  const query = (filter: string, parameters: { name: string; value: string }[]) =>
+  const query = (filter: string, parameters: { name: string; value: string | Record<string, string> }[]) =>
     db.data.items.query<User>({
       query: `SELECT TOP 2 * FROM c WHERE c.organizationId = @org AND NOT IS_DEFINED(c.garbageBinAt)
         AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))
         AND ${filter}`,
       parameters: [{ name: '@org', value: org }, ...parameters],
     }, { partitionKey: org }).fetchAll()
-  const { resources: accounts } = await query('c.authProvider = @provider AND c.externalId = @subject',
-    [{ name: '@provider', value: authProvider }, { name: '@subject', value: externalId }])
-  if (accounts.length > 1) throw Error('Ambiguous account')
-  const row = accounts[0] ?? (await query(
+  const { resources: accounts } = await query(
+    '((c.authProvider = @provider AND c.externalId = @subject) OR ARRAY_CONTAINS(c.signIns, @identity, true))',
+    [{ name: '@provider', value: authProvider }, { name: '@subject', value: externalId },
+      { name: '@identity', value: { authProvider, externalId } }])
+  const current = accounts.filter(row => usable(row.status))
+  if (current.length > 1) throw Error('Ambiguous account')
+  const row = current[0] ?? accounts[0] ?? (await query(
     'c.pending = true AND LOWER(c.email) = @email AND ARRAY_CONTAINS(c.solutionIds, @solution) ORDER BY c.createdAt DESC',
     [{ name: '@email', value: email.toLowerCase() }, { name: '@solution', value: solution }])).resources[0]
   if (!row) return
   const invite = accounts.length === 0
-  return { invite, createdAt: row.createdAt ?? '', async accept() {
+  return { invite, usable: usable(row.status), createdAt: row.createdAt ?? '', async accept() {
     if (!uuidPattern.test(row.id) || !isUser(row) || !active({ ...row, pending: invite ? false : row.pending }, org, row.id))
+      return
+    if (!invite && !signInsOf(row).some(one => one.authProvider === authProvider && one.externalId === externalId))
       return
     if (invite && (!row.pending || row.externalId || row.email.toLowerCase() !== email.toLowerCase() ||
         !Array.isArray(row.solutionIds) || !row.solutionIds.includes(solution) ||
@@ -70,11 +79,12 @@ export async function findAccount(db: Database, org: string, input: SignIn, solu
   } }
 }
 
+// `allowed` names the sign-ins that may act here; any of the member's own (its primary or a linked one) will do.
 export async function issueForMember(db: Database, org: string, userId: string, actor: string,
   solution?: string, allowed?: (provider: string) => boolean) {
   const { resource } = await db.data.item(userId, org).read<RecordHeader>()
-  if (!active(resource, org, userId) || !isUser(resource) || allowed && !allowed(resource.authProvider ?? '') ||
-      !await tenantOf(db, org)) return
+  if (!active(resource, org, userId) || !isUser(resource) ||
+      allowed && !providersOf(resource).some(allowed) || !await tenantOf(db, org)) return
   return memberKeys(db, org, userId).issue(actor, solution)
 }
 
@@ -89,13 +99,20 @@ export async function readCredits(db: Database, org: string) {
 
 export async function readProfile(db: Database, org: string, id: string, allowed: (provider: string) => boolean) {
   const { resource: row } = await db.data.item(id, org).read<RecordHeader & Record<string, unknown>>()
-  if (!active(row, org, id) || !isUser(row) || !allowed(row.authProvider ?? '') || !await tenantOf(db, org)) return
+  if (!active(row, org, id) || !isUser(row) || !providersOf(row).some(allowed) ||
+      !await tenantOf(db, org)) return
   const fields = ['id', 'email', 'firstName', 'lastName', 'displayName', 'handle', 'avatar', 'specialty',
     'tagline', 'description', 'timeZone']
   return { profile: Object.fromEntries(fields.map(k => [k, typeof row[k] === 'string' ? row[k] : ''])) }
 }
 
 export type Extension = {
+  /**
+   * Whether this organization is an application's own organization (its App Organization), whose owner and Admins run
+   * what the application gives every member: only there may a role be common (API 10). A host that passes an extension
+   * says so explicitly; without an extension (Community, one organization) the organization is the application's own.
+   */
+  applicationOrganization?: boolean
   credits?: (target: string) => ReturnType<typeof readCredits>
   profile?: (target: string, id: string) => ReturnType<typeof readProfile>
   find?: (input: SignIn, solution: string) => ReturnType<typeof findAccount>

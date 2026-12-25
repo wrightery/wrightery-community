@@ -31,6 +31,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/commands/options` | 成员或组织密钥 | 命令类型、`apply` 代码、作品类型和参数类型，各带标签 |
 | `GET`、`POST /api/v1/roles` | 成员或组织密钥 | 组织的角色及每个角色拥有的命令，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`；已停用的用 `archived=1`） |
 | `GET`、`PUT`、`DELETE /api/v1/roles/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个角色。DELETE 会停用有人担任的角色，删除没人用的角色 |
+| `GET /api/v1/roles/options` | 成员或组织密钥 | `canSetCommon`：你可以把角色设为通用角色（组织的每个智能体都担任它）时为 `1`，否则为 `-1`。只有应用自己组织的所有者和管理员可以，也只有他们能修改或停用通用角色（403 `common-not-allowed`） |
 
 ## 错误
 
@@ -44,7 +45,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | --- | --- | --- |
 | 400 | `invalid-request`、`invalid-body`、`invalid-kinds`、`invalid-ids`、`invalid-limit`、`invalid-after`、`invalid-reference` | 请求格式不对，或带了接口不接受的字段 |
 | 401 | `unauthorized` | 没有密钥、密钥错误，或者密钥对应的成员或组织已不能操作 |
-| 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable` | 凭据有效，但无权做这件事 |
+| 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable`、`common-not-allowed` | 凭据有效，但无权做这件事 |
 | 404 | `not-found` | 不存在，或你无权看到 |
 | 405 | 无响应体 | 方法不对，`Allow` 响应头列出正确的方法 |
 | 409 | `conflict`、`changed`、`name-taken`、`reserved-name`、`built-in-role` | 记录已被别人先改了（重新读取后再试），名字已被其他记录使用或是保留名，或记录是内置的（Admin 角色不能改名、停用或删除） |

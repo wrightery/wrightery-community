@@ -112,6 +112,52 @@ test('only an application invitation can be claimed, with conditional write and 
   for (const field of ['externalId','roleIds','partitionKey','_etag']) assert.ok(!(field in body.user))
 })
 
+test('a linked sign-in answers as its account; an email match alone never links; a disabled duplicate never answers', async () => {
+  const f = fixture()
+  f.rows.get(f.orgKey.userId)!.isRootAdmin = true
+  const [owner, other] = f.members
+  const account = f.rows.get(owner.userId)!
+  const email = 'owner@example.org'
+  Object.assign(account, { authProvider: 'clerk:console:https://console.example.org', externalId: 'user_console',
+    email, solutionIds: ['studio'], _etag: 'o' })
+  const api = host(() => openOrganization(f.organizationId, f.db, origin))
+  const login = async () => {
+    const response = await client(api, f.orgKey.token)('/v1/members', 'POST', { authProvider, externalId: 'user_studio', email })
+    return { status: response.status, body: await response.json() }
+  }
+  // The same email through another sign-in is another person until an operator links the sign-in.
+  assert.deepEqual(await login(), { status: 403, body: { error: 'invitation-required' } })
+  account.signIns = [{ authProvider, externalId: 'user_studio' }]
+  const linked = await login()
+  assert.equal(linked.status, 200)
+  assert.equal(linked.body.isNew, false)
+  assert.equal(linked.body.user.id, owner.userId)
+  assert.equal(linked.body.user.authProvider, authProvider)
+  for (const field of ['signIns', 'externalId']) assert.ok(!(field in linked.body.user))
+  // A link is a provider and its subject, matched exactly: half of one, or a bare subject, links nothing.
+  account.signIns = [{ authProvider }, { externalId: 'user_studio' }, 'user_studio', { authProvider: authProvider + 'x', externalId: 'user_studio' }]
+  assert.deepEqual(await login(), { status: 403, body: { error: 'invitation-required' } })
+
+  // The duplicate the sign-in made before the link, retired: the linked account answers, never the duplicate.
+  account.signIns = [{ authProvider, externalId: 'user_studio' }]
+  const duplicate = f.rows.get(other.userId)!
+  Object.assign(duplicate, { authProvider, externalId: 'user_studio', email, status: -1, solutionIds: ['studio'] })
+  assert.equal((await login()).body.user.id, owner.userId)
+  // Two usable accounts answering one sign-in: ambiguous, so neither.
+  duplicate.status = 1
+  assert.equal((await login()).status, 503)
+  // A disabled account alone is refused, and never falls through to an invitation.
+  duplicate.status = -1
+  delete account.signIns
+  const invite = randomUUID()
+  f.rows.set(invite, { id: invite, organizationId: f.organizationId, partitionKey: f.organizationId,
+    entityName: 'Member', entityType: 'User', pending: true, email, solutionIds: ['studio'] })
+  assert.deepEqual(await login(), { status: 403, body: { error: 'account-unavailable' } })
+  // An account the sign-in is linked to that is itself disabled refuses too.
+  Object.assign(duplicate, { externalId: 'user_other', signIns: [{ authProvider, externalId: 'user_studio' }] })
+  assert.deepEqual(await login(), { status: 403, body: { error: 'account-unavailable' } })
+})
+
 test('remote invitation, role checks and filtered roster across tied timestamps', { skip: !process.env.TEST_REMOTE }, async t => {
   const f = remoteFixture()
   const org = f.organizationId
