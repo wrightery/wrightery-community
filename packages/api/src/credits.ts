@@ -10,6 +10,8 @@ export const ACTION_DICTATION = 1
 export const HELD = 0
 export const SETTLED = 1
 export const RELEASED = -1
+export const SUCCEEDED = 1
+export const FAILED = -1
 const HOLD_MS = 2 * 60 * 60_000
 const ATTEMPTS = 20
 const PAUSE_MS = [10, 250]
@@ -18,8 +20,8 @@ export type Hold = { credits: number; createdAt: string; expiresAt: string }
 export type Organization = { id: string; partitionKey: string; entityName: string; creditBalance?: number
   creditReservations?: Record<string, Hold>; updatedAt?: string; _etag: string }
 /** What one model used and cost, its units each named (`seconds`, `inputTokens`, …). */
-export type Usage = { model: string; usd: number; seconds?: number; inputTokens?: number; outputTokens?: number
-  images?: number; characters?: number; calls?: number }
+export type Usage = { model: string; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
+  outputTokens?: number; images?: number; characters?: number; calls?: number }
 
 /** Credits for a cost in USD, at the catalog's rate. Kept fractional. */
 export const creditsFor = (usd: number) => usd * catalog.creditsPerUsd
@@ -91,26 +93,28 @@ async function change<T>(data: Container, organizationId: string, mutate: (org: 
 }
 
 type UsageRecord = { id: string; partitionKey: string; organizationId: string; entityName: 'CreditUsage'; actionType: number
-  actorUserId: string; status: number; credits?: number; usd?: number; overshootCredits?: number; creditsPerUsd?: number
-  breakdown?: (Usage & { credits: number })[]; ownerEntityName?: string; ownerId?: string
-  createdAt: string; createdBy: string; updatedAt: string; updatedBy: string; _etag?: string }
+  actorUserId: string; status: number; outcome?: number; title?: string; credits?: number; usd?: number; overshootCredits?: number; creditsPerUsd?: number
+  breakdown?: (Usage & { credits: number })[]; ownerEntityName?: string; ownerId?: string; solutionId?: string
+  ownedBy: string; ownedAt: string; createdAt: string; createdBy: string; updatedAt: string; updatedBy: string; _etag?: string }
 
 export type Refusal = { status: 402; balance: number; required: number } | { status: 503 } | { status: 409 }
 
-export function credits(data: Container, organizationId: string, userId: string) {
+/** `solutionId` is the application the member acts through, when the server knows it (API 01). */
+export function credits(data: Container, organizationId: string, userId: string, solutionId?: string) {
   const record = (id: string) => data.item(id, organizationId)
   async function read(id: string) {
     const { resource: row } = await record(id).read<UsageRecord>()
     if (row && row.partitionKey === organizationId && row.entityName === 'CreditUsage') return row
   }
-  async function finish(id: string, status: number, usage: Usage[], overshoot: number) {
+  async function finish(id: string, status: number, usage: Usage[], overshoot: number, outcome?: number) {
     const row = await read(id)
     if (!row) return
     const breakdown = usage.map(entry => ({ ...entry, credits: creditsFor(entry.usd) }))
     const usd = breakdown.reduce((sum, entry) => sum + entry.usd, 0)
     const now = new Date().toISOString()
-    await record(id).replace({ ...row, status, usd, credits: creditsFor(usd), creditsPerUsd: catalog.creditsPerUsd, breakdown,
-      ...(overshoot > 0 ? { overshootCredits: overshoot } : {}), updatedAt: now, updatedBy: userId })
+    await record(id).replace({ ...row, status, ...(outcome !== undefined ? { outcome } : {}), usd, credits: creditsFor(usd),
+      creditsPerUsd: catalog.creditsPerUsd, breakdown, ...(overshoot > 0 ? { overshootCredits: overshoot } : {}),
+      updatedAt: now, updatedBy: userId })
   }
   return {
     /**
@@ -133,6 +137,7 @@ export function credits(data: Container, organizationId: string, userId: string)
         try {
           await data.items.create({ id, partitionKey: organizationId, organizationId, entityName: 'CreditUsage', actionType,
             actorUserId: userId, status: HELD, ...(owner ? { ownerEntityName: owner.entityName, ownerId: owner.id } : {}),
+            ...(solutionId ? { solutionId } : {}), ownedBy: userId, ownedAt: now,
             createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId })
         } catch (error) {
           if ((error as { code?: number }).code !== 409) throw error
@@ -140,24 +145,27 @@ export function credits(data: Container, organizationId: string, userId: string)
       }
       return { held: result.held }
     },
-    /** Settle the action at what it used: the rest of the hold back, or the difference charged into debt. */
-    async settle(id: string, usage: Usage[]) {
+    /**
+     * Settle the action at what it used: the rest of the hold back, or the difference charged into debt. `result` is
+     * the record's `outcome`, whether the action did its work: a failed call that reports a cost is settled as `FAILED`.
+     */
+    async settle(id: string, usage: Usage[], result = SUCCEEDED) {
       const actual = creditsFor(usage.reduce((sum, entry) => sum + entry.usd, 0))
       const outcome = await change(data, organizationId, org => {
         const settled = reconcile(org, id, actual)
         return { org: settled?.org, result: settled ? settled.overshoot : undefined }
       })
       if ('busy' in outcome) return { status: 503 as const }
-      if (outcome.result !== undefined) await finish(id, SETTLED, usage, outcome.result)
+      if (outcome.result !== undefined) await finish(id, SETTLED, usage, outcome.result, result)
       return { credits: actual }
     },
-    /** Give the whole hold back: the provider refused without cost. */
-    async release(id: string) {
+    /** Give the whole hold back: the provider refused without cost (`FAILED`), or the action never started (none). */
+    async release(id: string, result?: number) {
       const outcome = await change(data, organizationId, org => {
         const released = reconcile(org, id, 0)
         return { org: released?.org, result: !!released }
       })
-      if (!('busy' in outcome) && outcome.result) await finish(id, RELEASED, [], 0)
+      if (!('busy' in outcome) && outcome.result) await finish(id, RELEASED, [], 0, result)
     },
     read,
   }

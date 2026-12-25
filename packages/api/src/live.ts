@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { Container } from '@azure/cosmos'
 import { findModel } from '@wrightery/models'
-import { ACTION_DICTATION, credits, creditsFor, reserve, type Organization } from './credits.js'
+import { ACTION_DICTATION, FAILED, SUCCEEDED, credits, creditsFor, reserve, type Organization } from './credits.js'
 import { withoutSoundNotes } from './dictation.js'
 import { memberModelFor, readChoices, readMemberChoices } from './settings.js'
 import { allowed, badBody, condition, json } from './responses.js'
@@ -119,8 +119,8 @@ const join = (parts: string[]) => parts.map(part => part.trim()).filter(Boolean)
  * session's time at the model's price, the time the model's provider charges for, pauses included. A cancel or a
  * closed browser still pays for that time; a session the gateway never opened is not charged.
  */
-export function liveSession(db: Database, organizationId: string, userId: string, ticket: LiveTicket) {
-  const pay = credits(db.data, organizationId, userId)
+export function liveSession(db: Database, organizationId: string, userId: string, ticket: LiveTicket, solutionId?: string) {
+  const pay = credits(db.data, organizationId, userId, solutionId)
   return async (client: LiveClient, limits: LiveLimits = {}) => {
     const { maxMs = LIVE_MAX_SECONDS * 1000, startMs = 10_000, commitMs = 10_000 } = limits
     const say = (message: Record<string, unknown>) => { try { client.send(JSON.stringify(message)) } catch { /* gone */ } }
@@ -155,8 +155,10 @@ export function liveSession(db: Database, organizationId: string, userId: string
       const seconds = Math.max(1, Math.ceil((Date.now() - started) / 10)) / 100
       const usd = price! * seconds / 60
       try {
-        if (opened) await pay.settle(id, [{ model: ticket.model, usd, seconds }])
-        else await pay.release(id)
+        // A session the person cancelled did its work; only an error is a failed action.
+        const result = typeof outcome === 'object' ? FAILED : SUCCEEDED
+        if (opened) await pay.settle(id, [{ model: ticket.model, usd, seconds }], result)
+        else await pay.release(id, typeof outcome === 'object' ? FAILED : undefined)
       } catch {
         outcome = { error: 'failed' }
       }
