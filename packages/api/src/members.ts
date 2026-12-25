@@ -35,7 +35,8 @@ export async function findAccount(db: Database, org: string, input: SignIn, solu
   const { authProvider, externalId, email } = input
   const query = (filter: string, parameters: { name: string; value: string | Record<string, string> }[]) =>
     db.data.items.query<User>({
-      query: `SELECT TOP 2 * FROM c WHERE c.organizationId = @org AND NOT IS_DEFINED(c.garbageBinAt)
+      // Enough rows to see a usable account behind retired duplicates, and a second usable one.
+      query: `SELECT TOP 10 * FROM c WHERE c.organizationId = @org AND NOT IS_DEFINED(c.garbageBinAt)
         AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))
         AND ${filter}`,
       parameters: [{ name: '@org', value: org }, ...parameters],

@@ -143,6 +143,12 @@ test('a linked sign-in answers as its account; an email match alone never links;
   const duplicate = f.rows.get(other.userId)!
   Object.assign(duplicate, { authProvider, externalId: 'user_studio', email, status: -1, solutionIds: ['studio'] })
   assert.equal((await login()).body.user.id, owner.userId)
+  for (let n = 0; n < 3; n++) {
+    const retired = randomUUID()
+    f.rows.set(retired, { ...duplicate, id: retired, _etag: 'r' })
+  }
+  assert.equal((await login()).body.user.id, owner.userId)
+  for (const [id, row] of f.rows) if (row.status === -1 && id !== other.userId) f.rows.delete(id)
   // Two usable accounts answering one sign-in: ambiguous, so neither.
   duplicate.status = 1
   assert.equal((await login()).status, 503)
