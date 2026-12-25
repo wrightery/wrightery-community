@@ -7,7 +7,7 @@ import { isLiveTicket, type Resolve } from './auth.js'
 export { bindInstallation, parseOrganization, openOrganization, isLiveTicket, type Resolve } from './auth.js'
 export { LIVE_PATH, LIVE_MAX_SECONDS, type LiveClient, type LiveLimits } from './live.js'
 export { connect, type Database, type Agent } from './store.js'
-export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, type Organization, type Usage } from './credits.js'
+export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, SUCCEEDED, FAILED, type Organization, type Usage } from './credits.js'
 export { gatewayFrom, transcribe, GatewayError, type Gateway, type ProviderOptions } from './gateway.js'
 export { runQuery, hasRunner, bindQuery, classifyOperation, gateOperation, type Connection, type Rows } from './runners/index.js'
 export type { Network, MongoConnect } from './network.js'
@@ -144,6 +144,11 @@ export function createApi(resolve: Resolve) {
       const filters = parseFilters(params)
       if (typeof filters === 'string') return json({ error: filters }, 400)
       return json(await members.list(filters))
+    }
+    const activityRoute = /^\/api\/v1\/users\/([^/]+)\/activity$/.exec(path)
+    if (activityRoute) {
+      if (!uuidPattern.test(activityRoute[1])) return missing()
+      return principal.activity(request, activityRoute[1])
     }
     const keyRoute = /^\/api\/v1\/users\/([^/]+)\/api-key$/.exec(path)
     if (keyRoute || path === '/api/v1/members') {

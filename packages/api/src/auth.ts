@@ -12,6 +12,7 @@ import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
+import { activity } from './activity.js'
 import { liveSession, liveTickets, redeemTicket, type LiveTicket } from './live.js'
 
 const userKey = new RegExp(`^wu_(${uuid})_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
@@ -73,9 +74,10 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       library: library(db, organizationId),
       settings: modelSettings(db.settings, organizationId, userId),
       memberSettings: memberModelSettings(db.settings, organizationId, userId),
-      dictation: dictation(db, organizationId, userId),
+      dictation: dictation(db, organizationId, userId, solutionId),
       dictationLive: liveTickets(db, organizationId, userId),
-      live: live && liveSession(db, organizationId, userId, live),
+      activity: activity(db, organizationId, userId, manager),
+      live: live && liveSession(db, organizationId, userId, live, solutionId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
       capabilities: capabilitiesApi,

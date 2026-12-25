@@ -20,6 +20,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `POST /api/v1/dictation` | 成员密钥 | 把一段录音写成文字，不含 [laughs] 这类声音标注和口头语，使用你自己的语音输入模型，没有则用组织的，从积分中付费 |
 | `POST /api/v1/dictation/live` | 成员密钥 | 一次性票据，60 秒内有效，用于边说边出字的实时会话。你的语音输入模型没有实时版本时返回 409 `live-unavailable` |
 | `GET /api/v1/dictation/live?ticket=…`（WebSocket） | 票据 | 实时会话：发送 16 kHz PCM 音频，收到边说边出的文字和最终文字，按会话时长从积分中付费 |
+| `GET /api/v1/users/{userId}/activity?limit=&after=` | 成员或组织密钥 | 某位成员用过积分的操作，最新的在前，每页最多 50 条：每次操作的代码、状态、结果、积分、美元金额以及每个模型的用量。把 `next` 作为 `after` 发回即可取下一页。只能看自己的；组织所有者和管理员可以看任何人的，其他人看别人的返回 403 `forbidden` |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
 
