@@ -38,6 +38,25 @@ export function createApi(resolve: Resolve) {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483647) return invalid()
       return json(await principal.library(params))
     }
+    // One published work for a site's reading page, and a picture in it (API 03). Same key and site rules as the list.
+    const publishedRoute = /^\/api\/published\/([^/]+)(?:\/images\/([^/]+))?$/.exec(path)
+    if (publishedRoute) {
+      if (principal.credential !== 'organization-key') return json({ error: 'unauthorized' }, 401)
+      if (method !== 'GET') return allowed('GET')
+      if (params.has('organization') || params.has('member')) return missing()
+      const decode = (part: string) => { try { return decodeURIComponent(part) } catch { return '' } }
+      const key = decode(publishedRoute[1])
+      if (!key) return missing()
+      if (publishedRoute[2]) {
+        const image = await principal.published.image(key, decode(publishedRoute[2]), params)
+        if (image === 'not-found') return missing()
+        if (image === 'unavailable') return json({ error: 'storage-unavailable' }, 503)
+        // Published pictures may be reused for half an hour; the signed address lives an hour.
+        return new Response(null, { status: 302, headers: { location: image, 'cache-control': 'public, max-age=1800' } })
+      }
+      const piece = await principal.published.piece(key, params)
+      return piece ? json(piece) : missing()
+    }
     if (identity) {
       if (params.size) return invalid()
       return method === 'GET' ? json({ organizationId, userId }) : allowed('GET')

@@ -5,6 +5,7 @@ import { socialGroups } from './social-groups.js'
 import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
+import { published } from './published.js'
 import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
@@ -74,6 +75,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       works: works(db, organizationId, userId, solutionId),
       draft: draft(db, organizationId, userId, solutionId),
       library: library(db, organizationId),
+      published: published(db, organizationId),
       settings: modelSettings(db.settings, organizationId, userId),
       memberSettings: memberModelSettings(db.settings, organizationId, userId),
       dictation: dictation(db, organizationId, userId, solutionId),

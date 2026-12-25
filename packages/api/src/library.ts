@@ -1,40 +1,25 @@
 import type { Database } from './store.js'
+import { chapterRows, excerpt, limitedTo, publishedKinds as kinds, publishingSite, settingList, shownDark,
+  splitList } from './published.js'
 
-const kinds = ['Book', 'Article', 'Video', 'Post']
-type Setting = { id: string; partitionKey: string; organizationId: string; entityName: string
-  entityType: string; value?: Record<string, unknown> }
 type Card = { id: string; slug?: string; kind: string; name: string; tagline?: string; description?: string
-  coverImageLight?: string; coverImageDark?: string; coverImageThemed?: boolean; mainLanguage?: string
-  publishedAt: string; updatedAt: string; subscriptions?: string[] }
-
-async function setting(db: Database, org: string, id: string, type: string, field: string) {
-  const { resource } = await db.settings.item(id, org).read<Setting>()
-  if (!resource || resource.id !== id || resource.partitionKey !== org || resource.organizationId !== org ||
-      resource.entityName !== 'Setting' || resource.entityType !== type || 'garbageBinAt' in resource) return []
-  const list = resource.value?.[field]
-  return Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []
-}
-
-const split = (value: string) => value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
-const domain = (value: string) => value.trim().toLowerCase().replace(/^www\./,'').replace(/:\d+$/, '')
+  coverImageLight?: string; coverImageDark?: string; coverImageThemed?: number; mainLanguage?: string
+  publishedAt: string; updatedAt: string; subscriptions?: string[]; outline?: Parameters<typeof excerpt>[1] }
 const kind = 'c.entityType'
 
 // A site's organization key can only list outward-facing cards assigned to that site.
 export function library(db: Database, org: string) {
   return async (params: URLSearchParams) => {
-    const site = domain(params.get('site') ?? '')
     const page = Math.max(1, Number.parseInt(params.get('page') ?? '1',10) || 1)
     const pageSize = Math.min(1000, Math.max(1, Number.parseInt(params.get('pageSize') ?? '25',10) || 25))
     const search = params.get('q')?.trim() ?? ''
     const count = !search && params.get('count') === '1'
     const chapters = params.get('chapters') === '1'
     const empty = count ? { count: 0 } : { pieces: [], page, pageSize, kinds: [], hasMore: false }
-    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(site) ||
-        !split(process.env.ORGANIZATION_IDS_FOR_PUBLISH ?? '').includes(org)) return empty
-    const domains = await setting(db,org,'setting-web-sites','WebSites','domains')
-    if (!domains.some(value => domain(value) === site)) return empty
-    const subscriptions = await setting(db,org,'setting-subscriptions','Subscriptions','names')
-    const held = split(params.get('subscriptions') ?? '')
+    const site = await publishingSite(db, org, params.get('site'))
+    if (!site) return empty
+    const subscriptions = await settingList(db,org,'setting-subscriptions','Subscriptions','names')
+    const held = splitList(params.get('subscriptions') ?? '')
     const selected = params.get('kinds')?.split(',') ?? kinds
     const where = [
       'c.organizationId = @org', "c.entityName = 'Context'", 'c.visibility = 1', 'NOT IS_DEFINED(c.garbageBinAt)',
@@ -63,13 +48,21 @@ export function library(db: Database, org: string) {
     const card = (row: Card) => ({
       key: row.slug || row.id, kind: row.kind, title: row.name, tagline: row.tagline || undefined,
       description: row.description || undefined, coverImageLight: row.coverImageLight,
-      coverImageDark: row.coverImageThemed === false ? undefined : row.coverImageDark,
+      coverImageDark: shownDark(row.coverImageDark, row.coverImageThemed),
       mainLanguage: row.mainLanguage, publishedAt: row.publishedAt, updatedAt: row.updatedAt,
-      subscriptions: subscriptions.filter(plan => row.subscriptions?.some(s => s.toLowerCase() === plan.toLowerCase())),
-      audience: 1,
+      subscriptions: limitedTo(row, subscriptions), audience: 1,
     })
+    // Each listed Post carries its opening text: one chapter query for the Posts on the page.
+    const withExcerpts = async <T extends { kind: string }>(rows: Card[], cards: T[]) => {
+      const posts = rows.filter(r => r.kind === 'Post')
+      if (!posts.length) return cards
+      const bodies = await chapterRows(db, org, 'Post', posts.map(p => p.id))
+      const text = new Map(posts.map(p => [p.id, excerpt(bodies.filter(b => b.ownerId === p.id), p.outline,
+        p.mainLanguage || 'en')]))
+      return cards.map((c, i) => rows[i]?.kind === 'Post' && text.get(rows[i]!.id) ? { ...c, excerpt: text.get(rows[i]!.id) } : c)
+    }
     const fields = `c.id, c.slug, ${kind} AS kind, c.name, c.tagline, c.description, c.coverImageLight,
-      c.coverImageDark, c.coverImageThemed, c.mainLanguage, c.publishedAt, c.updatedAt, c.subscriptions`
+      c.coverImageDark, c.coverImageThemed, c.mainLanguage, c.publishedAt, c.updatedAt, c.subscriptions, c.outline`
     type Chapter = { id: string; ownerId: string; ownerEntityName: string; title?: string
       updatedAt?: string; chapterIndex?: number }
     const chapterFilter = "c.organizationId = @org AND c.entityName = 'Chapter' AND NOT IS_DEFINED(c.garbageBinAt)"
@@ -103,15 +96,16 @@ export function library(db: Database, org: string) {
         parameters: [...parameters, { name: '@kinds', value: filtered }, { name: '@ids', value: ids }],
       }, { partitionKey: org }).fetchAll()).resources
       const byId = new Map(visible.map(row => [row.id,row]))
-      const pieces = ids.flatMap(id => {
+      const found = ids.flatMap(id => {
         const row = byId.get(id)
         if (!row) return []
-        if (direct.has(id)) return [card(row)]
+        if (direct.has(id)) return [{ row, card: card(row) }]
         const hit = hits.find(h => h.ownerId === id && h.ownerEntityName === row.kind)
         if (!hit) return []
-        return [{ ...card(row), match: row.kind === 'Book'
-          ? { chapterId: hit.id, chapterTitle: hit.title ?? '' } : undefined }]
+        return [{ row, card: { ...card(row), match: row.kind === 'Book'
+          ? { chapterId: hit.id, chapterTitle: hit.title ?? '' } : undefined } }]
       }).slice(0,50)
+      const pieces = await withExcerpts(found.map(f => f.row), found.map(f => f.card))
       return { ...result, pieces, pageSize: pieces.length }
     }
     const [rows, present] = await Promise.all([
@@ -133,8 +127,10 @@ export function library(db: Database, org: string) {
         refs.set(row.ownerId,list)
       }
     }
-    const pieces = visible.map(row => chapters && row.kind === 'Book'
+    const cards = visible.map(row => chapters && row.kind === 'Book'
       ? { ...card(row), chapters: refs.get(row.id) ?? [] } : card(row))
+    // A sitemap page needs only addresses, so its Posts skip the excerpt read.
+    const pieces = chapters ? cards : await withExcerpts(visible, cards)
     return { pieces, page, pageSize, kinds: kinds.filter(k => present.includes(k)), hasMore: rows.length > pageSize }
   }
 }

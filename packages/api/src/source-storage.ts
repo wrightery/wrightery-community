@@ -1,4 +1,4 @@
-import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
+import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
 import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
 
 export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
@@ -36,6 +36,11 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
     },
     async remove(path: string) {
       await blobs.getBlobClient(path).deleteIfExists()
+    },
+    /** A read-only address for one private file, valid for `seconds`. */
+    async readUrl(path: string, seconds: number) {
+      return blobs.getBlobClient(path).generateSasUrl({ permissions: BlobSASPermissions.parse('r'),
+        expiresOn: new Date(Date.now() + seconds * 1000) })
     },
     async index(id: string, organizationId: string, userId: string, ownerId: string, documentId: string) {
       if (!queue) throw Error('Indexing unavailable')
