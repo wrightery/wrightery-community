@@ -26,6 +26,11 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | 你本人的成员密钥 | 保存你的姓名、用户名、头像、专长、简短介绍、详细说明和时区，从不写入邮箱、状态或角色。用户名已被占用时返回 409 `handle-taken` |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
+| `GET`、`POST /api/v1/commands` | 成员或组织密钥 | 组织的命令，即成员在对话的“/”菜单里请团队做的事，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`kinds`、`ids`）。新命令的名字不能已被占用：409 `name-taken` |
+| `GET`、`PUT`、`DELETE /api/v1/commands/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个命令。保存会替换全部字段 |
+| `GET /api/v1/commands/options` | 成员或组织密钥 | 命令类型、`apply` 代码、作品类型和参数类型，各带标签 |
+| `GET`、`POST /api/v1/roles` | 成员或组织密钥 | 组织的角色及每个角色拥有的命令，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`；已停用的用 `archived=1`） |
+| `GET`、`PUT`、`DELETE /api/v1/roles/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个角色。DELETE 会停用有人担任的角色，删除没人用的角色 |
 
 ## 错误
 
@@ -37,12 +42,12 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 
 | 状态码 | 代码 | 含义 |
 | --- | --- | --- |
-| 400 | `invalid-request`、`invalid-body`、`invalid-kinds`、`invalid-ids`、`invalid-limit`、`invalid-after` | 请求格式不对，或带了接口不接受的字段 |
+| 400 | `invalid-request`、`invalid-body`、`invalid-kinds`、`invalid-ids`、`invalid-limit`、`invalid-after`、`invalid-reference` | 请求格式不对，或带了接口不接受的字段 |
 | 401 | `unauthorized` | 没有密钥、密钥错误，或者密钥对应的成员或组织已不能操作 |
 | 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable` | 凭据有效，但无权做这件事 |
 | 404 | `not-found` | 不存在，或你无权看到 |
 | 405 | 无响应体 | 方法不对，`Allow` 响应头列出正确的方法 |
-| 409 | `conflict` | 记录已被别人先改了，重新读取后再试 |
+| 409 | `conflict`、`changed`、`name-taken` | 记录已被别人先改了，重新读取后再试，或名字已被其他记录使用 |
 | 503 | `service-unavailable` | 服务器连不上自己的设置或数据库 |
 
 带有密钥或机密信息的响应都使用 `Cache-Control: no-store`。

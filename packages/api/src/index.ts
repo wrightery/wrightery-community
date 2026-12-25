@@ -105,6 +105,11 @@ export function createApi(resolve: Resolve) {
     }
     const capability = /^\/api\/v1\/capabilities(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
     if (capability) return principal.capabilities(request, capability[1], capability[2])
+    // Commands and the Roles that hold them (API 10): the organization's, read by every member.
+    const command = /^\/api\/v1\/commands(?:\/([^/]+))?$/.exec(path)
+    if (command) return principal.commands(request, command[1])
+    const role = /^\/api\/v1\/roles(?:\/([^/]+))?$/.exec(path)
+    if (role) return principal.roles(request, role[1])
     const context = /^\/api\/v1\/contexts(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/.exec(path)
     if (context) return principal.contexts(request, context[1], context[2], context[3])
     const { members } = principal
