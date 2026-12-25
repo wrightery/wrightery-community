@@ -6,7 +6,7 @@ import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
 import { published } from './published.js'
-import { active, connectionStatus, matches, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
+import { active, connectionStatus, matches, providersOf, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { memberModelSettings, modelSettings } from './settings.js'
@@ -62,10 +62,14 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       [organizationId, userId].map(id => db.data.item(id, organizationId).read<RecordHeader>()))
     if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization' ||
         !active(member, organizationId, userId) || !isUser(member)) return
-    const solutionId = origin?.(organizationId, user || ticket ? member.authProvider ?? '' : undefined)
+    // A member key acts as the application its member signs in through: its own sign-in's, else the one application
+    // all its linked sign-ins (API 01) belong to here. An organization key acts as the organization's application.
+    const solutionId = user || ticket ? applicationOf(member, organizationId, origin) : origin?.(organizationId, undefined)
     const members = access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value))
     // The organization's owner and its Admins manage every member's records.
     const manager = async () => tenant.ownedBy === userId || await members.admin()
+    // Only an application's own organization has common roles (API 10). Community's one organization is its own.
+    const applicationOrganization = extension ? extension.applicationOrganization === true : true
     const contextsApi = contexts(db, organizationId, userId, solutionId, manager)
     const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager)
     const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager)
@@ -90,7 +94,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       members,
       capabilities: capabilitiesApi,
       commands: commands(db, organizationId, userId, solutionId, capabilitiesApi, contextsApi, manager),
-      roles: roles(db, organizationId, userId, solutionId, manager),
+      roles: roles(db, organizationId, userId, solutionId, manager, applicationOrganization),
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,
@@ -99,6 +103,13 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
   }
 }
 export type Resolve = ReturnType<typeof openOrganization>
+
+function applicationOf(member: RecordHeader, organizationId: string, origin?: Origin) {
+  const [own, ...linked] = providersOf(member).map(provider => origin?.(organizationId, provider))
+  if (own) return own
+  const agreed = new Set(linked.filter(Boolean))
+  return agreed.size === 1 ? [...agreed][0] : undefined
+}
 
 // Competing replicas can only create the same singleton. Never overwrite it.
 export async function bindInstallation(input: unknown, db: Database, setup = false, providers?: unknown) {

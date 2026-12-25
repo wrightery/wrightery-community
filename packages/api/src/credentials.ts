@@ -28,7 +28,31 @@ export function matches(row: Key, keyId: string, secret: string, key: Buffer) {
 }
 
 export type RecordHeader = { id: string; partitionKey: string; organizationId: string; entityName: string
-  entityType?: string; pending?: boolean; status?: unknown; authProvider?: string; ownedBy?: string; roleIds?: string[]; isRootAdmin?: boolean }
+  entityType?: string; pending?: boolean; status?: unknown; authProvider?: string; externalId?: string; signIns?: unknown
+  ownedBy?: string; roleIds?: string[]; isRootAdmin?: boolean }
+export type SignInIdentity = { authProvider: string; externalId: string }
+
+/**
+ * The sign-ins linked to a User record besides its own (`signIns`): an operator links a person's sign-in through another
+ * application's sign-in service to their one account (API 01). Each is a provider and that provider's subject, both
+ * non-empty text; anything else is ignored. An email address is never an identity.
+ */
+export function linkedSignIns(row: RecordHeader): SignInIdentity[] {
+  const one = (value: unknown): value is SignInIdentity => !!value && typeof value === 'object' &&
+    typeof (value as SignInIdentity).authProvider === 'string' && !!(value as SignInIdentity).authProvider &&
+    typeof (value as SignInIdentity).externalId === 'string' && !!(value as SignInIdentity).externalId
+  return Array.isArray(row.signIns) ? row.signIns.filter(one) : []
+}
+/** Every sign-in a User record answers to: its own `authProvider` + `externalId` first, then the linked ones. */
+export function signInsOf(row: RecordHeader): SignInIdentity[] {
+  const own = row.authProvider && row.externalId ? [{ authProvider: row.authProvider, externalId: row.externalId }] : []
+  return [...own, ...linkedSignIns(row)]
+}
+/** The sign-in services a User record signs in through: its own `authProvider` first, then the linked ones'. */
+export function providersOf(row: RecordHeader): string[] {
+  return [row.authProvider ?? '', ...linkedSignIns(row).map(one => one.authProvider)]
+}
+
 // Status is a numeric code: 1 active, -1 disabled; a record without status is active. A positive
 // code can be used; any other value is refused.
 export const ACTIVE = 1

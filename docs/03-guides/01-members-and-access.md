@@ -30,6 +30,8 @@ sequenceDiagram
 1. Your server verifies the sign-in and the email address.
 2. It calls `POST /api/v1/members` with its organization key and `{ externalId, authProvider, email }`. Wrightery finds the existing member, or claims an invitation sent to that email for your application. The response says `isNew: true` the first time.
 3. A person without an invitation gets 403 `invitation-required`. A disabled account gets 403 `account-unavailable`.
+
+   Wrightery matches the sign-in's provider and subject, never the email alone: the same address through another sign-in service is another person. When one person has signed in through two services, an operator can link the second sign-in to their account. The account's `signIns` then lists it, `[{ "authProvider": "…", "externalId": "…" }]`, and that sign-in finds the account exactly as its own does. Retire the other account (`status: -1`): a disabled account never answers when a usable one does, and two usable accounts for one sign-in are refused as ambiguous.
 4. Your server calls `POST /api/v1/users/{userId}/api-key` with the same organization key. This creates the member's key, or returns the existing one. Store it on your server.
 
 The organization key's creator must be an Admin, and `authProvider` must be listed in `WRIGHTERY_AUTH_PROVIDERS`.

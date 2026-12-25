@@ -30,6 +30,8 @@ sequenceDiagram
 1. 你的服务器验证登录和邮箱地址。
 2. 用组织密钥调用 `POST /api/v1/members`，请求体为 `{ externalId, authProvider, email }`。Wrightery 找到已有的成员，或者认领发给这个邮箱、针对你这个应用的邀请。第一次登录时响应里是 `isNew: true`。
 3. 没有邀请的人得到 403 `invitation-required`，已停用的账户得到 403 `account-unavailable`。
+
+   Wrightery 匹配的是登录的提供方和用户标识，从不只看邮箱：同一个邮箱经另一个登录服务登录，就是另一个人。一个人用两个登录服务登录过时，运维人员可以把第二个登录关联到他的账户上。账户的 `signIns` 里就会列出它，`[{ "authProvider": "…", "externalId": "…" }]`，这个登录找到账户的方式和账户自己的登录完全一样。另一个账户要停用（`status: -1`）：有可用账户时，已停用的账户从不应答；同一个登录对应两个可用账户时，按身份不明确拒绝。
 4. 你的服务器用同一个组织密钥调用 `POST /api/v1/users/{userId}/api-key`，创建成员密钥，已有的话就返回原来那个。把它保存在你的服务器上。
 
 组织密钥的创建者必须是管理员，`authProvider` 必须列在 `WRIGHTERY_AUTH_PROVIDERS` 里。
