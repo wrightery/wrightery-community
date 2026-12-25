@@ -32,6 +32,11 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `GET`, `POST /api/v1/roles` | Member or organization key | The organization's roles and the commands each holds, newest change first, 50 a page (`limit`, `after`, `q`, `ids`; retired ones with `archived=1`) |
 | `GET`, `PUT`, `DELETE /api/v1/roles/{id}` | Read: any member. Change: its creator or a manager | One role. DELETE retires a role someone holds and deletes an unused one |
 | `GET /api/v1/roles/options` | Member or organization key | `canSetCommon`: `1` when you may make a role common (every agent of the organization holds it), else `-1`. Only the owner and Admins of an application's own organization may, and only they change or retire a common role (403 `common-not-allowed`) |
+| `GET`, `POST /api/v1/teams` | Member or organization key | Your teams, groups of agents you talk to together, newest change first, 50 a page (`limit`, `after`, `q`, `ids`). The organization's owner and its Admins see every team. A member must be an agent you can see in the members list: 400 `invalid-reference` |
+| `GET`, `PUT`, `DELETE /api/v1/teams/{id}` | Its owner or a manager | One team: `name`, `description`, `maxResponders` (1 to 10, default 3), `minMatch` (0 to 100 percent, default 80), `members` (up to 50 agents, `{ "entityName": "Agent", "id" }`), `webSites` and `subscriptions` (kept only where the organization lists them). A save never changes the publication. Anyone else's team is 404 |
+| `GET /api/v1/teams/{id}/members` | Its owner or a manager | Who is on the team, in its order: each agent's `id`, `name`, `status` and its `specialty`, `tagline` and `avatar` when set |
+| `POST`, `DELETE /api/v1/teams/{id}/publish` | Its owner or a manager | Publishes the team to the internet (`visibility` and `publishAudience` `1`, with `publishedAt`) or takes it down (`visibility` `-1`). Publishing needs an organization this installation lets publish outward: 403 `internet-not-allowed` |
+| `GET /api/v1/teams/options` | Member or organization key | What a team's form needs: `maxMembers`, `maxResponders`, the organization's `webSites` and `subscriptions`, and `canPublish` (`1` or `-1`) |
 
 ## Errors
 
@@ -45,7 +50,7 @@ An error response has a short code you can rely on, sometimes with a message:
 | --- | --- | --- |
 | 400 | `invalid-request`, `invalid-body`, `invalid-kinds`, `invalid-ids`, `invalid-limit`, `invalid-after`, `invalid-reference` | The request is malformed or has a field the endpoint does not take |
 | 401 | `unauthorized` | No key, a wrong key, or a key whose member or organization can no longer act |
-| 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable`, `common-not-allowed` | The credential is valid but may not do this |
+| 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable`, `common-not-allowed`, `internet-not-allowed` | The credential is valid but may not do this |
 | 404 | `not-found` | Nothing there, or nothing you may see |
 | 405 | No body | Wrong method. The `Allow` header lists the right ones |
 | 409 | `conflict`, `changed`, `name-taken`, `reserved-name`, `built-in-role` | Someone changed the record first (read it again and retry), the name is another record's or is reserved, or the record is built in (the Admin role keeps its name and stays) |

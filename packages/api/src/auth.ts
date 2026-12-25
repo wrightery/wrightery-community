@@ -13,6 +13,7 @@ import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
 import { roles } from './roles.js'
+import { teams } from './teams.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
 import { activity } from './activity.js'
@@ -95,6 +96,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       capabilities: capabilitiesApi,
       commands: commands(db, organizationId, userId, solutionId, capabilitiesApi, contextsApi, manager),
       roles: roles(db, organizationId, userId, solutionId, manager, applicationOrganization),
+      teams: teams(db, organizationId, userId, solutionId, manager),
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,

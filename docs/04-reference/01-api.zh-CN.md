@@ -32,6 +32,11 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET`、`POST /api/v1/roles` | 成员或组织密钥 | 组织的角色及每个角色拥有的命令，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`；已停用的用 `archived=1`） |
 | `GET`、`PUT`、`DELETE /api/v1/roles/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个角色。DELETE 会停用有人担任的角色，删除没人用的角色 |
 | `GET /api/v1/roles/options` | 成员或组织密钥 | `canSetCommon`：你可以把角色设为通用角色（组织的每个智能体都担任它）时为 `1`，否则为 `-1`。只有应用自己组织的所有者和管理员可以，也只有他们能修改或停用通用角色（403 `common-not-allowed`） |
+| `GET`、`POST /api/v1/teams` | 成员或组织密钥 | 你的团队，即你一起交谈的一组智能体，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`）。组织所有者和管理员能看到所有团队。成员必须是你在成员列表里能看到的智能体：400 `invalid-reference` |
+| `GET`、`PUT`、`DELETE /api/v1/teams/{id}` | 团队所有者或管理员 | 单个团队：`name`、`description`、`maxResponders`（1 到 10，默认 3）、`minMatch`（0 到 100 的百分比，默认 80）、`members`（最多 50 个智能体，`{ "entityName": "Agent", "id" }`）、`webSites` 和 `subscriptions`（只保留组织列出的）。保存从不改变发布状态。别人的团队返回 404 |
+| `GET /api/v1/teams/{id}/members` | 团队所有者或管理员 | 团队里有谁，按团队的顺序：每个智能体的 `id`、`name`、`status`，以及设置了的 `specialty`、`tagline` 和 `avatar` |
+| `POST`、`DELETE /api/v1/teams/{id}/publish` | 团队所有者或管理员 | 把团队发布到互联网（`visibility` 和 `publishAudience` 为 `1`，并记下 `publishedAt`），或撤下（`visibility` 为 `-1`）。只有本安装允许对外发布的组织才能发布：否则 403 `internet-not-allowed` |
+| `GET /api/v1/teams/options` | 成员或组织密钥 | 团队表单需要的内容：`maxMembers`、`maxResponders`、组织的 `webSites` 和 `subscriptions`，以及 `canPublish`（`1` 或 `-1`） |
 
 ## 错误
 
@@ -45,7 +50,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | --- | --- | --- |
 | 400 | `invalid-request`、`invalid-body`、`invalid-kinds`、`invalid-ids`、`invalid-limit`、`invalid-after`、`invalid-reference` | 请求格式不对，或带了接口不接受的字段 |
 | 401 | `unauthorized` | 没有密钥、密钥错误，或者密钥对应的成员或组织已不能操作 |
-| 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable`、`common-not-allowed` | 凭据有效，但无权做这件事 |
+| 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable`、`common-not-allowed`、`internet-not-allowed` | 凭据有效，但无权做这件事 |
 | 404 | `not-found` | 不存在，或你无权看到 |
 | 405 | 无响应体 | 方法不对，`Allow` 响应头列出正确的方法 |
 | 409 | `conflict`、`changed`、`name-taken`、`reserved-name`、`built-in-role` | 记录已被别人先改了（重新读取后再试），名字已被其他记录使用或是保留名，或记录是内置的（Admin 角色不能改名、停用或删除） |
