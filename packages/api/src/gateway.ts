@@ -21,14 +21,22 @@ export class GatewayError extends Error {
 export const AUDIO_FORMATS = ['webm', 'm4a', 'ogg', 'wav', 'mp3'] as const
 export type AudioFormat = (typeof AUDIO_FORMATS)[number]
 
+/**
+ * Options for model providers, one object per provider under its gateway name (`elevenlabs`), each option in the
+ * provider's own spelling (`tag_audio_events`), an external format. Sent as OpenRouter's `provider.options`: the gateway
+ * applies a provider's options only when that provider serves the call, so other models ignore them.
+ */
+export type ProviderOptions = Record<string, Record<string, unknown>>
+
 /** Speech to text: `{ text, usd?, seconds? }`, the cost and length as the provider reports them. */
 export async function transcribe(gateway: Gateway, input: { model: string; audio: Uint8Array; format: AudioFormat
-  language?: string; signal?: AbortSignal }) {
+  language?: string; providerOptions?: ProviderOptions; signal?: AbortSignal }) {
   const response = await (gateway.fetch ?? fetch)(`${gateway.url}/audio/transcriptions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${gateway.key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ model: input.model, input_audio: { data: Buffer.from(input.audio).toString('base64'), format: input.format },
-      ...(input.language ? { language: input.language } : {}) }),
+      ...(input.language ? { language: input.language } : {}),
+      ...(input.providerOptions ? { provider: { options: input.providerOptions } } : {}) }),
     signal: input.signal,
   })
   const body = await response.json().catch(() => null) as { text?: unknown; usage?: { cost?: unknown; seconds?: unknown } } | null
