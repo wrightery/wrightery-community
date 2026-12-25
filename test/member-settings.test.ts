@@ -104,7 +104,7 @@ test("a record that is not exactly the caller's own is never read", async () => 
   f.rows.set(own(alice.userId), base)
   assert.deepEqual((await (await first('/settings')).json()).settings.models, base.models)
   // Another organization's key never reaches this one, even for the same user ID.
-  const g = fixture(randomUUID(), alice.userId)
+  const g = fixture(randomUUID(), alice.userId as ReturnType<typeof randomUUID>)
   const foreign = host(() => openOrganization(f.organizationId, g.db))
   assert.equal((await client(foreign, g.members[0].token)('/settings')).status, 401)
 })

@@ -17,7 +17,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/settings` | 成员或组织密钥 | 组织为每类工作选的模型，以及所有选项和说明 |
 | `PATCH /api/v1/settings` | 管理员的成员密钥或组织密钥 | 修改组织的选择后，返回同样的内容 |
 | `GET`、`PATCH /api/v1/me/settings` | 成员密钥 | 你自己为每个人可以自选的工作（目前是语音输入）选的模型。没有选择时使用组织的模型 |
-| `POST /api/v1/dictation` | 成员密钥 | 一段录音的文字，使用你自己的语音输入模型，没有则用组织的，从积分中付费 |
+| `POST /api/v1/dictation` | 成员密钥 | 把一段录音写成文字，不含 [laughs] 这类声音标注和口头语，使用你自己的语音输入模型，没有则用组织的，从积分中付费 |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
 

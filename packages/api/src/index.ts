@@ -7,7 +7,7 @@ import type { Resolve } from './auth.js'
 export { bindInstallation, parseOrganization, openOrganization, type Resolve } from './auth.js'
 export { connect, type Database, type Agent } from './store.js'
 export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, type Organization, type Usage } from './credits.js'
-export { gatewayFrom, transcribe, GatewayError, type Gateway } from './gateway.js'
+export { gatewayFrom, transcribe, GatewayError, type Gateway, type ProviderOptions } from './gateway.js'
 export { runQuery, hasRunner, bindQuery, classifyOperation, gateOperation, type Connection, type Rows } from './runners/index.js'
 export type { Network, MongoConnect } from './network.js'
 

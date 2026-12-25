@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { host, openOrganization } from '@wrightery/api'
 import { fixture } from '@wrightery/api/testing'
 
-type Sent = { url: string; body: { model: string; input_audio: { data: string; format: string }; language?: string } }
+type Sent = { url: string; body: { model: string; input_audio: { data: string; format: string }; language?: string
+  provider?: { options: Record<string, Record<string, unknown>> } } }
 function setup(balance = 100, answer: (sent: Sent) => Response = () => Response.json({ text: ' My idea is a book. ', usage: { seconds: 12, cost: 0.00066 } })) {
   const f = fixture()
   Object.assign(f.rows.get(f.organizationId)!, { creditBalance: balance, _etag: 'v0' })
@@ -34,6 +35,8 @@ test('a recording becomes text on the default dictation model, and the reported 
   assert.equal(sent[0].url, 'https://gateway.example/api/v1/audio/transcriptions')
   assert.deepEqual([sent[0].body.model, sent[0].body.input_audio.format, sent[0].body.language], ['elevenlabs/scribe-v3', 'webm', 'en'])
   assert.deepEqual(Buffer.from(sent[0].body.input_audio.data, 'base64'), Buffer.from(audio))
+  // Written text: ElevenLabs' own options, applied by the gateway only when ElevenLabs serves the call.
+  assert.deepEqual(sent[0].body.provider, { options: { elevenlabs: { tag_audio_events: false, no_verbatim: true } } })
   assert.ok(Math.abs(balanceNow() - 99.34) < 1e-9)
   const usage = [...f.rows.values()].find(row => row.entityName === 'CreditUsage')!
   assert.deepEqual([usage.status, usage.actionType], [1, 1])
@@ -78,6 +81,32 @@ test("a member's choice saved through the API is the model called and the price 
   assert.equal(sent[0].body.model, 'qwen/qwen-audio-3.1-asr-flash')
   // No reported length or cost: the longest recording at this model's price, $0.0002 a minute for 2 minutes.
   assert.ok(Math.abs(balanceNow() - 99.6) < 1e-9)
+})
+
+test('sound notes in brackets are taken out of the text, with the spaces and punctuation around them', async () => {
+  const cases: [string, string][] = [
+    ['Okay. Um, [laughs] I don\'t know how you want to spend your holiday.', 'Okay. Um, I don\'t know how you want to spend your holiday.'],
+    ['[background noise] So the plan is fine.', 'So the plan is fine.'],
+    ['Okay [laughs]. Yes [applause] [music], fine. [chuckles]', 'Okay. Yes, fine.'],
+    ['好的。【笑声】我们开始【掌声】吧。', '好的。我们开始吧。'],
+    ['在那个 [笑声] conversation 的 UI 里', '在那个 conversation 的 UI 里'],
+    ['[laughs]', ''],
+  ]
+  for (const [text, expected] of cases) {
+    const { dictate, sent } = setup(100, () => Response.json({ text, usage: { seconds: 3, cost: 0.0002 } }))
+    const response = await dictate(audio, undefined, '', undefined, {})
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).text, expected, text)
+    assert.equal(sent.length, 1)
+  }
+})
+
+test('ordinary text, parentheses and brackets holding numbers are left as they are', async () => {
+  for (const text of ['Plain text, untouched.  Two  spaces stay.', 'See (laughs) here, and (Pennkin) too.',
+    'Speaker [Speaker 1] said the price is [5 dollars].', '把 status 改成数字，零是默认值。', '[' + 'a'.repeat(20000)]) {
+    const { dictate } = setup(100, () => Response.json({ text, usage: { seconds: 3, cost: 0.0002 } }))
+    assert.equal((await (await dictate(audio)).json()).text, text)
+  }
 })
 
 test('not enough credits for the longest recording is 402 and nothing is sent', async () => {
