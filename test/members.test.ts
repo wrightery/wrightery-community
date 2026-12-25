@@ -147,6 +147,9 @@ test('a linked sign-in answers as its account; an email match alone never links;
     const retired = randomUUID()
     f.rows.set(retired, { ...duplicate, id: retired, _etag: 'r' })
   }
+  // The usable account read last, behind the retired ones.
+  f.rows.delete(owner.userId)
+  f.rows.set(owner.userId, account)
   assert.equal((await login()).body.user.id, owner.userId)
   for (const [id, row] of f.rows) if (row.status === -1 && id !== other.userId) f.rows.delete(id)
   // Two usable accounts answering one sign-in: ambiguous, so neither.
