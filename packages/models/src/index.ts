@@ -7,10 +7,11 @@ export type PriceField = (typeof PRICE_FIELDS)[number]
 
 /**
  * One model: its gateway ID, the work it can do (`does`), what it is good at in plain words (`summary`, `points`) and
- * its price.
+ * its price. `live` names the model's live variant, which writes the words while the person speaks: its own catalog
+ * entry, with its own price, that does `audio.transcribe.live` and so is offered by no use case.
  */
-export type Model = { id: string; name: string; maker: string; summary: string; points?: string[]; does: string[] } &
-  Partial<Record<PriceField, number>>
+export type Model = { id: string; name: string; maker: string; summary: string; points?: string[]; does: string[]
+  live?: string } & Partial<Record<PriceField, number>>
 
 /**
  * One use case: what a settings page calls it (`title`, `label`, `help`), the work its models must do (`needs`) and

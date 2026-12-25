@@ -12,9 +12,13 @@ import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
+import { liveSession, liveTickets, redeemTicket, type LiveTicket } from './live.js'
 
 const userKey = new RegExp(`^wu_(${uuid})_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
 const orgKey = new RegExp(`^wo_(${uuid})_(${uuid})_([a-f0-9]{48})$`)
+// A live dictation ticket: single use, for one person, and good only for the live WebSocket (API 06).
+const liveKey = new RegExp(`^wu_(${uuid})_live_(${uuid})_([a-f0-9]{48})$`)
+export const isLiveTicket = (token: string) => liveKey.test(token)
 const platform = '00000000-0000-0000-0000-000000000000'
 const binding = 'community-installation'
 
@@ -28,29 +32,39 @@ export type Origin = (organizationId: string, provider?: string) => string | und
 export function openOrganization(input: unknown, db: Database, origin?: Origin, extension?: Extension) {
   const organizationId = parseOrganization(input)
   return async (token: string) => {
-    const user = userKey.exec(token)
-    const org = orgKey.exec(token)
-    if ((user ?? org)?.[1] !== organizationId) return
-    const id = user ? 'user-api-key-' + user[2] : 'organization-api-key'
-    const { resource: key } = await db.settings.item(id, organizationId).read<Key & RecordHeader>()
-    if (!active(key, organizationId, id) || key.entityType !== 'Bearer' ||
-        key.entityName !== (user ? 'UserApiKey' : 'OrganizationApiKey') ||
-        (user && key.userId !== user[2])) return
-    const userId = user ? user[2] : key.createdBy
-    if (!userId || !uuidPattern.test(userId) ||
-        !matches(key, user ? user[3] : org![2], user ? user[4] : org![3], db.encryptionKey)) return
+    const ticket = liveKey.exec(token)
+    const user = ticket ? null : userKey.exec(token)
+    const org = ticket ? null : orgKey.exec(token)
+    if ((ticket ?? user ?? org)?.[1] !== organizationId) return
+    let userId: string | undefined
+    let live: LiveTicket | undefined
+    if (ticket) {
+      live = await redeemTicket(db.settings, organizationId, ticket[2], ticket[3])
+      if (!live) return
+      userId = ticket[2]
+    } else {
+      const id = user ? 'user-api-key-' + user[2] : 'organization-api-key'
+      const { resource: key } = await db.settings.item(id, organizationId).read<Key & RecordHeader>()
+      if (!active(key, organizationId, id) || key.entityType !== 'Bearer' ||
+          key.entityName !== (user ? 'UserApiKey' : 'OrganizationApiKey') ||
+          (user && key.userId !== user[2])) return
+      userId = user ? user[2] : key.createdBy
+      if (!userId || !uuidPattern.test(userId) ||
+          !matches(key, user ? user[3] : org![2], user ? user[4] : org![3], db.encryptionKey)) return
+    }
     const [{ resource: tenant }, { resource: member }] = await Promise.all(
       [organizationId, userId].map(id => db.data.item(id, organizationId).read<RecordHeader>()))
     if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization' ||
         !active(member, organizationId, userId) || !isUser(member)) return
-    const solutionId = origin?.(organizationId, user ? member.authProvider ?? '' : undefined)
+    const solutionId = origin?.(organizationId, user || ticket ? member.authProvider ?? '' : undefined)
     const members = access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value))
     // The organization's owner and its Admins manage every member's records.
     const manager = async () => tenant.ownedBy === userId || await members.admin()
     const contextsApi = contexts(db, organizationId, userId, solutionId, manager)
     const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager)
     const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager)
-    return { organizationId, userId, credential: user ? 'user-key' : 'organization-key',
+    const credential: 'user-key' | 'organization-key' | 'live-ticket' = ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
+    return { organizationId, userId, credential,
       searches: ideaSearches(db, organizationId, userId),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
       sources: sources(db, organizationId, userId, solutionId),
@@ -60,6 +74,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       settings: modelSettings(db.settings, organizationId, userId),
       memberSettings: memberModelSettings(db.settings, organizationId, userId),
       dictation: dictation(db, organizationId, userId),
+      dictationLive: liveTickets(db, organizationId, userId),
+      live: live && liveSession(db, organizationId, userId, live),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
       capabilities: capabilitiesApi,

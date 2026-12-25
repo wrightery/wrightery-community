@@ -6,7 +6,8 @@ export type HostOptions = {
   open: (input: unknown, db: Database) => Resolve | Promise<Resolve>
 }
 
-const defaults: HostOptions = { configKey: 'WRIGHTERY_ORGANIZATION', open: (input, db) =>
+/** Community's host: one organization, bound once at setup (`WRIGHTERY_ORGANIZATION`). */
+export const defaults: HostOptions = { configKey: 'WRIGHTERY_ORGANIZATION', open: (input, db) =>
   bindInstallation(input, db, false, JSON.parse(process.env.WRIGHTERY_AUTH_PROVIDERS ?? '{}')) }
 
 export function createNextHandlers(options: HostOptions = defaults) {

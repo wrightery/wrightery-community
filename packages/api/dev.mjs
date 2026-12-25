@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
 import { execve } from 'node:process'
 
 export function developmentPort(fallback, configured, args) {
@@ -40,14 +38,15 @@ export function developmentEnv(env, local, read = path => parseEnv(readFileSync(
   return { ...settings, NODE_ENV: 'development', WRIGHTERY_PROFILE: 'development' }
 }
 
+// Runs the host's server entry (server.ts or server.mjs, which calls `startServer` from `@wrightery/api/server`) in
+// development mode: the Next.js app with hot reload and the live dictation WebSocket on one port.
 if (import.meta.main) {
   const file = '.env.development.local'
   const env = developmentEnv(process.env, existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {})
   const port = developmentPort(process.argv[2], env.PORT, process.argv.slice(4))
-  const require = createRequire(pathToFileURL(resolve('package.json')))
-  const next = require.resolve('next/dist/bin/next')
+  const entry = ['server.ts', 'server.mjs'].find(name => existsSync(resolve(name)))
+  if (!entry) throw Error('Expected server.ts or server.mjs')
   if (!env.DATABASE_URI || !env[process.argv[3]])
     console.warn('Missing database or organization configuration. Protected requests will be refused.')
-  execve(process.execPath, [process.execPath, next, 'dev', '--hostname', '127.0.0.1', '--port', port],
-    { ...env, PORT: port })
+  execve(process.execPath, [process.execPath, resolve(entry)], { ...env, PORT: port })
 }

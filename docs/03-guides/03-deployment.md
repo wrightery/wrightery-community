@@ -10,7 +10,9 @@ pnpm build
 pnpm start
 ```
 
-`pnpm start` listens on `127.0.0.1` and the port in `PORT`, 3101 by default. Put a reverse proxy or your platform's ingress in front of it to serve HTTPS.
+`pnpm start` runs `server.mjs`, one server for the API and for live dictation's WebSocket. It listens on `127.0.0.1` and the port in `PORT`, 3101 by default. Put a reverse proxy or your platform's ingress in front of it to serve HTTPS.
+
+Browsers open live dictation's WebSocket on the API's own address, `wss://<api>/api/v1/dictation/live`, with no web app in between. The proxy or ingress must pass WebSocket upgrades on that path and keep a connection open for at least 2 minutes, and the API's address must be reachable from members' browsers.
 
 ## Settings
 

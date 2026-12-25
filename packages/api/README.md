@@ -8,7 +8,7 @@ Shared server API for Wrightery, an AI agent platform for teams. Requires Node 2
 | `@wrightery/api/next` | Next.js handlers and Clerk session identity |
 | `@wrightery/api/testing` | Generated credentials, contract checks and development-only integration fixtures |
 
-Mount `createNextHandlers()` at `app/api/v1/[...path]/route.ts` and `sessionResponse` as GET at `app/api/me/route.ts`. Use the Node runtime. The host extension is `open(input, db)`. Return a resolver that verifies the complete bearer token for each request. Keep credentials and settings on the server. Never log bearer values.
+Mount `createNextHandlers()` at `app/api/v1/[...path]/route.ts` and `sessionResponse` as GET at `app/api/me/route.ts`. Use the Node runtime. Start the host with `startServer` from `@wrightery/api/server`, given the same `configKey` and `open`, in a `server.ts` or `server.mjs` entry: it serves the Next.js app and the live dictation WebSocket, which Next.js cannot accept, on one port. `dev.mjs` runs that entry in development mode, with hot reload. The host extension is `open(input, db)`. Return a resolver that verifies the complete bearer token for each request. Keep credentials and settings on the server. Never log bearer values.
 
 Run `bindInstallation(organizationId, connect(), true)` once during explicit setup on a dedicated installation. Ordinary requests require an existing binding. Supply a single UUID encoded as JSON in `WRIGHTERY_ORGANIZATION`. See the Community README for the remote environment settings.
 

@@ -799,12 +799,29 @@
         "Chinese: about 3 characters in 100 wrong, always in simplified characters.",
         "Chinese with English words mixed in: about 6 characters in 100 wrong, in a small test of 3 sentences.",
         "Answers about half a second after you stop speaking.",
+        "The only one of these that can show your words while you speak.",
         "Does not take a list of names, so unusual names such as product names may be misspelled."
       ],
       "does": [
         "audio.transcribe"
       ],
+      "live": "elevenlabs/scribe-v3-live",
       "usdPerMinute": 0.0033
+    },
+    {
+      "id": "elevenlabs/scribe-v3-live",
+      "name": "ElevenLabs Scribe v3 Live",
+      "maker": "ElevenLabs",
+      "summary": "Scribe v3 while you speak: the words appear as you say them.",
+      "points": [
+        "The first words appear about half a second after you start speaking.",
+        "Paid for the time the microphone is open, pauses included.",
+        "Leaves out filler words such as “um”."
+      ],
+      "does": [
+        "audio.transcribe.live"
+      ],
+      "usdPerMinute": 0.0036667
     },
     {
       "id": "assemblyai/universal-3-6-pro",

@@ -19,6 +19,9 @@ Wrightery reads its settings from the server environment. During development the
 | `CLERK_JWT_KEY` | Clerk's public key in PEM format |
 | `CLERK_ISSUER` | The exact Clerk issuer |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated web origins allowed to send sessions |
+| `MODEL_GATEWAY_KEY` | Key for the model gateway every model is called through. Without it, dictation answers 503 and live dictation 409 |
+| `MODEL_GATEWAY_URL` | The gateway's OpenRouter-compatible endpoint. Defaults to `https://openrouter.ai/api/v1` |
+| `MODEL_GATEWAY_REALTIME_URL` | The gateway's realtime WebSocket endpoint for live dictation, `wss://`. Defaults to OpenRouter's `wss://openrouter.ai/api/alpha/realtime` when the gateway is OpenRouter |
 | `ORGANIZATION_IDS_FOR_PUBLISH` | Comma-separated organizations allowed to list public cards on their registered domains. Empty grants none |
 | `WRIGHTERY_DEV_SETTINGS` | Development only. A file that supplies the six database and encryption settings |
 

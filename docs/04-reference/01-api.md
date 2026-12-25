@@ -18,6 +18,8 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `PATCH /api/v1/settings` | Admin's member key or organization key | The same, after changing the organization's choices |
 | `GET`, `PATCH /api/v1/me/settings` | Member key | Your own model for the kinds of work each person may choose, today dictation. Without a choice, the organization's model runs |
 | `POST /api/v1/dictation` | Member key | One recording as written text, without sound notes such as [laughs] or filler words, on your own dictation model or else the organization's, paid from credits |
+| `POST /api/v1/dictation/live` | Member key | A single-use ticket, good for 60 seconds, for a live session that writes the words while you speak. 409 `live-unavailable` when your dictation model has no live version |
+| `GET /api/v1/dictation/live?ticket=…` (WebSocket) | The ticket | The live session: 16 kHz PCM audio in, the words as you speak and the final text out, paid from credits for the session's time |
 | `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
 | `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
 

@@ -3,8 +3,9 @@ import { uuidPattern } from './credentials.js'
 import { parseFilters } from './roster.js'
 import type { SignIn } from './members.js'
 export { readCredits, readProfile, providerMap, issueForMember, findAccount, type Extension, type SignIn } from './members.js'
-import type { Resolve } from './auth.js'
-export { bindInstallation, parseOrganization, openOrganization, type Resolve } from './auth.js'
+import { isLiveTicket, type Resolve } from './auth.js'
+export { bindInstallation, parseOrganization, openOrganization, isLiveTicket, type Resolve } from './auth.js'
+export { LIVE_PATH, LIVE_MAX_SECONDS, type LiveClient, type LiveLimits } from './live.js'
 export { connect, type Database, type Agent } from './store.js'
 export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, type Organization, type Usage } from './credits.js'
 export { gatewayFrom, transcribe, GatewayError, type Gateway, type ProviderOptions } from './gateway.js'
@@ -21,8 +22,10 @@ export function createApi(resolve: Resolve) {
     const { pathname, searchParams: params } = new URL(request.url)
     const path = pathname.replace(/\/$/, '')
     const identity = path === '/api/v1/me'
-    const principal = token && (!identity || token[1].startsWith('wu_')) && await resolve(token[1])
-    if (!principal) return json({ error: 'unauthorized', message: 'A valid API key is required.' }, 401)
+    // A live dictation ticket opens only the live WebSocket: never resolved here, so it is not used up either.
+    const principal = token && !isLiveTicket(token[1]) && (!identity || token[1].startsWith('wu_')) && await resolve(token[1])
+    if (!principal || principal.credential === 'live-ticket')
+      return json({ error: 'unauthorized', message: 'A valid API key is required.' }, 401)
     const { organizationId, userId, store } = principal
     const method = request.method
     if (path === '/api/published') {
@@ -90,6 +93,11 @@ export function createApi(resolve: Resolve) {
       // The member pays (API 07), so only a member key can dictate.
       if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
       return principal.dictation(request)
+    }
+    if (path === '/api/v1/dictation/live') {
+      // A ticket for one live session (API 06), paid like dictation, so only a member key.
+      if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
+      return principal.dictationLive(request)
     }
     if (path === '/api/v1/settings') {
       if (params.size) return invalid()
