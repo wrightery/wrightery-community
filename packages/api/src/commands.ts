@@ -70,7 +70,8 @@ function present(row: Row) {
 }
 
 export function commands(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>) {
+  capabilitiesApi: { lookup: (id: string) => Promise<Record<string, unknown> | undefined> },
+  contextsApi: { lookup: (id: string) => Promise<Record<string, unknown> | undefined> }, manager: () => Promise<boolean>) {
   const org = organizationId
   const scope = () => {
     const where = ["c.entityName = 'Command'", 'c.commandVersion = 1', 'c.organizationId = @org', 'c.partitionKey = @org',
@@ -98,21 +99,29 @@ export function commands(db: Database, organizationId: string, userId: string, s
   }
 
   // What a command refers to must be this organization's and app's: Capabilities and Contexts it uses, and the one
-  // Capability a WebApi, Database or SendEmail command runs, of its own kind.
-  async function references(input: Record<string, unknown>) {
-    const capabilityIds = [...(input.capabilityIds as string[] ?? []), ...(input.capabilityId ? [input.capabilityId as string] : [])]
-    const contextIds = input.contextIds as string[] ?? []
-    const ids = [...new Set([...capabilityIds, ...contextIds])]
-    if (!ids.length) return true
-    const { resources } = await db.data.items.query<{ id: string; entityName: string; entityType?: string
-      organizationId: string; solutionId?: string; capabilityVersion?: number }>({
-      query: 'SELECT c.id, c.entityName, c.entityType, c.organizationId, c.solutionId, c.capabilityVersion FROM c WHERE ARRAY_CONTAINS(@ids, c.id)',
-      parameters: [{ name: '@ids', value: ids }],
-    }, { partitionKey: org }).fetchAll()
-    const found = new Map(resources.filter(r => r.organizationId === org && r.solutionId === solutionId).map(r => [r.id, r]))
-    if (capabilityIds.some(i => found.get(i)?.entityName !== 'Capability' || found.get(i)?.capabilityVersion !== 1)) return false
-    if (contextIds.some(i => found.get(i)?.entityName !== 'Context')) return false
-    return !input.capabilityId || found.get(input.capabilityId as string)?.entityType === input.entityType
+  // Capability a WebApi, Database or SendEmail command runs, of its own kind. One the save adds must be one the saving
+  // member reaches (their own, or any for a manager), as an agent's references are; one already there stays.
+  async function references(input: Record<string, unknown>, row?: Row) {
+    const listOf = (record: Record<string, unknown> | undefined, field: string) => (record?.[field] as string[] | undefined) ?? []
+    const capabilityIds = [...new Set([...listOf(input, 'capabilityIds'), ...(input.capabilityId ? [input.capabilityId as string] : [])])]
+    const contextIds = listOf(input, 'contextIds')
+    const had = new Set([...listOf(row, 'capabilityIds'), ...listOf(row, 'contextIds'), ...(row?.capabilityId ? [row.capabilityId as string] : [])])
+    const kinds = new Map<string, unknown>()
+    for (const capability of capabilityIds) {
+      const found = had.has(capability) ? await saved(capability, 'Capability') : await capabilitiesApi.lookup(capability)
+      if (!found) return false
+      kinds.set(capability, found.entityType)
+    }
+    for (const context of contextIds)
+      if (!(had.has(context) ? await saved(context, 'Context') : await contextsApi.lookup(context))) return false
+    return !input.capabilityId || kinds.get(input.capabilityId as string) === input.entityType
+  }
+  // A record the command already refers to: still there, of its kind, in this organization and app.
+  async function saved(id: string, entityName: 'Capability' | 'Context') {
+    const { resource } = await db.data.item(id, org).read<Record<string, unknown>>()
+    if (resource && resource.id === id && resource.organizationId === org && resource.partitionKey === org &&
+        resource.entityName === entityName && resource.solutionId === solutionId &&
+        (entityName === 'Capability' ? resource.capabilityVersion === 1 : resource.contextVersion === 1)) return resource
   }
 
   async function page(params: URLSearchParams) {
@@ -186,7 +195,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
       }
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
-      if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
+      if (!await references(input, row)) return json({ error: 'invalid-reference' }, 400)
       if (await taken(input.name, id)) return json({ error: 'name-taken' }, 409)
       // A save replaces every field. Who made and owns the command, and an import's provenance, never change.
       const { partitionKey, organizationId: o, entityName, commandVersion, createdAt, createdBy, ownedBy } = row

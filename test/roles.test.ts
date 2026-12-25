@@ -64,3 +64,23 @@ test('roles: a role someone holds is retired, an unused one is deleted', async (
   assert.equal((await alice('/v1/roles', 'POST', { name: 'Editor' })).status, 201)
   assert.equal((await alice('/v1/roles?archived=0')).status, 400)
 })
+
+test('roles: the Admin role keeps its name and stays; no other role takes the name', async () => {
+  const { f, alice } = team()
+  f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
+  const admin = randomUUID()
+  f.rows.set(admin, { id: admin, organizationId: f.organizationId, partitionKey: f.organizationId, entityName: 'Role',
+    entityType: 'Member', name: 'Admin', responsibilities: 'Runs the organization.', _etag: 'a' })
+  for (const name of ['admin', ' ADMIN ', 'Admin'])
+    assert.equal((await alice('/v1/roles', 'POST', { name })).status, 409)
+  assert.deepEqual(await (await alice('/v1/roles', 'POST', { name: 'aDmIn' })).json(), { error: 'reserved-name' })
+  const path = '/v1/roles/' + admin
+  assert.deepEqual(await (await alice(path, 'PUT', { name: 'Owners' })).json(), { error: 'built-in-role' })
+  assert.deepEqual(await (await alice(path, 'DELETE')).json(), { error: 'built-in-role' })
+  const editor = (await (await alice('/v1/roles', 'POST', { name: 'Editor' })).json()).role.id
+  assert.deepEqual(await (await alice('/v1/roles/' + editor, 'PUT', { name: 'admin' })).json(), { error: 'reserved-name' })
+  // The Admin role may still change what it holds and says, keeping its name.
+  const saved = await alice(path, 'PUT', { name: 'Admin', responsibilities: 'Runs it all.' })
+  assert.equal(saved.status, 200)
+  assert.equal(f.rows.get(admin)!.entityType, 'Member')
+})

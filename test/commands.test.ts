@@ -91,3 +91,18 @@ test('commands: bodies follow the kind, the codes and the references', async () 
   assert.equal((await made.json()).command.capabilityId, web.capability.id)
   assert.equal((await alice('/v1/commands', 'POST', { ...title, capabilityIds: [web.capability.id] })).status, 201)
 })
+
+test('commands: a member adds only the capabilities and contexts they reach', async () => {
+  const { f, alice, bob } = team()
+  const web = await (await alice('/v1/capabilities', 'POST', { entityType: 'WebApi', name: 'Quotes', authPlacement: 0,
+    uri: 'https://api.example.com/q', httpMethod: 'GET' })).json()
+  const quote = { entityType: 'WebApi', name: 'quote', label: 'Get a quote', capabilityId: web.capability.id }
+  // Alice's capability is hers: Bob can't run it or lend it to a command.
+  assert.deepEqual(await (await bob('/v1/commands', 'POST', quote)).json(), { error: 'invalid-reference' })
+  assert.equal((await bob('/v1/commands', 'POST', { ...title, capabilityIds: [web.capability.id] })).status, 400)
+  const made = await (await alice('/v1/commands', 'POST', { ...title, capabilityIds: [web.capability.id] })).json()
+  // A reference already there stays when its command is saved again; a manager reaches every member's.
+  assert.equal((await alice('/v1/commands/' + made.command.id, 'PUT', { ...title, label: 'Titles', capabilityIds: [web.capability.id] })).status, 200)
+  f.rows.get(f.organizationId)!.ownedBy = f.members[1].userId
+  assert.equal((await bob('/v1/commands', 'POST', quote)).status, 201)
+})
