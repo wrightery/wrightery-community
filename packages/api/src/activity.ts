@@ -8,7 +8,7 @@ import type { Database } from './store.js'
 export const ACTIVITY_PAGE_MAX = 50
 
 /** What a row shows: the CreditUsage record's own fields, each absent when it has no value. */
-const FIELDS = ['id', 'actionType', 'status', 'outcome', 'ownerEntityName', 'ownerId', 'title', 'credits', 'usd',
+export const ACTIVITY_FIELDS = ['id', 'actionType', 'status', 'outcome', 'ownerEntityName', 'ownerId', 'title', 'credits', 'usd',
   'overshootCredits', 'breakdown', 'createdAt']
 
 type Row = { id: string; createdAt: string }
@@ -26,7 +26,7 @@ export function activity(db: Database, org: string, userId: string, manager: () 
     if (typeof page === 'string') return json({ error: page }, 400)
     const where = ["c.entityName = 'CreditUsage'", 'c.organizationId = @org', 'c.actorUserId = @actor', 'IS_STRING(c.createdAt)']
     const { rows, next } = await pageByTime<Row>(db, org, page, where,
-      [{ name: '@org', value: org }, { name: '@actor', value: target }], FIELDS.map(k => 'c.' + k).join(', '), 'createdAt')
+      [{ name: '@org', value: org }, { name: '@actor', value: target }], ACTIVITY_FIELDS.map(k => 'c.' + k).join(', '), 'createdAt')
     return json({ activity: rows, next })
   }
 }

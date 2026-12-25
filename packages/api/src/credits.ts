@@ -12,6 +12,8 @@ export const SETTLED = 1
 export const RELEASED = -1
 export const SUCCEEDED = 1
 export const FAILED = -1
+/** What a breakdown entry paid for (API 07 `service`); dictation is transcription. */
+export const SERVICE_TRANSCRIPTION = 3
 const HOLD_MS = 2 * 60 * 60_000
 const ATTEMPTS = 20
 const PAUSE_MS = [10, 250]
@@ -19,8 +21,8 @@ const PAUSE_MS = [10, 250]
 export type Hold = { credits: number; createdAt: string; expiresAt: string }
 export type Organization = { id: string; partitionKey: string; entityName: string; creditBalance?: number
   creditReservations?: Record<string, Hold>; updatedAt?: string; _etag: string }
-/** What one model used and cost, its units each named (`seconds`, `inputTokens`, …). */
-export type Usage = { model: string; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
+/** What one model used and cost: what it paid for (`service`), its units each named (`seconds`, `inputTokens`, …). */
+export type Usage = { model: string; service: number; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
   outputTokens?: number; images?: number; characters?: number; calls?: number }
 
 /** Credits for a cost in USD, at the catalog's rate. Kept fractional. */

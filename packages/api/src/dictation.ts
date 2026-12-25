@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { findModel } from '@wrightery/models'
-import { ACTION_DICTATION, FAILED, credits, creditsFor } from './credits.js'
+import { ACTION_DICTATION, FAILED, SERVICE_TRANSCRIPTION, credits, creditsFor } from './credits.js'
 import { GatewayError, transcribe, type AudioFormat, type ProviderOptions } from './gateway.js'
 import { memberModelFor, readChoices, readMemberChoices } from './settings.js'
 import { uuidPattern } from './credentials.js'
@@ -96,11 +96,11 @@ export function dictation(db: Database, organizationId: string, userId: string, 
         signal: AbortSignal.timeout(60_000) })
       // Never free: without a reported cost, the reported length at the catalog price, else the longest recording.
       const usd = result.usd ?? price * (result.seconds ?? DICTATION_MAX_SECONDS) / 60
-      await pay.settle(id, [{ model, usd, ...(result.seconds !== undefined ? { seconds: result.seconds } : {}) }])
+      await pay.settle(id, [{ model, service: SERVICE_TRANSCRIPTION, usd, ...(result.seconds !== undefined ? { seconds: result.seconds } : {}) }])
       return json({ text: withoutSoundNotes(result.text), model, ...(result.seconds !== undefined ? { seconds: result.seconds } : {}),
         cost: { usd, credits: creditsFor(usd) } })
     } catch (error) {
-      if (error instanceof GatewayError && error.usd) await pay.settle(id, [{ model, usd: error.usd }], FAILED)
+      if (error instanceof GatewayError && error.usd) await pay.settle(id, [{ model, service: SERVICE_TRANSCRIPTION, usd: error.usd }], FAILED)
       else await pay.release(id, FAILED)
       return json({ error: 'dictation-failed' }, 502)
     }

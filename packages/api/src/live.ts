@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { Container } from '@azure/cosmos'
 import { findModel } from '@wrightery/models'
-import { ACTION_DICTATION, FAILED, SUCCEEDED, credits, creditsFor, reserve, type Organization } from './credits.js'
+import { ACTION_DICTATION, FAILED, SERVICE_TRANSCRIPTION, SUCCEEDED, credits, creditsFor, reserve, type Organization } from './credits.js'
 import { withoutSoundNotes } from './dictation.js'
 import { memberModelFor, readChoices, readMemberChoices } from './settings.js'
 import { allowed, badBody, condition, json } from './responses.js'
@@ -157,7 +157,7 @@ export function liveSession(db: Database, organizationId: string, userId: string
       try {
         // A session the person cancelled did its work; only an error is a failed action.
         const result = typeof outcome === 'object' ? FAILED : SUCCEEDED
-        if (opened) await pay.settle(id, [{ model: ticket.model, usd, seconds }], result)
+        if (opened) await pay.settle(id, [{ model: ticket.model, service: SERVICE_TRANSCRIPTION, usd, seconds }], result)
         else await pay.release(id, typeof outcome === 'object' ? FAILED : undefined)
       } catch {
         outcome = { error: 'failed' }

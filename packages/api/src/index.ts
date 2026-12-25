@@ -7,7 +7,7 @@ import { isLiveTicket, type Resolve } from './auth.js'
 export { bindInstallation, parseOrganization, openOrganization, isLiveTicket, type Resolve } from './auth.js'
 export { LIVE_PATH, LIVE_MAX_SECONDS, type LiveClient, type LiveLimits } from './live.js'
 export { connect, type Database, type Agent } from './store.js'
-export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, SUCCEEDED, FAILED, type Organization, type Usage } from './credits.js'
+export { credits, reserve, reconcile, creditsFor, ACTION_OTHER, ACTION_DICTATION, HELD, SETTLED, RELEASED, SUCCEEDED, FAILED, SERVICE_TRANSCRIPTION, type Organization, type Usage } from './credits.js'
 export { gatewayFrom, transcribe, GatewayError, type Gateway, type ProviderOptions } from './gateway.js'
 export { runQuery, hasRunner, bindQuery, classifyOperation, gateOperation, type Connection, type Rows } from './runners/index.js'
 export type { Network, MongoConnect } from './network.js'
@@ -144,6 +144,12 @@ export function createApi(resolve: Resolve) {
       const filters = parseFilters(params)
       if (typeof filters === 'string') return json({ error: filters }, 400)
       return json(await members.list(filters))
+    }
+    const usageRoute = /^\/api\/v1\/organizations\/([^/]+)\/usage(\/summary)?$/.exec(path)
+    if (usageRoute) {
+      // Only the organization the key acts in: another organization's usage is nothing this key may see.
+      if (usageRoute[1] !== organizationId) return missing()
+      return principal.usage(request, usageRoute[2] ? 'summary' : 'history')
     }
     const activityRoute = /^\/api\/v1\/users\/([^/]+)\/activity$/.exec(path)
     if (activityRoute) {
