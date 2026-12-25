@@ -47,7 +47,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | 403 | `insufficient-scope`、`forbidden`、`invitation-required`、`account-unavailable` | 凭据有效，但无权做这件事 |
 | 404 | `not-found` | 不存在，或你无权看到 |
 | 405 | 无响应体 | 方法不对，`Allow` 响应头列出正确的方法 |
-| 409 | `conflict`、`changed`、`name-taken` | 记录已被别人先改了，重新读取后再试，或名字已被其他记录使用 |
+| 409 | `conflict`、`changed`、`name-taken`、`reserved-name`、`built-in-role` | 记录已被别人先改了（重新读取后再试），名字已被其他记录使用或是保留名，或记录是内置的（Admin 角色不能改名、停用或删除） |
 | 503 | `service-unavailable` | 服务器连不上自己的设置或数据库 |
 
 带有密钥或机密信息的响应都使用 `Cache-Control: no-store`。

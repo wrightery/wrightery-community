@@ -8,7 +8,9 @@ import type { Database } from './store.js'
 // API 10. A Role is a job members hold (agents, users, humans: a Member's `roleIds`, the first its primary one) and the
 // Commands that come with it (`commandIds`, in menu order). A Role marked `base` (1) is held by every agent of the
 // organization without being in anyone's roleIds. Roles are the organization's: every member reads them; their creator
-// or a manager changes them. One held by anyone is retired (`archivedAt`) instead of deleted.
+// or a manager changes them. One held by anyone is retired (`archivedAt`) instead of deleted. The Admin role (the one
+// named admin, any letter case: holding it makes a member an Admin, members.ts) keeps its name and is never retired or
+// deleted, and no other role may take that name.
 type Row = Record<string, unknown> & { id: string; organizationId: string; partitionKey: string; entityName: string
   name: string; ownedBy?: string; createdBy?: string; createdAt: string; updatedAt: string; solutionId?: string
   archivedAt?: string; _etag: string }
@@ -28,6 +30,7 @@ function body(input: unknown) {
   return out && 'name' in out ? out as Record<string, unknown> & { name: string } : undefined
 }
 
+const isAdminName = (name: unknown) => typeof name === 'string' && name.trim().toLowerCase() === 'admin'
 const searchOf = (input: Record<string, unknown>) => ({ searchTitle: input.name,
   searchContent: [input.name, input.expertise, input.responsibilities].filter(Boolean).join('\n\n') })
 const hidden = new Set(['partitionKey', 'solutionId', 'searchTitle', 'searchContent'])
@@ -41,7 +44,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
   manager: () => Promise<boolean>) {
   const org = organizationId
   const scope = () => {
-    const where = ["c.entityName = 'Role'", 'c.organizationId = @org', 'c.partitionKey = @org',
+    const where = ["c.entityName = 'Role'", 'c.organizationId = @org', 'c.partitionKey = @org', 'NOT IS_DEFINED(c.garbageBinAt)',
       solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)']
     const args: { name: string; value: string | string[] | number }[] = [{ name: '@org', value: org },
       ...(solutionId ? [{ name: '@app', value: solutionId }] : [])]
@@ -50,7 +53,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
   async function lookup(id: string) {
     const { resource: row } = await db.data.item(id, org).read<Row>()
     if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.entityName === 'Role' &&
-        row.solutionId === solutionId) return row
+        row.solutionId === solutionId && row.garbageBinAt === undefined) return row
   }
   const mayChange = async (row: Row) => (row.ownedBy ?? row.createdBy) === userId || await manager()
 
@@ -125,6 +128,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       if (params.size) return invalid()
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
+      if (isAdminName(input.name)) return json({ error: 'reserved-name' }, 409)
       if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
       if (await taken(input.name)) return json({ error: 'name-taken' }, 409)
       const now = new Date().toISOString()
@@ -143,6 +147,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
     if (!await mayChange(row)) return json({ error: 'forbidden' }, 403)
     try {
       if (method === 'DELETE') {
+        if (isAdminName(row.name)) return json({ error: 'built-in-role' }, 409)
         if (row.archivedAt) return empty()
         if (await held(id)) {
           const now = new Date().toISOString()
@@ -152,6 +157,8 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       }
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
+      if (isAdminName(row.name) !== isAdminName(input.name))
+        return json({ error: isAdminName(row.name) ? 'built-in-role' : 'reserved-name' }, 409)
       if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
       if (!row.archivedAt && await taken(input.name, id)) return json({ error: 'name-taken' }, 409)
       // A save replaces what the form edits; a role written before (its owner, when it was retired) keeps the rest.

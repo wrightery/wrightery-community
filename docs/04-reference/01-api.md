@@ -47,7 +47,7 @@ An error response has a short code you can rely on, sometimes with a message:
 | 403 | `insufficient-scope`, `forbidden`, `invitation-required`, `account-unavailable` | The credential is valid but may not do this |
 | 404 | `not-found` | Nothing there, or nothing you may see |
 | 405 | No body | Wrong method. The `Allow` header lists the right ones |
-| 409 | `conflict`, `changed`, `name-taken` | Someone changed the record first (read it again and retry), or the name is another record's |
+| 409 | `conflict`, `changed`, `name-taken`, `reserved-name`, `built-in-role` | Someone changed the record first (read it again and retry), the name is another record's or is reserved, or the record is built in (the Admin role keeps its name and stays) |
 | 503 | `service-unavailable` | The server cannot reach its settings or database |
 
 Responses that carry key or secret information are sent with `Cache-Control: no-store`.
