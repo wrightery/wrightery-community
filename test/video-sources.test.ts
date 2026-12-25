@@ -15,6 +15,7 @@ function setup() {
     index: async () => assert.fail('must not index an unprocessed video'),
     put: async () => assert.fail('the API should not download video bytes'),
     remove: async () => {},
+    readUrl: async () => assert.fail('a video source is never served by address'),
   }
   return { f,jobs,blobs,author:client(api,f.members[0].token),reader:client(api,f.members[1].token),app:client(api,f.orgKey.token) }
 }
