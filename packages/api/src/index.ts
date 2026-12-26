@@ -123,6 +123,12 @@ export function createApi(resolve: Resolve) {
     const context = /^\/api\/v1\/contexts(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/.exec(path)
     if (context) return principal.contexts(request, context[1], context[2], context[3])
     const { members } = principal
+    const topic = /^\/api\/v1\/social\/topic(?:\/([^/]+))?$/.exec(path)
+    if (topic) {
+      if (principal.credential !== 'user-key') return json({ error: 'unauthorized' }, 401)
+      if (params.size || topic[1] && !uuidPattern.test(topic[1])) return invalid()
+      return principal.socialTopic(request, topic[1])
+    }
     if (path === '/api/v1/dictation') {
       // The member pays (API 07), so only a member key can dictate.
       if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)

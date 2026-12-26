@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
 import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
 
@@ -13,7 +14,14 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
   if (!/^[a-z0-9-]{3,63}$/.test(queueName)) throw Error('Invalid worker queue name')
   const queue = /^(1|true)$/i.test(env.RAG_ENABLED ?? '') ? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
+  const socialQueue = env.SOCIAL_SEARCH_ENABLED === '1' ? queue ?? new QueueClient(
+    `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   return {
+    ...(socialQueue ? { social: (async (id: string, organizationId: string, createdBy: string) => {
+      const task = { schemaVersion: 1, id: randomUUID(), entityName: 'TaskRequest', organizationId, createdBy,
+        createdAt: new Date().toISOString(), type: 'http.social.topic', typeVersion: 1, input: { jobId: id } }
+      await socialQueue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal: AbortSignal.timeout(8000) })
+    }) } : {}),
     indexing: !!queue,
     // Enable only after the worker has the URL resolver and its own provider credentials.
     video: queue && env.VIDEO_DNA_ENABLED === '1' ? async (id:string, organizationId:string, userId:string, sourceId:string, documentId:string, indexTaskId:string) => {

@@ -1,6 +1,7 @@
 import { editorArchives } from './editor-archives.js'
 import { editorMcp } from './editor-mcp.js'
 import { agents } from './agents.js'
+import { socialTopic } from './social-topic.js'
 import { socialGroups } from './social-groups.js'
 import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
@@ -110,6 +111,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
       searches: ideaSearches(db, organizationId, userId),
+      socialTopic: socialTopic(db, organizationId, userId, solutionId, extension?.socialUnitUsd),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
       sources: sources(db, organizationId, userId, solutionId),
       works: works(db, organizationId, userId, solutionId),

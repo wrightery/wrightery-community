@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.25.0",
+  "version": "0.26.1",
   "private": true,
   "type": "module",
   "exports": {
@@ -11,6 +11,10 @@
     "./next": {
       "types": "./dist/next.d.ts",
       "import": "./dist/next.js"
+    },
+    "./social-worker": {
+      "types": "./dist/social-worker.d.ts",
+      "import": "./dist/social-worker.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
