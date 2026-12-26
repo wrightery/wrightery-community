@@ -37,7 +37,7 @@ An application server verifies the sign-in and email, then calls `POST /api/v1/m
 | List with optional `q`, `limit`, `after` or create with `name` and optional `instructions` | GET or POST `/api/v1/me/agents` |
 | Read, update supplied fields or delete | GET, PUT or DELETE `/api/v1/me/agents/{id}` |
 
-Drafts use the user key owner or the organization key creator. Each operation checks the current actor. There is no local persistence or fallback.
+Drafts use the user key's member or, for the organization key, the organization's owner. Each operation checks the current actor. There is no local persistence or fallback.
 
 ## Verify and package
 

@@ -1,4 +1,5 @@
 import { editorChat, editorDraft } from './editor-chat.js'
+import type { Credential } from './credentials.js'
 import { runCapability, type Saved } from './capability-run.js'
 import { randomUUID } from 'node:crypto'
 import { catalog, findUseCase, findModel, type Model } from '@wrightery/models'
@@ -225,7 +226,7 @@ const userName = (r: Record<string, unknown>) => [r.displayName, [r.firstName, r
 type Arg = { name: string; value: string | string[] | number | number[] }
 
 export function contexts(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>) {
+  manager: () => Promise<boolean>, credential: Credential) {
   const org = organizationId, key = db.encryptionKey
   let managing: Promise<boolean> | undefined
   const isManager = () => managing ??= manager()
@@ -703,7 +704,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
       if (!instruction) return badBody()
       const turn = new Request(req.url, { method: 'POST', headers: { authorization: req.headers.get('authorization') ?? '' },
         signal: req.signal, body: JSON.stringify({ messages: [{ role: 'user', content: JSON.stringify(args) }] }) })
-      const answer = await editorChat(db, turn, { id: row.id, name: row.name ?? 'Prompt', role: 'Prompt' }, instruction, [],
+      const answer = await editorChat(db, turn, credential, { id: row.id, name: row.name ?? 'Prompt', role: 'Prompt' }, instruction, [],
         row.defaultModel as string | undefined)
       if (!answer.ok) return answer
       const reply = (await answer.text()).trim().split('\n').map(line => JSON.parse(line)).find(e => e.type === 'reply')
@@ -737,7 +738,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
   const handle = async (req: Request, id?: string, sub?: string, childId?: string) => {
     const method = req.method
     const params = new URL(req.url).searchParams
-    if (id === 'ai' && sub && !childId) return method === 'POST' ? editorDraft(db, req, sub) : allowed('POST')
+    if (id === 'ai' && sub && !childId) return method === 'POST' ? editorDraft(db, req, credential, sub) : allowed('POST')
     if (id === 'references' && !sub) return method === 'GET' ? referencePage(params) : allowed('GET')
     if (id === 'options' && !sub) {
       if (method !== 'GET') return allowed('GET')
@@ -759,7 +760,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     try {
       if (sub && ['run','chat','schema','test'].includes(sub)) {
         if (method !== 'POST') return allowed('POST')
-        if (sub === 'schema') return row.entityType === 'Database' ? editorDraft(db, req, 'output-schema') : missing()
+        if (sub === 'schema') return row.entityType === 'Database' ? editorDraft(db, req, credential, 'output-schema') : missing()
         if (sub === 'chat') {
           const system = row.entityType === 'Prompt' ? await prompt(row) : row.description ?? row.name
           const actions = row.entityType === 'API' || row.entityType === 'Database' ? [{
@@ -769,7 +770,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
             run: (args: Record<string, unknown>) => execute(row, { args }, req),
           }] : []
           if (!actions.length && row.entityType !== 'Prompt') return json({ error: 'unsupported-executor' }, 501)
-          return editorChat(db, req, { id, name: row.name ?? row.entityType, role: row.entityType },
+          return editorChat(db, req, credential, { id, name: row.name ?? row.entityType, role: row.entityType },
             String(system ?? 'Answer using the attached data.'), actions, row.defaultModel as string | undefined)
         }
         const body = await req.json().catch(() => null)

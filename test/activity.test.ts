@@ -70,12 +70,12 @@ test("a member reads only their own activity; the organization's owner and its A
   assert.equal(refused.status, 403)
   assert.deepEqual(await refused.json(), { error: 'forbidden' })
   assert.equal((await asAlice(path(alice.userId))).status, 200)
-  assert.equal((await client(api, f.orgKey.token)(path(bob.userId))).status, 403)
+  // The organization key acts as the organization's owner (owner, 2026-12-26), who reads anyone's.
+  assert.equal((await client(api, f.orgKey.token)(path(bob.userId))).status, 200)
 
   f.rows.get(alice.userId)!.isRootAdmin = true
   const admin = await (await asAlice(path(bob.userId))).json()
   assert.equal(admin.activity.length, 1)
-  // An organization key acts as the member who made it.
   assert.equal((await client(api, f.orgKey.token)(path(bob.userId))).status, 200)
   delete f.rows.get(alice.userId)!.isRootAdmin
 

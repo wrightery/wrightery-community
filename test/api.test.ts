@@ -37,11 +37,17 @@ test('check current keys, organization and actor for every request', async () =>
   const current = client(api, f.issue(alice.userId).token)
   assert.equal((await call()).status, 401)
   const row = f.rows.get(alice.userId)!
+  // The organization key acts as the organization's owner (owner, 2026-12-26), whatever happens to a member's record,
+  // and is refused once the owner can't act.
+  const owner = f.rows.get(f.ownerId)!
   for (const flag of ['pending', 'garbageBinAt']) {
     row[flag] = true
     assert.equal((await current()).status, 401)
-    assert.equal((await org('/agents')).status, 401)
+    assert.equal((await org('/agents')).status, 200)
     delete row[flag]
+    owner[flag] = true
+    assert.equal((await org('/agents')).status, 401)
+    delete owner[flag]
   }
   const tenant = f.rows.get(f.organizationId)!
   for (const record of [row, tenant]) {

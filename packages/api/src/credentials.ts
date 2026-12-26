@@ -5,6 +5,9 @@ export const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12
 export const uuidPattern = new RegExp(`^${uuid}$`)
 export type Sealed = { version: number; iv: string; tag: string; cipher: string }
 export type Key = { keyId: string; createdBy?: string; userId?: string; secretEncrypted: Sealed }
+/** What a request proved who it is with: a member's key, the organization's key, or a session (today the API's own
+ *  single-use live dictation ticket). */
+export type Credential = 'user-key' | 'organization-key' | 'live-ticket'
 
 // AES-256-GCM with a fresh IV per value, under the installation's encryption key.
 export function seal(text: string, key: Buffer): Sealed {

@@ -12,7 +12,8 @@ const key = (id: string) => '/v1/users/' + id + '/api-key'
 test('only current admins acting with an organization key can issue, and concurrent issue never rotates', async () => {
   const f = fixture()
   const [admin, member] = f.members
-  const actor = f.rows.get(admin.userId)!
+  // The organization key acts as the organization's owner (owner, 2026-12-26).
+  const actor = f.rows.get(f.ownerId)!
   const target = f.rows.get(member.userId)!
   const api = host(() => openOrganization(f.organizationId, f.db))
   const app = client(api, f.orgKey.token)
@@ -24,7 +25,7 @@ test('only current admins acting with an organization key can issue, and concurr
   actor.isRootAdmin = true
   assert.equal((await user(path, 'POST')).status, 403)
   assert.equal((await user('/v1/members','POST',signIn)).status, 403)
-  assert.equal((await app(key(admin.userId))).status, 200)
+  assert.equal((await app(key(f.ownerId))).status, 200)
   assert.equal((await app(path)).status, 404)
   assert.equal((await app(path, 'POST', { organizationId: randomUUID() })).status, 404)
   assert.equal((await app(path, 'POST', { organizationId: 'bad' })).status, 400)

@@ -1,6 +1,6 @@
 # Agent drafts
 
-An agent draft holds an agent's name and instructions while you work on it. Drafts are private: each belongs to the member who created it. With a member key that is the key's member. With an organization key it is the member who created that key.
+An agent draft holds an agent's name and instructions while you work on it. Drafts are private: each belongs to the member who created it. With a member key that is the key's member. With an organization key it is the organization's owner.
 
 ## Create a draft
 

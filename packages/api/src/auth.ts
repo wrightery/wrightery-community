@@ -6,7 +6,7 @@ import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
 import { published } from './published.js'
-import { active, connectionStatus, matches, providersOf, uuid, uuidPattern, isUser, type Key, type RecordHeader } from './credentials.js'
+import { active, connectionStatus, matches, providersOf, uuid, uuidPattern, isUser, type Credential, type Key, type RecordHeader } from './credentials.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { memberModelSettings, modelSettings } from './settings.js'
@@ -36,6 +36,18 @@ export function parseOrganization(input: unknown) {
 }
 
 export type Origin = (organizationId: string, provider?: string) => string | undefined
+/**
+ * THE one place that decides who is calling (owner, 2026-12-26; the core workspace's AGENTS.md), for Community and
+ * Premium alike (Premium opens one per organization in its directory). It takes a credential, a member's key `wu_…`,
+ * the organization's key `wo_…` or a session (today the API's own live dictation ticket), and answers either nothing
+ * (fail: the route answers 401 and stops) or the caller: `organizationId`, `userId` and the `credential` kind, with
+ * every module built for those two ids. No route parses or checks a credential itself; a new kind of credential (a
+ * Clerk session, when a browser calls the API directly) is added here, never in a route.
+ *
+ * The user is always a real, active user member of the organization: a member's key or a session is that member; the
+ * organization's key acts as the organization's owner (its `ownedBy`), never anonymously and never as whoever made
+ * the key. Every write a module makes is stamped with that `userId` (`createdBy`, `updatedBy`, `ownedBy`).
+ */
 export function openOrganization(input: unknown, db: Database, origin?: Origin, extension?: Extension) {
   const organizationId = parseOrganization(input)
   return async (token: string) => {
@@ -55,14 +67,16 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       if (!active(key, organizationId, id) || key.entityType !== 'Bearer' ||
           key.entityName !== (user ? 'UserApiKey' : 'OrganizationApiKey') ||
           (user && key.userId !== user[2])) return
-      userId = user ? user[2] : key.createdBy
-      if (!userId || !uuidPattern.test(userId) ||
-          !matches(key, user ? user[3] : org![2], user ? user[4] : org![3], db.encryptionKey)) return
+      if (!matches(key, user ? user[3] : org![2], user ? user[4] : org![3], db.encryptionKey)) return
+      if (user) userId = user[2]
     }
-    const [{ resource: tenant }, { resource: member }] = await Promise.all(
-      [organizationId, userId].map(id => db.data.item(id, organizationId).read<RecordHeader>()))
-    if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization' ||
-        !active(member, organizationId, userId) || !isUser(member)) return
+    const { resource: tenant } = await db.data.item(organizationId, organizationId).read<RecordHeader>()
+    if (!active(tenant, organizationId, organizationId) || tenant.entityName !== 'Organization') return
+    // The organization's key acts as the organization's owner (owner, 2026-12-26), not as whoever made the key.
+    if (org) userId = tenant.ownedBy
+    if (!userId || !uuidPattern.test(userId)) return
+    const { resource: member } = await db.data.item(userId, organizationId).read<RecordHeader>()
+    if (!active(member, organizationId, userId) || !isUser(member)) return
     // A member key acts as the application its member signs in through: its own sign-in's, else the one application
     // all its linked sign-ins (API 01) belong to here. An organization key acts as the organization's application.
     const solutionId = user || ticket ? applicationOf(member, organizationId, origin) : origin?.(organizationId, undefined)
@@ -71,10 +85,10 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     const manager = async () => tenant.ownedBy === userId || await members.admin()
     // Only an application's own organization has common roles (API 10). Community's one organization is its own.
     const applicationOrganization = extension ? extension.applicationOrganization === true : true
-    const contextsApi = contexts(db, organizationId, userId, solutionId, manager)
-    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager)
-    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager)
-    const credential: 'user-key' | 'organization-key' | 'live-ticket' = ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
+    const credential: Credential = ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
+    const contextsApi = contexts(db, organizationId, userId, solutionId, manager, credential)
+    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager, credential)
+    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager, credential)
     return { organizationId, userId, credential,
       searches: ideaSearches(db, organizationId, userId),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),

@@ -58,8 +58,10 @@ test('only admins change the settings; every model must be an option; null remov
   const follow = await save('/v1/settings', 'PATCH', { models: { improve: '@default:fast', dictation: null } })
   assert.deepEqual((await follow.json()).settings.models, { improve: '@default:fast' })
   assert.equal(f.rows.get('model-settings')!.updatedBy, admin.userId)
-  // The organization key acts for its creator, who must still be an Admin.
+  // The organization key acts as the organization's owner (owner, 2026-12-26), who must be an Admin to change them.
   const app = client(api, f.orgKey.token)
+  assert.equal((await app('/v1/settings', 'PATCH', { models: { improve: null } })).status, 403)
+  f.rows.get(f.ownerId)!.isRootAdmin = true
   assert.equal((await app('/v1/settings', 'PATCH', { models: { improve: null } })).status, 200)
 })
 

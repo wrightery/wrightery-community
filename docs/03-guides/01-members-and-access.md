@@ -8,7 +8,7 @@ Members never give their password to Wrightery. They sign in to your application
 | --- | --- | --- |
 | Session | A Clerk session token or cookie | `GET /api/me`, to confirm who signed in |
 | Member key | `wu_…` | Your server, acting for one member |
-| Organization key | `wo_…` | Your application server, acting as an Admin of the organization |
+| Organization key | `wo_…` | Your application server, acting as the organization's owner |
 
 Send keys as `Authorization: Bearer <key>`. Keep every key on your server. Never put one in a browser or a mobile app.
 
@@ -34,7 +34,7 @@ sequenceDiagram
    Wrightery matches the sign-in's provider and subject, never the email alone: the same address through another sign-in service is another person. When one person has signed in through two services, an operator can link the second sign-in to their account. The account's `signIns` then lists it, `[{ "authProvider": "…", "externalId": "…" }]`, and that sign-in finds the account exactly as its own does. Retire the other account (`status: -1`): a disabled account never answers when a usable one does, and two usable accounts for one sign-in are refused as ambiguous.
 4. Your server calls `POST /api/v1/users/{userId}/api-key` with the same organization key. This creates the member's key, or returns the existing one. Store it on your server.
 
-The organization key's creator must be an Admin, and `authProvider` must be listed in `WRIGHTERY_AUTH_PROVIDERS`.
+The organization key acts as the organization's owner, never as whoever made the key, and the owner must be an Admin, and `authProvider` must be listed in `WRIGHTERY_AUTH_PROVIDERS`.
 
 ## Use a member key
 

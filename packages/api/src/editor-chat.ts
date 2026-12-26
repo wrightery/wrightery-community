@@ -1,4 +1,5 @@
 import { badBody, headers, json, objectWith } from './responses.js'
+import type { Credential } from './credentials.js'
 import type { Database } from './store.js'
 
 // One trusted, deployment-configured completion service meters the authenticated member.
@@ -20,9 +21,12 @@ const frames = (...events: object[]) => new Response(events.map(e => JSON.string
   { headers: { ...headers, 'Content-Type': 'application/x-ndjson; charset=utf-8' } })
 const unavailable = () => json({ error: 'model-unavailable' }, 503)
 
-async function complete(db: Database, req: Request, messages: Message[], actions: Action[] = [], model?: string): Promise<Response | Reply> {
+// A model call is the member's, paid with their own key (CLAUDE.md, the user pays): only a member's key may make one,
+// as the shared credential check (auth.ts) says; that key is forwarded, never checked again here.
+async function complete(db: Database, req: Request, credential: Credential, messages: Message[], actions: Action[] = [], model?: string): Promise<Response | Reply> {
+  if (credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
   const authorization = req.headers.get('authorization')
-  if (!authorization?.startsWith('Bearer wu_')) return json({ error: 'insufficient-scope' }, 403)
+  if (!authorization) return json({ error: 'insufficient-scope' }, 403)
   if (!db.memberChatOrigin) return unavailable()
   try {
     const result = await (db.fetch ?? fetch)(db.memberChatOrigin + '/api/v1/chat/completions', {
@@ -48,7 +52,7 @@ const instructions: Record<string, string> = {
   postprocess: 'Write only the requested JavaScript postprocessing function.',
   'context-actions': 'Write concise instructions for using the described tools. Return only the instructions.',
 }
-export async function editorDraft(db: Database, req: Request, kind: string) {
+export async function editorDraft(db: Database, req: Request, credential: Credential, kind: string) {
   const input = await req.json().catch(() => null)
   if (!Object.hasOwn(instructions, kind) || !input || typeof input !== 'object' || Array.isArray(input)) return badBody()
   // Keep connection URLs, credentials and arbitrary nested editor state out of the model request.
@@ -56,7 +60,7 @@ export async function editorDraft(db: Database, req: Request, kind: string) {
     'query','recordSchema','tableName','databaseName','prompt','sample','response','text','schema','language','title']
     .flatMap(k => typeof input[k] === 'string' && input[k].trim() ? [[k, input[k]]] : []))
   if (!Object.keys(data).length || JSON.stringify(data).length > 64000) return badBody()
-  const answer = await complete(db, req, [{ role: 'system', content: instructions[kind] },
+  const answer = await complete(db, req, credential, [{ role: 'system', content: instructions[kind] },
     { role: 'user', content: JSON.stringify(data) }])
   if (answer instanceof Response) return answer
   if (typeof answer.content !== 'string' || !answer.content.trim()) return unavailable()
@@ -76,7 +80,7 @@ export function emailAction(run: Action['run']): Action {
     } }
 }
 
-export async function editorChat(db: Database, req: Request, member: { id: string; name: string; role: string },
+export async function editorChat(db: Database, req: Request, credential: Credential, member: { id: string; name: string; role: string },
   system: string, actions: Action[] = [], model?: string) {
   const body = await req.json().catch(() => null)
   const history = body?.messages
@@ -84,7 +88,7 @@ export async function editorChat(db: Database, req: Request, member: { id: strin
       history.some(t => !t || !['user', 'assistant'].includes(t.role) || typeof t.content !== 'string' ||
         !t.content.trim() || t.content.length > 8000) || history.reduce((n,t) => n + t.content.length, 0) > 32000) return badBody()
   const messages = [{ role: 'system', content: system }, ...history.map(({ role, content }) => ({ role, content }))]
-  const answer = await complete(db, req, messages, actions, model)
+  const answer = await complete(db, req, credential, messages, actions, model)
   if (answer instanceof Response) return answer
   let text = answer.content
   if (answer.tool_calls?.length) {

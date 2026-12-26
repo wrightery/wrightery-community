@@ -4,6 +4,8 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 
 ## 接口
 
+组织密钥以组织所有者（`ownedBy`）的身份执行，而不是创建密钥的人；每次写入都记下这个用户。每个路由的调用者都由同一个共享函数判断。
+
 | 请求 | 凭据 | 返回 |
 | --- | --- | --- |
 | `GET /api/version` | 无 | 正在运行的构建 |
@@ -26,6 +28,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | 你本人的成员密钥 | 保存你的姓名、用户名、头像、专长、简短介绍、详细说明和时区，从不写入邮箱、状态或角色。用户名已被占用时返回 409 `handle-taken` |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
+| `GET`、`POST /api/v1/agents`；`GET`、`PUT`、`DELETE /api/v1/agents/{id}` | 成员或组织密钥 | 你拥有的 Agent。用组织密钥时是组织自己的 Agent，以组织所有者的身份创建和修改。调用模型（`POST /api/v1/agents/{id}/chat`、`/api/v1/agents/ai/{field}`）需要成员密钥，否则返回 403 `insufficient-scope` |
 | `GET`、`POST /api/v1/commands` | 成员或组织密钥 | 组织的命令，即成员在对话的“/”菜单里请团队做的事，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`kinds`、`ids`）。新命令的名字不能已被占用：409 `name-taken` |
 | `GET`、`PUT`、`DELETE /api/v1/commands/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个命令。保存会替换全部字段 |
 | `GET /api/v1/commands/options` | 成员或组织密钥 | 命令类型、`apply` 代码、作品类型和参数类型，各带标签 |
