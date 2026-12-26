@@ -1,4 +1,3 @@
-import { verifyToken } from '@clerk/backend'
 import { host, bindInstallation, connect, type Database, type Resolve } from './index.js'
 
 export type HostOptions = {
@@ -19,24 +18,9 @@ export function createNextHandlers(options: HostOptions = defaults) {
   return { GET: handle, POST: handle, PUT: handle, PATCH: handle, DELETE: handle }
 }
 
-// Session identity is a Clerk subject. It grants no access to member data.
-export async function sessionResponse(request: Request) {
-  const headers = { 'Cache-Control': 'private, no-store' }
-  const { CLERK_JWT_KEY: jwtKey, CLERK_ISSUER: issuer, CLERK_AUTHORIZED_PARTIES: parties } = process.env
-  if (!jwtKey || !issuer || !parties)
-    return Response.json({ error: 'service-unavailable' }, { status: 503, headers })
-  const authorizedParties = parties.split(',').map(value => value.trim()).filter(Boolean)
-  const auth = request.headers.get('authorization')
-  const token = auth === null ? /(?:^|;\s*)__session=([^;]+)/.exec(request.headers.get('cookie') ?? '')?.[1]
-    : /^Bearer (\S+)$/i.exec(auth)?.[1]
-  if (token) {
-    const session = await verifyToken(token, { jwtKey, authorizedParties }).catch(() => null)
-    if (session && session.iss === issuer && session.azp && authorizedParties.includes(session.azp) &&
-        session.sid && session.sub && session.sts !== 'pending')
-      return Response.json({ userId: session.sub }, { headers })
-  }
-  return Response.json({ error: 'unauthorized' }, { status: 401, headers })
-}
+// GET /api/me answers through the shared credential check like every route (auth.ts, index.ts): a Clerk session is
+// one of its credential kinds, and no route checks a credential itself (owner, 2026-12-26). The app's route file
+// re-exports the host's GET, as its other API routes do.
 
 export function versionResponse() {
   const version = process.env.API_BUILD_VERSION ?? 'unknown'

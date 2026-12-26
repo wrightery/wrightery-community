@@ -13,7 +13,7 @@ export const ACTIVITY_FIELDS = ['id', 'actionType', 'status', 'outcome', 'ownerE
 
 type Row = { id: string; createdAt: string }
 
-export function activity(db: Database, org: string, userId: string, manager: () => Promise<boolean>) {
+export function activity(db: Database, org: string, userId: string, runsOrganization: () => Promise<boolean>) {
   return async (request: Request, target: string) => {
     if (request.method !== 'GET') return allowed('GET')
     const params = new URL(request.url).searchParams
@@ -21,7 +21,7 @@ export function activity(db: Database, org: string, userId: string, manager: () 
       if (!['limit', 'after'].includes(key) || params.getAll(key).length !== 1) return invalid()
     }
     // The organization's people are visible to every member, so refusing reveals nothing about who exists.
-    if (target !== userId && !await manager()) return json({ error: 'forbidden' }, 403)
+    if (target !== userId && !await runsOrganization()) return json({ error: 'forbidden' }, 403)
     const page = parsePage(params, ACTIVITY_PAGE_MAX)
     if (typeof page === 'string') return json({ error: page }, 400)
     const where = ["c.entityName = 'CreditUsage'", 'c.organizationId = @org', 'c.actorUserId = @actor', 'IS_STRING(c.createdAt)']

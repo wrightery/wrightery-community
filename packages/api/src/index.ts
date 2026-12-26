@@ -18,7 +18,9 @@ function validId(value: unknown): value is string {
 
 export function createApi(resolve: Resolve) {
   return async (request: Request) => {
-    const token = /^Bearer ([A-Za-z0-9_-]{32,180})$/i.exec(request.headers.get('authorization') ?? '')
+    // A key or ticket, or a Clerk session (a JWT): which one, and who it is, only the shared check decides (auth.ts).
+    const token = /^Bearer ([A-Za-z0-9_-]{32,180}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i
+      .exec((request.headers.get('authorization') ?? '').slice(0, 4200))
     const { pathname, searchParams: params } = new URL(request.url)
     const path = pathname.replace(/\/$/, '')
     const identity = path === '/api/v1/me'
@@ -28,6 +30,13 @@ export function createApi(resolve: Resolve) {
       return json({ error: 'unauthorized', message: 'A valid API key is required.' }, 401)
     const { organizationId, userId, store } = principal
     const method = request.method
+    // GET /api/me: who the shared check says is calling. A Clerk session opens only this for now: an app's server calls
+    // everything else with the member's key, and opening routes to sessions (cookies, browsers) is its own decision.
+    if (path === '/api/me') {
+      if (method !== 'GET') return allowed('GET')
+      return json({ organizationId, userId })
+    }
+    if (principal.credential === 'session') return json({ error: 'unauthorized', message: 'A valid API key is required.' }, 401)
     if (path === '/api/published') {
       if (principal.credential !== 'organization-key') return json({ error: 'unauthorized' }, 401)
       if (method !== 'GET') return allowed('GET')
@@ -98,7 +107,7 @@ export function createApi(resolve: Resolve) {
       return principal.archives(request, path.slice('/api/v1/portability/'.length))
     const mcp = /^\/api\/mcp\/(capabilities|contexts)\/([^/]+)$/.exec(path)
     if (mcp && uuidPattern.test(mcp[2])) return principal.mcp(request, mcp[1], mcp[2])
-    const editor = /^\/api\/v1\/agents(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
+    const editor = /^\/api\/v1\/agents(?:\/([^/]+)(?:\/(avatar\/upload-url|[^/]+))?)?$/.exec(path)
     // A member's agents, or with the organization's key the agents its owner made (owner, 2026-12-26): the app's own.
     if (editor) return principal.agents(request, editor[1], editor[2])
     const capability = /^\/api\/v1\/capabilities(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
@@ -126,7 +135,7 @@ export function createApi(resolve: Resolve) {
     }
     if (path === '/api/v1/settings') {
       if (params.size) return invalid()
-      return principal.settings(request, members.admin)
+      return principal.settings(request, principal.ownsOrganization)
     }
     if (path === '/api/v1/me/settings') {
       // A person's own choices: only a member key has a person behind it.

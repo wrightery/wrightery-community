@@ -154,10 +154,13 @@ export const readMemberChoices = async (settings: Container, organizationId: str
 export function modelSettings(settings: Container, organizationId: string, userId: string) {
   const item = settings.item(SETTING, organizationId)
   const read = () => readRow(settings, organizationId)
-  return async (request: Request, admin: () => Promise<boolean>) => {
-    if (request.method === 'GET') return json(view((await read())?.models ?? {}))
+  // The organization's settings are its owner's (owner, 2026-12-26: only a record's owner changes it): everyone in it
+  // reads them, only the organization's owner changes them, and `editable` says which.
+  return async (request: Request, ownsOrganization: () => boolean) => {
+    const answer = (choices: Choices) => json({ ...view(choices), editable: ownsOrganization() ? 1 : -1 })
+    if (request.method === 'GET') return answer((await read())?.models ?? {})
     if (request.method !== 'PATCH') return allowed('GET, PATCH')
-    if (!await admin()) return json({ error: 'forbidden' }, 403)
+    if (!ownsOrganization()) return json({ error: 'forbidden' }, 403)
     const row = await read()
     const next = applyChange(row?.models ?? {}, await request.json().catch(() => null))
     if (!next) return badBody()
@@ -167,13 +170,14 @@ export function modelSettings(settings: Container, organizationId: string, userI
     } else {
       try {
         await settings.items.create({ id: SETTING, partitionKey: organizationId, entityName: 'Setting',
-          entityType: 'ModelSettings', models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId })
+          entityType: 'ModelSettings', models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId,
+          ownedBy: userId })
       } catch (error) {
         if ((error as { code?: number }).code === 409) return json({ error: 'conflict' }, 409)
         throw error
       }
     }
-    return json(view(next))
+    return answer(next)
   }
 }
 

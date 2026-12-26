@@ -1,9 +1,10 @@
+import { avatarPath, avatarThumbPath, ownAvatar } from './public-storage.js'
 import { randomUUID } from 'node:crypto'
 import type { Credential } from './credentials.js'
 import { BAD, code, fields, list, onOff, secret, text, type Check, type capabilities } from './capabilities.js'
 import { cacheRefreshAt, webSearchOptions, type contexts } from './contexts.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
-import { seal, uuidPattern } from './credentials.js'
+import { seal, uuidPattern, editable } from './credentials.js'
 import { lookup as source } from './sources.js'
 import { pageByChange, parsePage } from './paging.js'
 import { editorChat, editorDraft, emailAction } from './editor-chat.js'
@@ -54,8 +55,10 @@ function present(row: Record<string, unknown>) {
 }
 
 export function agents(db: Database, org: string, owner: string, solutionId: string | undefined,
-  contextsApi: ReturnType<typeof contexts>, capabilitiesApi: ReturnType<typeof capabilities>, manager: () => Promise<boolean>,
+  contextsApi: ReturnType<typeof contexts>, capabilitiesApi: ReturnType<typeof capabilities>,
   credential: Credential) {
+  // Only an agent's owner reaches it here, so every agent answered is one the caller may change (owner, 2026-12-26).
+  const shown = (row: Record<string, unknown>) => ({ ...present(row), editable: editable(row as { ownedBy?: unknown }, owner) })
   const get = async (id: string) => (await db.data.item(id, org).read<Row>()).resource
   const own = async (id: string) => {
     const row = await get(id)
@@ -110,7 +113,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
     const ids = params.get('ids')?.split(',')
     if (ids) {
       if (ids.length > 50 || ids.some(id => !uuidPattern.test(id))) return invalid()
-      return json({ agents: (await Promise.all(ids.map(own))).flatMap(r => r ? [present(r)] : []), next: null })
+      return json({ agents: (await Promise.all(ids.map(own))).flatMap(r => r ? [shown(r)] : []), next: null })
     }
     const where = ["c.entityName = 'Member'", "c.entityType = 'Agent'", 'c.agentVersion = 1', 'c.organizationId = @org',
       'c.partitionKey = @org', 'c.ownedBy = @me', 'NOT IS_DEFINED(c.garbageBinAt)',
@@ -120,7 +123,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
     const q = params.get('q')?.trim().slice(0, 200)
     if (q) { where.push('CONTAINS(c.name, @q, true)'); args.push({ name: '@q', value: q }) }
     const result = await pageByChange<Row>(db, org, page, where, args)
-    return json({ agents: result.rows.map(present), next: result.next })
+    return json({ agents: result.rows.map(shown), next: result.next })
   }
 
   const toolName = (kind: string, id: string) => kind + '_' + id.replaceAll('-', '')
@@ -179,6 +182,21 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       actions, row.defaultModel as string | undefined)
   }
 
+  // POST /api/v1/agents/{id}/avatar/upload-url `{ contentType: "image/jpeg" }` (moved from the platform's
+  // /api/v1/me/agents/{id}/avatar/upload-url, 2026-12-26): short-lived, write-only addresses for the agent's photo, a 512px
+  // portrait and a 128px thumb the browser makes as JPEG and uploads itself; its save then sets `avatar` to `publicUrl`.
+  // Only the agent's owner reaches it (`own`). The old photo is kept as a retired copy first.
+  async function avatarUpload(req: Request, row: Row) {
+    const body: unknown = await req.json().catch(() => null)
+    if (!objectWith(body, ['contentType']) || (body as { contentType?: unknown }).contentType !== 'image/jpeg') return badBody()
+    if (!db.publicFiles) return json({ error: 'storage-unavailable' }, 503)
+    const portrait = avatarPath(org, row.id), thumb = avatarThumbPath(org, row.id)
+    await Promise.all([db.publicFiles.retire(portrait), db.publicFiles.retire(thumb)])
+    const upload = db.publicFiles.uploadUrl(portrait, 'image/jpeg')
+    return json({ uploadUrl: upload.uploadUrl, publicUrl: upload.publicUrl, key: portrait, expiresOn: upload.expiresOn,
+      thumbUploadUrl: db.publicFiles.uploadUrl(thumb, 'image/jpeg').uploadUrl })
+  }
+
   return async (req: Request, id?: string, sub?: string) => {
     const { method } = req
     const params = new URL(req.url).searchParams
@@ -200,11 +218,12 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       }
       return missing()
     }
+    if (row && sub === 'avatar/upload-url') return method === 'POST' ? avatarUpload(req, row) : allowed('POST')
     if (row && sub === 'tools') return ['GET','POST'].includes(method) ? tools(row, req) : allowed('GET, POST')
     if (row && sub === 'chat') return method === 'POST' ? chat(req, row) : allowed('POST')
     if (sub) return missing()
-    if (method === 'GET' && row && params.get('raw') === '1') return json({ row: present(row) })
-    if (method === 'GET' && row) return json({ agent: present(row), references: await references(row, false) })
+    if (method === 'GET' && row && params.get('raw') === '1') return json({ row: shown(row) })
+    if (method === 'GET' && row) return json({ agent: shown(row), references: await references(row, false) })
     try {
       if (method === 'DELETE' && row) {
         await db.data.item(row.id, org).delete(condition(row))
@@ -213,8 +232,6 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       if (method !== (id ? 'PUT' : 'POST')) return allowed(id ? 'GET, PUT, DELETE' : 'GET, POST')
       const patch: unknown = await req.json().catch(() => null)
       if (!objectWith(patch, Object.keys(checks)) || !Object.keys(patch).length || JSON.stringify(patch).length > 300000) return badBody()
-      if (Object.hasOwn(patch, 'roleIds') && JSON.stringify(patch.roleIds ?? []) !== JSON.stringify(row?.roleIds ?? [])
-          && !await manager()) return json({ error: 'forbidden' }, 403)
       const now = new Date().toISOString()
       const next: Record<string, unknown> = { ...(row ?? { id: randomUUID(), partitionKey: org, organizationId: org,
         entityName: 'Member', entityType: 'Agent', agentVersion: 1, status: 1, createdAt: now, createdBy: owner,
@@ -224,6 +241,9 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
         const value = checks[key](raw)
         if (value === BAD) return badBody()
         if (key === 'sandboxKey') next.sandboxKeyEncrypted = seal(value as string, db.encryptionKey)
+        // A photo is the agent's own upload (`/avatar/upload-url`), never an arbitrary address; one already there stays.
+        else if (key === 'avatar' && value !== row?.avatar && !ownAvatar(value as string, org, next.id as string))
+          return json({ error: 'invalid-avatar', message: 'Upload the photo through the avatar API first.' }, 400)
         else next[key] = value
       }
       if (!next.name || next.userOrgSources === 1 && !solutionId) return badBody()
@@ -232,11 +252,11 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       if (row && row.sandboxId !== next.sandboxId && !patch.sandboxKey) delete next.sandboxKeyEncrypted
       const refs = await references(next, true)
       if (!refs) return json({ error: 'invalid-reference' }, 400)
-      if (params.get('preview') === '1') return json({ row: present(next) })
+      if (params.get('preview') === '1') return json({ row: shown(next) })
       if (params.size) return invalid()
       if (row) await db.data.item(row.id, org).replace(next, condition(row))
       else await db.data.items.create(next)
-      return json({ agent: present(next), references: refs }, row ? 200 : 201)
+      return json({ agent: shown(next), references: refs }, row ? 200 : 201)
     } catch (e) {
       if ((e as { code?: number }).code === 412) return json({ error: 'changed' }, 409)
       throw e

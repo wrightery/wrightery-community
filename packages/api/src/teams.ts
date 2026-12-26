@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BAD, fields, list, text, word, words, type Check } from './capabilities.js'
-import { uuidPattern } from './credentials.js'
+import { uuidPattern, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { settingList, splitList } from './published.js'
 import { allowed, badBody, condition, empty, invalid, json, missing } from './responses.js'
@@ -9,9 +9,9 @@ import type { Database } from './store.js'
 
 // API 11. A Team is a group of agents a member talks to together: for each message the best-matched members answer,
 // at most `maxResponders`, each at or above `minMatch` percent (team execution is not here). A team belongs to its
-// owner: the owner, the organization's owner and its Admins read and change it; for anyone else it does not exist
+// owner: the owner, the organization's owner and its Admins read it, only its owner changes it (owner, 2026-12-26); for anyone else it does not exist
 // (404). Its members are agents of the organization: one a save adds must be one the saving member reaches (their own,
-// or any for a manager), as the members list shows them; one already there stays while it is still an agent here. A team
+// or any for the organization's owner and Admins), as the members list shows them; one already there stays while it is still an agent here. A team
 // is published to the internet (`visibility` 1, `publishAudience` 1) by its own request, never by a save, and only in an
 // organization this installation lets publish outward; `webSites` and `subscriptions` narrow to the organization's lists.
 // Rows the serving Platform wrote are read as they are; a save keeps every field it does not set.
@@ -77,14 +77,16 @@ function present(row: Row) {
 const stripped = (row: Row) => Object.fromEntries(Object.entries(row).filter(([name]) => !name.startsWith('_')))
 
 export function teams(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>) {
+  runsOrganization: () => Promise<boolean>) {
   const org = organizationId
   const mayPublish = () => splitList(process.env.ORGANIZATION_IDS_FOR_PUBLISH ?? '').includes(org.toLowerCase())
-  const mine = (row: Row) => (row.ownedBy ?? row.createdBy) === userId
+  const mine = (row: Row) => owns(row, userId)
+  // The organization's owner and Admins read every team; only a team's owner changes it (owner, 2026-12-26).
+  const shown = (row: Row) => ({ ...present(row), editable: editable(row, userId) })
   async function lookup(id: string) {
     const { resource: row } = await db.data.item(id, org).read<Row>()
     if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.entityName === 'Team' &&
-        row.solutionId === solutionId && row.garbageBinAt === undefined && (mine(row) || await manager())) return row
+        row.solutionId === solutionId && row.garbageBinAt === undefined && (mine(row) || await runsOrganization())) return row
   }
   // The organization's teams the caller reaches: their own, or every one for its owner and Admins.
   async function scope() {
@@ -92,7 +94,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
       solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)']
     const args: { name: string; value: string | string[] | number }[] = [{ name: '@org', value: org },
       ...(solutionId ? [{ name: '@app', value: solutionId }] : [])]
-    if (!await manager()) {
+    if (!await runsOrganization()) {
       where.push('(c.ownedBy = @me OR (NOT IS_DEFINED(c.ownedBy) AND c.createdBy = @me))')
       args.push({ name: '@me', value: userId })
     }
@@ -110,7 +112,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
     const ids = (input.members ?? []).map(m => m.id)
     const had = new Set((row?.members ?? []).map(m => m?.id))
     const added = ids.filter(i => !had.has(i)), kept = ids.filter(i => had.has(i))
-    const reached = new Set([...await agents(added, await manager() ? undefined : userId), ...await agents(kept)].map(a => a.id))
+    const reached = new Set([...await agents(added, await runsOrganization() ? undefined : userId), ...await agents(kept)].map(a => a.id))
     return ids.every(i => reached.has(i))
   }
   // The organization's lists a team's web sites and subscriptions narrow to, in their spelling and order.
@@ -146,7 +148,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
         parameters: [...args, { name: '@ids', value: ids }],
       }, { partitionKey: org }).fetchAll()
       const byId = new Map(resources.map(r => [r.id, r]))
-      return json({ teams: [...new Set(ids)].flatMap(i => byId.has(i) ? [present(byId.get(i)!)] : []), next: null })
+      return json({ teams: [...new Set(ids)].flatMap(i => byId.has(i) ? [shown(byId.get(i)!)] : []), next: null })
     }
     const q = params.get('q')?.trim().slice(0, 200) ?? ''
     const terms = words(q)
@@ -156,7 +158,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
       args.push({ name: `@w${i}`, value: term })
     })
     const result = await pageByChange<Row>(db, org, f, where, args)
-    return json({ teams: result.rows.map(present), next: result.next })
+    return json({ teams: result.rows.map(shown), next: result.next })
   }
 
   // Who is on the team, in the team's order: who each agent is, never its instruction or settings. An agent that is
@@ -176,14 +178,14 @@ export function teams(db: Database, organizationId: string, userId: string, solu
   // Publishing is the team's own request, at once; a save never changes it.
   async function publish(row: Row, on: boolean) {
     if (on && !mayPublish()) return json({ error: 'internet-not-allowed' }, 403)
-    if (on ? row.visibility === 1 && row.publishAudience === 1 : row.visibility !== 1) return json({ team: present(row) })
+    if (on ? row.visibility === 1 && row.publishAudience === 1 : row.visibility !== 1) return json({ team: shown(row) })
     const now = new Date().toISOString()
     const { publishedAt: _at, publishAudience: _audience, ...rest } = stripped(row)
     const next = on
       ? { ...rest, visibility: 1, publishAudience: 1, publishedAt: row.visibility === 1 && row.publishedAt ? row.publishedAt : now }
       : { ...rest, visibility: -1 }
     const { resource } = await db.data.item(row.id, org).replace({ ...next, updatedAt: now, updatedBy: userId }, condition(row))
-    return json({ team: present(resource as unknown as Row) })
+    return json({ team: shown(resource as unknown as Row) })
   }
 
   return async (req: Request, id?: string, sub?: string) => {
@@ -202,7 +204,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
         ...(solutionId ? { solutionId } : {}), ...values, ...searchOf(values),
         createdAt: now, updatedAt: now, createdBy: userId, updatedBy: userId, ownedBy: userId, ownedAt: now }
       const { resource } = await db.data.items.create(row)
-      return json({ team: present(resource as unknown as Row) }, 201)
+      return json({ team: shown(resource as unknown as Row) }, 201)
     }
     if (id === 'options') {
       // What a team's form needs: the limits, the organization's web sites and subscriptions, and whether it may publish.
@@ -218,12 +220,13 @@ export function teams(db: Database, organizationId: string, userId: string, solu
     if (!row) return missing()
     try {
       if (sub === 'members') return method === 'GET' ? json({ members: await people(row) }) : allowed('GET')
+      if (method !== 'GET' && !mine(row)) return json({ error: 'forbidden' }, 403)
       if (sub === 'publish') {
         if (method !== 'POST' && method !== 'DELETE') return allowed('POST, DELETE')
         return await publish(row, method === 'POST')
       }
       if (sub) return missing()
-      if (method === 'GET') return json({ team: present(row) })
+      if (method === 'GET') return json({ team: shown(row) })
       if (method === 'DELETE') {
         await db.data.item(id, org).delete(condition(row))
         return empty()
@@ -237,7 +240,7 @@ export function teams(db: Database, organizationId: string, userId: string, solu
       const kept = Object.fromEntries(Object.entries(stripped(row)).filter(([name]) => !EDITABLE.includes(name)))
       const next = { ...kept, ...values, ...searchOf(values), updatedAt: new Date().toISOString(), updatedBy: userId }
       const { resource } = await db.data.item(id, org).replace(next, condition(row))
-      return json({ team: present(resource as unknown as Row) })
+      return json({ team: shown(resource as unknown as Row) })
     } catch (error) {
       if ((error as { code?: number }).code === 412) return json({ error: 'changed' }, 409)
       if ((error as { code?: number }).code === 404) return missing()

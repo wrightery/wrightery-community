@@ -31,16 +31,21 @@ test('members read every use case with its options and help; only choices are st
   assert.equal((await read('/v1/settings', 'PUT', {})).status, 405)
 })
 
-test('only admins change the settings; every model must be an option; null removes a choice', async () => {
+test('only the organization\'s owner changes the settings; every model must be an option; null removes a choice', async () => {
   const f = fixture()
   const api = host(() => openOrganization(f.organizationId, f.db))
   const [admin, member] = f.members
   const save = client(api, admin.token)
   const other = client(api, member.token)
   const change = { models: { dictation: 'assemblyai/universal-3-6-pro' } }
-  assert.equal((await save('/v1/settings', 'PATCH', change)).status, 403)
+  // An Admin who isn't the organization's owner may not (owner, 2026-12-26: the settings are the owner's).
   f.rows.get(admin.userId)!.isRootAdmin = true
+  assert.equal((await save('/v1/settings', 'PATCH', change)).status, 403)
+  assert.equal((await (await save('/v1/settings')).json()).editable, -1)
+  f.rows.get(f.organizationId)!.ownedBy = admin.userId
+  assert.equal((await (await save('/v1/settings')).json()).editable, 1)
   assert.equal((await other('/v1/settings', 'PATCH', change)).status, 403)
+  assert.equal((await (await other('/v1/settings')).json()).editable, -1)
   for (const body of [{ models: { dictation: 'openai/gpt-6.1-terra' } }, { models: { unknown: 'x/y' } },
     { models: { dictation: 'assemblyai/universal-3-6-pro' }, extra: 1 }, { models: [] }, { models: { dictation: 1 } },
     { models: { imagePlace: '@default:fast' } }, { models: { fast: '@default:platform' } }, null])
@@ -58,16 +63,18 @@ test('only admins change the settings; every model must be an option; null remov
   const follow = await save('/v1/settings', 'PATCH', { models: { improve: '@default:fast', dictation: null } })
   assert.deepEqual((await follow.json()).settings.models, { improve: '@default:fast' })
   assert.equal(f.rows.get('model-settings')!.updatedBy, admin.userId)
-  // The organization key acts as the organization's owner (owner, 2026-12-26), who must be an Admin to change them.
+  assert.equal(f.rows.get('model-settings')!.ownedBy, admin.userId)
+  // The organization key acts as the organization's owner (owner, 2026-12-26), so it changes them; the former owner
+  // no longer does.
+  f.rows.get(f.organizationId)!.ownedBy = f.ownerId
   const app = client(api, f.orgKey.token)
-  assert.equal((await app('/v1/settings', 'PATCH', { models: { improve: null } })).status, 403)
-  f.rows.get(f.ownerId)!.isRootAdmin = true
   assert.equal((await app('/v1/settings', 'PATCH', { models: { improve: null } })).status, 200)
+  assert.equal((await save('/v1/settings', 'PATCH', { models: { improve: null } })).status, 403)
 })
 
 test('the platform choice becomes the default of every use case it can do; photo offers the picture models', async () => {
   const f = fixture()
-  f.rows.get(f.members[0].userId)!.isRootAdmin = true
+  f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
   const api = host(() => openOrganization(f.organizationId, f.db))
   const save = client(api, f.members[0].token)
   const view: View = await (await save('/v1/settings', 'PATCH', { models: {
@@ -83,7 +90,7 @@ test('the platform choice becomes the default of every use case it can do; photo
 
 test('a lost race is a conflict and another organization is never read', async () => {
   const f = fixture()
-  f.rows.get(f.members[0].userId)!.isRootAdmin = true
+  f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
   const api = host(() => openOrganization(f.organizationId, f.db))
   const save = client(api, f.members[0].token)
   await save('/v1/settings', 'PATCH', { models: { title: 'openai/gpt-6-luna' } })
@@ -105,7 +112,7 @@ test('a lost race is a conflict and another organization is never read', async (
 test('remote: the record is written to and read from the development settings container', { skip: !process.env.TEST_REMOTE }, async () => {
   const { connect } = await import('@wrightery/api')
   const f = fixture()
-  f.rows.get(f.members[0].userId)!.isRootAdmin = true
+  f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
   const live = connect({ ...process.env, ENCRYPTION_KEY: Buffer.alloc(32).toString('base64') }).settings
   const own = (id: string) => id === 'model-settings'
   const db = { ...f.db, settings: {

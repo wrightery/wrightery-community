@@ -11,7 +11,7 @@ type RecordData = Record<string, unknown>
 type Entry = Ref & { root: boolean; data: RecordData; todo: string[] }
 type Handler = (req: Request, id?: string) => Promise<Response>
 const meta = new Set(['id','entityName','organizationId','createdAt','updatedAt','createdBy','updatedBy','ownedBy',
-  'hasApiKey','hasSandboxKey','configVersion','cacheFlushedAt','memoryCount','fromId','fromTS','fromSyncedAt','lineageId','syncBase'])
+  'hasApiKey','hasSandboxKey','configVersion','cacheFlushedAt','memoryCount','editable','fromId','fromTS','fromSyncedAt','lineageId','syncBase'])
 const omit = ['apiKey','uri','sandboxKey','sandboxId','roleIds','memberIds','fileIds','sourceIds','avatar']
 const refs = { contextIds: 'Context', instructionContextIds: 'Context', capabilityIds: 'Capability', agentIds: 'Agent' } as const
 const valid = (r: Ref) => r && entities.includes(r.entity) && typeof r.id === 'string' && uuidPattern.test(r.id)

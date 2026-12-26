@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { COMMAND_APPLY, PARAMETER_KINDS, codes } from './catalog.js'
 import { BAD, PROVENANCE, code, fields, list, parameters, text, word, words, type Check } from './capabilities.js'
-import { uuidPattern } from './credentials.js'
+import { uuidPattern, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { allowed, badBody, condition, empty, invalid, json, missing } from './responses.js'
 import type { Database } from './store.js'
 
 // API 10. A Command is something a member asks the team to do from a conversation's "/" menu: a task its holder (an
 // agent holding a Role that has the command) does from a prompt, or a run of one Capability. Commands are the
-// organization's: every member reads them; their owner or a manager changes them. Only rows written by this design
+// organization's: every member reads them; only their owner changes them (owner, 2026-12-26). Only rows written by this design
 // (commandVersion 1) are read.
 export const COMMAND_KINDS = ['Prompt', 'WebApi', 'Database', 'SendEmail'] as const
 // The kinds of work a command is offered on: the Works API's record types. None means any conversation.
@@ -71,7 +71,7 @@ function present(row: Row) {
 
 export function commands(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
   capabilitiesApi: { lookup: (id: string) => Promise<Record<string, unknown> | undefined> },
-  contextsApi: { lookup: (id: string) => Promise<Record<string, unknown> | undefined> }, manager: () => Promise<boolean>) {
+  contextsApi: { lookup: (id: string) => Promise<Record<string, unknown> | undefined> }, runsOrganization: () => Promise<boolean>) {
   const org = organizationId
   const scope = () => {
     const where = ["c.entityName = 'Command'", 'c.commandVersion = 1', 'c.organizationId = @org', 'c.partitionKey = @org',
@@ -86,7 +86,9 @@ export function commands(db: Database, organizationId: string, userId: string, s
     const { resource: row } = await db.data.item(id, org).read<Row>()
     if (row && row.id === id && mine(row)) return row
   }
-  const mayChange = async (row: Row) => row.ownedBy === userId || await manager()
+  // Only a command's owner changes it (owner, 2026-12-26); every member reads it. `editable` says which.
+  const mayChange = (row: Row) => owns(row, userId)
+  const shown = (row: Row) => ({ ...present(row), editable: editable(row, userId) })
 
   // The same name may not be another command's: one name is always one command (the "/" menu lists it once).
   async function taken(name: string, except?: string) {
@@ -100,7 +102,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
 
   // What a command refers to must be this organization's and app's: Capabilities and Contexts it uses, and the one
   // Capability a WebApi, Database or SendEmail command runs, of its own kind. One the save adds must be one the saving
-  // member reaches (their own, or any for a manager), as an agent's references are; one already there stays.
+  // member reaches (their own, or any for the organization's owner and Admins), as an agent's references are; one already there stays.
   async function references(input: Record<string, unknown>, row?: Row) {
     const listOf = (record: Record<string, unknown> | undefined, field: string) => (record?.[field] as string[] | undefined) ?? []
     const capabilityIds = [...new Set([...listOf(input, 'capabilityIds'), ...(input.capabilityId ? [input.capabilityId as string] : [])])]
@@ -145,7 +147,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
         parameters: [...args, { name: '@ids', value: ids }],
       }, { partitionKey: org }).fetchAll()
       const byId = new Map(resources.map(r => [r.id, r]))
-      return json({ commands: [...new Set(ids)].flatMap(i => byId.has(i) ? [present(byId.get(i)!)] : []), next: null })
+      return json({ commands: [...new Set(ids)].flatMap(i => byId.has(i) ? [shown(byId.get(i)!)] : []), next: null })
     }
     const q = params.get('q')?.trim().slice(0, 200) ?? ''
     const terms = words(q)
@@ -155,7 +157,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
       args.push({ name: `@w${i}`, value: term })
     })
     const result = await pageByChange<Row>(db, org, f, where, args)
-    return json({ commands: result.rows.map(present), next: result.next })
+    return json({ commands: result.rows.map(shown), next: result.next })
   }
 
   const handle = async (req: Request, id?: string) => {
@@ -179,15 +181,15 @@ export function commands(db: Database, organizationId: string, userId: string, s
         ...(solutionId ? { solutionId } : {}), ...input,
         createdAt: now, updatedAt: now, createdBy: userId, updatedBy: userId, ownedBy: userId }
       const { resource } = await db.data.items.create(row)
-      return json({ command: present(resource as unknown as Row) }, 201)
+      return json({ command: shown(resource as unknown as Row) }, 201)
     }
     if (!uuidPattern.test(id)) return missing()
     if (params.size) return invalid()
     const row = await lookup(id)
     if (!row) return missing()
-    if (method === 'GET') return json({ command: present(row) })
+    if (method === 'GET') return json({ command: shown(row) })
     if (method !== 'PUT' && method !== 'DELETE') return allowed('GET, PUT, DELETE')
-    if (!await mayChange(row)) return json({ error: 'forbidden' }, 403)
+    if (!mayChange(row)) return json({ error: 'forbidden' }, 403)
     try {
       if (method === 'DELETE') {
         await db.data.item(id, org).delete(condition(row))
@@ -204,7 +206,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
         ...(solutionId ? { solutionId } : {}), ...input,
         createdAt, createdBy, ownedBy, updatedAt: new Date().toISOString(), updatedBy: userId }
       const { resource } = await db.data.item(id, org).replace(next, condition(row))
-      return json({ command: present(resource as unknown as Row) })
+      return json({ command: shown(resource as unknown as Row) })
     } catch (error) {
       if ((error as { code?: number }).code === 412) return json({ error: 'changed' }, 409)
       if ((error as { code?: number }).code === 404) return missing()

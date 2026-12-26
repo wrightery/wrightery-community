@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BAD, fields, list, onOff, text, words, type Check } from './capabilities.js'
-import { uuidPattern } from './credentials.js'
+import { uuidPattern, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { allowed, badBody, condition, empty, invalid, json, missing } from './responses.js'
 import type { Database } from './store.js'
@@ -8,7 +8,7 @@ import type { Database } from './store.js'
 // API 10. A Role is a job members hold (agents, users, humans: a Member's `roleIds`, the first its primary one) and the
 // Commands that come with it (`commandIds`, in menu order). A Role marked `common` (1) is held by every agent of the
 // organization without being in anyone's roleIds; an organization may have several. Roles are the organization's:
-// every member reads them; their creator or a manager changes them. Common roles are what an application gives every
+// every member reads them; only their owner changes them (owner, 2026-12-26). Common roles are what an application gives every
 // agent, so only an application's own organization has them, and only its owner and Admins make a role common or
 // change or retire one that is (403 `common-not-allowed`). One held by anyone is retired (`archivedAt`) instead of
 // deleted. The Admin role (the one named admin, any letter case: holding it makes a member an Admin, members.ts) keeps
@@ -43,10 +43,10 @@ function present(row: Row) {
 }
 
 export function roles(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>, applicationOrganization: boolean) {
+  runsOrganization: () => Promise<boolean>, applicationOrganization: boolean) {
   const org = organizationId
   // Whether this caller makes roles common: the owner or an Admin of an application's own organization.
-  const commonAllowed = async () => applicationOrganization && await manager()
+  const commonAllowed = async () => applicationOrganization && await runsOrganization()
   const scope = () => {
     const where = ["c.entityName = 'Role'", 'c.organizationId = @org', 'c.partitionKey = @org', 'NOT IS_DEFINED(c.garbageBinAt)',
       solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)']
@@ -59,7 +59,9 @@ export function roles(db: Database, organizationId: string, userId: string, solu
     if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.entityName === 'Role' &&
         row.solutionId === solutionId && row.garbageBinAt === undefined) return row
   }
-  const mayChange = async (row: Row) => (row.ownedBy ?? row.createdBy) === userId || await manager()
+  // Only a role's owner changes it (owner, 2026-12-26); every member reads it. `editable` says which.
+  const mayChange = (row: Row) => owns(row, userId)
+  const shown = (row: Row) => ({ ...present(row), editable: editable(row, userId) })
 
   // Two roles in use may not share a name.
   async function taken(name: string, except?: string) {
@@ -110,7 +112,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
         parameters: [...args, { name: '@ids', value: ids }],
       }, { partitionKey: org }).fetchAll()
       const byId = new Map(resources.map(r => [r.id, r]))
-      return json({ roles: [...new Set(ids)].flatMap(i => byId.has(i) ? [present(byId.get(i)!)] : []), next: null })
+      return json({ roles: [...new Set(ids)].flatMap(i => byId.has(i) ? [shown(byId.get(i)!)] : []), next: null })
     }
     const q = params.get('q')?.trim().slice(0, 200) ?? ''
     const terms = words(q)
@@ -120,7 +122,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       args.push({ name: `@w${i}`, value: term })
     })
     const result = await pageByChange<Row>(db, org, f, where, args)
-    return json({ roles: result.rows.map(present), next: result.next })
+    return json({ roles: result.rows.map(shown), next: result.next })
   }
 
   const handle = async (req: Request, id?: string) => {
@@ -141,7 +143,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
         ...(solutionId ? { solutionId } : {}), ...input, ...searchOf(input),
         createdAt: now, updatedAt: now, createdBy: userId, updatedBy: userId, ownedBy: userId, ownedAt: now }
       const { resource } = await db.data.items.create(row)
-      return json({ role: present(resource as unknown as Row) }, 201)
+      return json({ role: shown(resource as unknown as Row) }, 201)
     }
     if (id === 'options') {
       // What the caller may do with a role's form: `canSetCommon` 1 when they may make a role common, else -1.
@@ -153,11 +155,11 @@ export function roles(db: Database, organizationId: string, userId: string, solu
     if (params.size) return invalid()
     const row = await lookup(id)
     if (!row) return missing()
-    if (method === 'GET') return json({ role: present(row) })
+    if (method === 'GET') return json({ role: shown(row) })
     if (method !== 'PUT' && method !== 'DELETE') return allowed('GET, PUT, DELETE')
-    if (!await mayChange(row)) return json({ error: 'forbidden' }, 403)
-    // A common role is every agent's: only the owner or an Admin changes or retires it.
-    if (row.common === 1 && !await manager()) return json({ error: 'common-not-allowed' }, 403)
+    if (!mayChange(row)) return json({ error: 'forbidden' }, 403)
+    // A common role is every agent's: its owner changes or retires it only while they still run the organization.
+    if (row.common === 1 && !await runsOrganization()) return json({ error: 'common-not-allowed' }, 403)
     try {
       if (method === 'DELETE') {
         if (isAdminName(row.name)) return json({ error: 'built-in-role' }, 409)
@@ -179,7 +181,7 @@ export function roles(db: Database, organizationId: string, userId: string, solu
       const kept = Object.fromEntries(Object.entries(stripped(row)).filter(([name]) => !EDITABLE.includes(name)))
       const next = { ...kept, ...input, ...searchOf(input), updatedAt: new Date().toISOString(), updatedBy: userId }
       const { resource } = await db.data.item(id, org).replace(next, condition(row))
-      return json({ role: present(resource as unknown as Row) })
+      return json({ role: shown(resource as unknown as Row) })
     } catch (error) {
       if ((error as { code?: number }).code === 412) return json({ error: 'changed' }, 409)
       if ((error as { code?: number }).code === 404) return missing()

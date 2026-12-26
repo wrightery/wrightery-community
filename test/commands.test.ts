@@ -31,6 +31,9 @@ test('commands: the organization reads them, their owner changes them, a name is
   const path = '/v1/commands/' + command.id
   // Every member reads it, by itself, in the list and by id.
   assert.equal((await (await bob(path)).json()).command.label, title.label)
+  // `editable` says who may change it: its owner only (owner, 2026-12-26).
+  assert.equal((await (await bob(path)).json()).command.editable, -1)
+  assert.equal((await (await alice(path)).json()).command.editable, 1)
   const listed = await (await bob('/v1/commands')).json()
   assert.deepEqual(listed.commands.map((c: { id: string }) => c.id), [command.id])
   assert.equal(listed.next, null)
@@ -40,7 +43,7 @@ test('commands: the organization reads them, their owner changes them, a name is
   assert.equal((await (await bob('/v1/commands?kinds=WebApi')).json()).commands.length, 0)
   assert.equal((await bob('/v1/commands?kinds=Nope')).status, 400)
 
-  // Only its owner, or a manager, changes or deletes it.
+  // Only its owner changes or deletes it.
   assert.equal((await bob(path, 'PUT', title)).status, 403)
   assert.equal((await bob(path, 'DELETE')).status, 403)
   assert.equal((await alice('/v1/commands', 'POST', title)).status, 409)
@@ -55,9 +58,12 @@ test('commands: the organization reads them, their owner changes them, a name is
   assert.equal(saved.command.workKinds, undefined)
   assert.equal(saved.command.createdBy, f.members[0].userId)
 
-  // The organization's owner manages every member's commands.
+  // Being the organization's owner gives no right over another member's command (owner, 2026-12-26).
   f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
-  assert.equal((await alice('/v1/commands/' + draft.command.id, 'DELETE')).status, 204)
+  assert.equal((await alice('/v1/commands/' + draft.command.id, 'PUT', title)).status, 403)
+  assert.equal((await alice('/v1/commands/' + draft.command.id, 'DELETE')).status, 403)
+  assert.equal((await (await alice('/v1/commands/' + draft.command.id)).json()).command.editable, -1)
+  assert.equal((await bob('/v1/commands/' + draft.command.id, 'DELETE')).status, 204)
   assert.equal((await alice(path, 'DELETE')).status, 204)
   assert.equal((await alice(path)).status, 404)
 })

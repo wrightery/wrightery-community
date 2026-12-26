@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { connect, host } from '@wrightery/api'
-import { createNextHandlers, sessionResponse } from '@wrightery/api/next'
-import { client } from '@wrightery/api/testing'
+import { connect, createApi, host, openOrganization } from '@wrightery/api'
+import { createNextHandlers } from '@wrightery/api/next'
+import { client, fixture } from '@wrightery/api/testing'
 
 test('no database fallback, retry failed initialization and share success', async () => {
   assert.throws(() => connect({}))
@@ -25,7 +25,7 @@ test('no database fallback, retry failed initialization and share success', asyn
   assert.equal(starts, 2)
 })
 
-test('Clerk signed session only, no fallback from bad bearer to cookie', async () => {
+test('a Clerk session goes through the shared check: GET /api/me names the account its sign-in is, nothing else opens', async () => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
   process.env.CLERK_JWT_KEY = publicKey.export({ type: 'spki', format: 'pem' }).toString()
   const iss = process.env.CLERK_ISSUER = 'https://example.clerk.accounts.dev'
@@ -37,10 +37,35 @@ test('Clerk signed session only, no fallback from bad bearer to cookie', async (
       .map(v => Buffer.from(JSON.stringify(v)).toString('base64url')).join('.')
     return payload + '.' + sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url')
   }
-  const get = (headers: Record<string, string>) => sessionResponse(new Request('https://example.org/api/me', { headers }))
-  const cookie = '__session=' + jwt()
-  assert.deepEqual(await (await get({ cookie })).json(), { userId: 'user_example' })
-  assert.equal((await get({ authorization: 'Bearer ' + jwt() })).status, 200)
-  for (const token of ['bad', jwt({ exp: 1 }), jwt({ iss: 'https://wrong.example' }), jwt({ azp: 'https://other.example' }), jwt({ sts: 'pending' })])
-    assert.equal((await get({ cookie, authorization: 'Bearer ' + token })).status, 401)
+  const f = fixture()
+  const api = createApi(openOrganization(f.organizationId, f.db, () => 'writing'))
+  const [alice, bob] = f.members.map(m => f.rows.get(m.userId)!)
+  // Alice's account answers to the session's sign-in through a linked sign-in; Bob's email is the same, and never counts.
+  alice.signIns = [{ authProvider: 'clerk:writing:' + iss, externalId: 'user_example' }]
+  bob.email = alice.email = 'same@example.com'
+  const me = (token: string, path = '/api/me', headers: Record<string, string> = {}) =>
+    api(new Request('https://example.org' + path, { headers: { authorization: 'Bearer ' + token, ...headers } }))
+  const answer = await me(jwt())
+  assert.equal(answer.status, 200)
+  assert.deepEqual(await answer.json(), { organizationId: f.organizationId, userId: alice.id })
+  // A session opens nothing else yet: the member's key does.
+  assert.equal((await me(jwt(), '/api/v1/agents')).status, 401)
+  assert.equal((await me(f.members[0].token, '/api/v1/agents')).status, 200)
+  // A key answers /api/me too, as its own user.
+  assert.deepEqual(await (await me(f.members[1].token)).json(), { organizationId: f.organizationId, userId: bob.id })
+  // Never a cookie, never a bad, expired, foreign or pending session, never another issuer's sign-in, never two accounts.
+  assert.equal((await api(new Request('https://example.org/api/me', { headers: { cookie: '__session=' + jwt() } }))).status, 401)
+  for (const token of ['bad', jwt({ exp: 1 }), jwt({ iss: 'https://wrong.example' }), jwt({ azp: 'https://other.example' }),
+    jwt({ sts: 'pending' }), jwt({ sub: 'user_nobody' })])
+    assert.equal((await me(token)).status, 401)
+  alice.signIns = [{ authProvider: 'clerk:writing:https://other.clerk.accounts.dev', externalId: 'user_example' }]
+  assert.equal((await me(jwt())).status, 401)
+  alice.signIns = [{ authProvider: 'clerk:writing:' + iss, externalId: 'user_example' }]
+  bob.authProvider = 'clerk:writing:' + iss
+  bob.externalId = 'user_example'
+  assert.equal((await me(jwt())).status, 401)
+  delete process.env.CLERK_JWT_KEY
+  delete bob.authProvider
+  delete bob.externalId
+  assert.equal((await me(jwt())).status, 401)
 })

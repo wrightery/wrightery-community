@@ -193,7 +193,7 @@ test('contexts: secrets are sealed, masked and revealed only through the shared 
   assert.ok(!('apiKeyEncrypted' in f.rows.get(keyed.id)!))
 })
 
-test('contexts: the owner, the organization owner and Admins reach a context; other apps, organizations and designs never', async () => {
+test('contexts: the owner, the organization owner and Admins read a context, only its owner changes it; other apps, organizations and designs never', async () => {
   const { f, alice, bob, manage, put } = setup()
   const context = await make(alice, bodies.Memory)
   const path = '/v1/contexts/' + context.id
@@ -206,9 +206,16 @@ test('contexts: the owner, the organization owner and Admins reach a context; ot
   manage(f.members[1].userId)
   assert.equal(await status(bob, path), 200)
   assert.equal((await (await bob('/v1/contexts')).json()).contexts.length, 1)
-  const saved = await (await bob(path, 'PUT', { ...bodies.Memory, name: 'Renamed' })).json()
-  assert.equal(saved.context.ownedBy, f.members[0].userId)
-  assert.equal(saved.context.updatedBy, f.members[1].userId)
+  // The organization's owner reads it, uses it (a clone is their own), and never changes it (owner, 2026-12-26).
+  assert.equal((await (await bob(path)).json()).context.editable, -1)
+  assert.equal((await (await alice(path)).json()).context.editable, 1)
+  assert.equal(await status(bob, path + '/memory'), 200)
+  for (const [method, suffix] of [['PUT', ''], ['DELETE', ''], ['POST', '/memory']] as const)
+    assert.equal(await status(bob, path + suffix, method, method === 'PUT' ? { ...bodies.Memory, name: 'Renamed' } : method === 'POST' ? { content: 'x' } : undefined),
+      403, method + suffix)
+  // Cloning is a use, never refused as forbidden; a Memory just can't be cloned.
+  assert.equal((await (await bob(path + '/clone', 'POST', {})).json()).error, 'not-clonable')
+  assert.equal(f.rows.get(context.id)!.name, bodies.Memory.name)
   manage(undefined)
   assert.equal(await status(bob, path), 404)
   // An Admin by role.
@@ -320,11 +327,14 @@ test('contexts: references must be reachable records of an allowed kind, and sto
   await refused({ entityType: 'Library', memberIds: [uploading] }, 'memberIds')
   await refused({ entityType: 'Library', memberIds: [text.id] }, 'memberIds')
 
-  // Bob's Prompt gets Alice's text from an organization owner; Bob can save it but not add another of hers.
+  // Bob, while he owns the organization, adds Alice's text to his own Prompt; afterwards he can still save it with
+  // that text but not add another of hers. Alice, as the organization's owner, never changes Bob's Prompt.
   const bobs = await make(bob, prompt)
-  manage(me)
   const withText = { ...prompt, instructionContextIds: [text.id] }
-  assert.equal(await status(alice, '/v1/contexts/' + bobs.id, 'PUT', withText), 200)
+  manage(me)
+  assert.equal(await status(alice, '/v1/contexts/' + bobs.id, 'PUT', withText), 403)
+  manage(them)
+  assert.equal(await status(bob, '/v1/contexts/' + bobs.id, 'PUT', withText), 200)
   manage(undefined)
   assert.equal(await status(bob, '/v1/contexts/' + bobs.id, 'PUT', { ...withText, name: 'Bob’s prompt' }), 200)
   const another = await make(alice, bodies.Text)
@@ -341,9 +351,12 @@ test('contexts: references must be reachable records of an allowed kind, and sto
   assert.equal((await (await s.alice('/v1/contexts', 'POST', { ...bodies.Sandbox, sandboxId: bobsSandbox })).json()).error, 'unknown-sandbox')
   assert.equal(await status(s.alice, '/v1/contexts', 'POST', { ...bodies.Sandbox, sandboxId: randomUUID() }), 400)
   const sandbox = await make(s.alice, bodies.Sandbox)
+  // The organization's owner never changes it (owner, 2026-12-26); its owner keeps it and can't point it elsewhere.
   s.manage(s.f.members[1].userId)
-  assert.equal(await status(s.bob, '/v1/contexts/' + sandbox.id, 'PUT', { ...bodies.Sandbox, name: 'Kept' }), 200)
-  assert.equal(await status(s.bob, '/v1/contexts/' + sandbox.id, 'PUT', { ...bodies.Sandbox, sandboxId: randomUUID() }), 400)
+  assert.equal(await status(s.bob, '/v1/contexts/' + sandbox.id, 'PUT', { ...bodies.Sandbox, name: 'Kept' }), 403)
+  s.manage(undefined)
+  assert.equal(await status(s.alice, '/v1/contexts/' + sandbox.id, 'PUT', { ...bodies.Sandbox, name: 'Kept' }), 200)
+  assert.equal(await status(s.alice, '/v1/contexts/' + sandbox.id, 'PUT', { ...bodies.Sandbox, sandboxId: randomUUID() }), 400)
 })
 
 test('contexts: a clone copies settings, secrets, references and saved queries for the caller', async () => {
