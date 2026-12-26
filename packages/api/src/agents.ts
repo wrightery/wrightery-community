@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Credential } from './credentials.js'
 import { BAD, code, fields, list, onOff, secret, text, type Check, type capabilities } from './capabilities.js'
 import { cacheRefreshAt, webSearchOptions, type contexts } from './contexts.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
@@ -53,7 +54,8 @@ function present(row: Record<string, unknown>) {
 }
 
 export function agents(db: Database, org: string, owner: string, solutionId: string | undefined,
-  contextsApi: ReturnType<typeof contexts>, capabilitiesApi: ReturnType<typeof capabilities>, manager: () => Promise<boolean>) {
+  contextsApi: ReturnType<typeof contexts>, capabilitiesApi: ReturnType<typeof capabilities>, manager: () => Promise<boolean>,
+  credential: Credential) {
   const get = async (id: string) => (await db.data.item(id, org).read<Row>()).resource
   const own = async (id: string) => {
     const row = await get(id)
@@ -173,7 +175,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       const context = await contextsApi.lookup(id)
       if (context?.entityType === 'Text' && typeof context.content === 'string') instructions.push(context.content)
     }
-    return editorChat(db, req, { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'),
+    return editorChat(db, req, credential, { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'),
       actions, row.defaultModel as string | undefined)
   }
 
@@ -181,7 +183,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
     const { method } = req
     const params = new URL(req.url).searchParams
     if (id === 'options' && !sub) return method === 'GET' ? contextsApi.options() : allowed('GET')
-    if (id === 'ai' && sub) return method === 'POST' ? editorDraft(db, req, sub) : allowed('POST')
+    if (id === 'ai' && sub) return method === 'POST' ? editorDraft(db, req, credential, sub) : allowed('POST')
     if (!id && method === 'GET') return listAgents(params)
     if (id && !uuidPattern.test(id)) return missing()
     const row = id ? await own(id) : undefined

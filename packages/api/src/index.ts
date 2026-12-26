@@ -99,10 +99,8 @@ export function createApi(resolve: Resolve) {
     const mcp = /^\/api\/mcp\/(capabilities|contexts)\/([^/]+)$/.exec(path)
     if (mcp && uuidPattern.test(mcp[2])) return principal.mcp(request, mcp[1], mcp[2])
     const editor = /^\/api\/v1\/agents(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
-    if (editor) {
-      if (principal.credential !== 'user-key') return missing()
-      return principal.agents(request, editor[1], editor[2])
-    }
+    // A member's agents, or with the organization's key the agents its owner made (owner, 2026-12-26): the app's own.
+    if (editor) return principal.agents(request, editor[1], editor[2])
     const capability = /^\/api\/v1\/capabilities(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(path)
     if (capability) return principal.capabilities(request, capability[1], capability[2])
     // Commands and the Roles that hold them (API 10): the organization's, read by every member.

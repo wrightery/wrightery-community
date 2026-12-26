@@ -24,6 +24,9 @@ test('profile access is personal, credits belong to this installation and works 
   assert.equal((await client(api, bob.token)(profile)).status, 404)
   assert.equal((await app(profile)).status, 404)
   row.isRootAdmin = true
+  // The organization key acts as the organization's owner (owner, 2026-12-26): it reads a profile as a root admin.
+  assert.equal((await app(profile)).status, 404)
+  f.rows.get(f.ownerId)!.isRootAdmin = true
   assert.equal((await app(profile)).status, 200)
   assert.equal((await app(profile.replace(org, randomUUID()))).status, 404)
   for (const call of [app,get]) {

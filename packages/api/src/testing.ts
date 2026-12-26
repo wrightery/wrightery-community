@@ -80,12 +80,16 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
     const prefix = organization ? 'wo_' + organizationId : 'wu_' + organizationId + '_' + userId
     return { userId, token: prefix + '_' + keyId + '_' + secret }
   }
-  put(organizationId, 'Organization')
+  // The organization's owner (an application's app user): the organization key acts as them (auth.ts), and the two
+  // members are neither the owner nor Admins unless a test makes them so.
+  const ownerId = randomUUID()
+  put(organizationId, 'Organization', { ownedBy: ownerId })
+  put(ownerId, 'Member', { entityType: 'User' })
   const members = [firstId, randomUUID()].map(id => {
     put(id, 'Member', { entityType: 'User' })
     return issue(id)
   })
-  const orgKey = issue(firstId, true)
+  const orgKey = issue(ownerId, true)
   let version = 0
   const item = (id: string, partition: string) => ({
     read: async () => ({ resource: partition === organizationId ? rows.get(id) : undefined }),
@@ -116,7 +120,7 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
     return { fetchAll: async () => ({ resources: select(query, parameters, partition) }) }
   } }
   const db = { encryptionKey, data: { item, items }, settings: { item, items } } as unknown as Database
-  return { organizationId, members, orgKey, rows, issue, db }
+  return { organizationId, ownerId, members, orgKey, rows, issue, db }
 }
 
 type Member = { userId: string; token: string }

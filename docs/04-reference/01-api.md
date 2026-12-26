@@ -4,6 +4,8 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 
 ## Endpoints
 
+An organization key acts as the organization's owner (its `ownedBy`), never as whoever made the key; every write is stamped with that user. The caller is decided by one shared function for every route.
+
 | Request | Credential | Returns |
 | --- | --- | --- |
 | `GET /api/version` | None | The running build |
@@ -26,6 +28,7 @@ The API lives under `/api` on your server. Requests and responses are JSON. Send
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | Your own member key | Saves your profile's names, handle, photo, specialty, tagline, description and time zone, never your email, status or roles. A taken handle is 409 `handle-taken` |
 | `GET`, `POST /api/v1/me/agents` | Member or organization key | Your agent drafts. See [Agent drafts](../03-guides/02-agents.md) |
 | `GET`, `PUT`, `DELETE /api/v1/me/agents/{id}` | Member or organization key | One draft |
+| `GET`, `POST /api/v1/agents`; `GET`, `PUT`, `DELETE /api/v1/agents/{id}` | Member or organization key | The agents you own. With an organization key, the organization's own agents, made and changed as its owner. A model call (`POST /api/v1/agents/{id}/chat`, `/api/v1/agents/ai/{field}`) needs a member key: 403 `insufficient-scope` |
 | `GET`, `POST /api/v1/commands` | Member or organization key | The organization's commands, what members ask the team to do from a conversation's "/" menu, newest change first, 50 a page (`limit`, `after`, `q`, `kinds`, `ids`). A new command's name must be free: 409 `name-taken` |
 | `GET`, `PUT`, `DELETE /api/v1/commands/{id}` | Read: any member. Change: its owner or a manager | One command. A save replaces every field |
 | `GET /api/v1/commands/options` | Member or organization key | The command kinds, the `apply` codes, the kinds of work and the parameter kinds, with labels |

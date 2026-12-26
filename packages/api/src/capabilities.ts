@@ -1,4 +1,5 @@
 import { editorChat, editorDraft, emailAction } from './editor-chat.js'
+import type { Credential } from './credentials.js'
 import { randomUUID } from 'node:crypto'
 import { runCapability, type Saved } from './capability-run.js'
 import { AUTH_PLACEMENTS, DATABASE_ENGINES, DATABASE_OPERATIONS, EMAIL_PROVIDERS, PARAMETER_KINDS, codes } from './catalog.js'
@@ -94,7 +95,7 @@ export const words = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p
   .slice(0, 8).map(w => w.slice(0, 60))
 
 export function capabilities(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>) {
+  manager: () => Promise<boolean>, credential: Credential) {
   const org = organizationId
   const scope = () => {
     const where = ["c.entityName = 'Capability'", 'c.capabilityVersion = 1', 'c.organizationId = @org',
@@ -176,7 +177,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
   const handle = async (req: Request, id?: string, sub?: string) => {
     const method = req.method
     const params = new URL(req.url).searchParams
-    if (id === 'ai' && sub === 'tagline') return method === 'POST' ? editorDraft(db, req, sub) : allowed('POST')
+    if (id === 'ai' && sub === 'tagline') return method === 'POST' ? editorDraft(db, req, credential, sub) : allowed('POST')
     if (id === 'options' && !sub) {
       if (method !== 'GET') return allowed('GET')
       if (params.size) return invalid()
@@ -205,7 +206,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
     if (sub === 'chat') {
       if (method !== 'POST') return allowed('POST')
       if (row.entityType !== 'SendEmail') return missing()
-      return editorChat(db, req, { id, name: String(row.name || 'Send Email'), role: 'Send Email' },
+      return editorChat(db, req, credential, { id, name: String(row.name || 'Send Email'), role: 'Send Email' },
         'Help compose email. A tool call sends real mail. Only send on an explicit request. Ask about missing details. Saved recipients: ' +
           JSON.stringify(row.emailRecipients ?? []),
         [emailAction(args => runCapability(row as unknown as Saved, args, db))])
