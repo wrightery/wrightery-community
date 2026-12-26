@@ -1,3 +1,4 @@
+import { ownAvatar } from './public-storage.js'
 import { active, isUser, type RecordHeader } from './credentials.js'
 import { condition, json, missing } from './responses.js'
 import type { Database } from './store.js'
@@ -41,16 +42,8 @@ function changeOf(body: unknown): Partial<Record<Field, string | null>> | string
   return change
 }
 
-/** Whether a photo is this record's own upload: its stored file, `{org}/avatar/{id}.jpeg`, on an https host. */
-function ownPhoto(url: string, org: string, id: string) {
-  try {
-    const parsed = new URL(url)
-    const local = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
-    return (parsed.protocol === 'https:' || local) && parsed.pathname.endsWith(`/${org}/avatar/${id}.jpeg`)
-  } catch {
-    return false
-  }
-}
+// Whether a photo is this record's own upload: `ownAvatar` (public-storage.ts), the same check an agent's photo has.
+const ownPhoto = ownAvatar
 
 export function profileWrite(db: Database, org: string, userId: string) {
   /** Whether another person or agent of the organization holds this handle, ignoring case (one namespace for all). */

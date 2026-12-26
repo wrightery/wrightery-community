@@ -6,11 +6,13 @@ Members never give their password to Wrightery. They sign in to your application
 
 | Credential | Looks like | Used by |
 | --- | --- | --- |
-| Session | A Clerk session token or cookie | `GET /api/me`, to confirm who signed in |
+| Session | A Clerk session token, sent as `Authorization: Bearer <token>` (never a cookie) | `GET /api/me`, to confirm which account signed in |
 | Member key | `wu_…` | Your server, acting for one member |
 | Organization key | `wo_…` | Your application server, acting as the organization's owner |
 
 Send keys as `Authorization: Bearer <key>`. Keep every key on your server. Never put one in a browser or a mobile app.
+
+One shared check decides who is calling, for every route: it answers 401, or the caller's `organizationId` and `userId` (a member key is that member, the organization key is the organization's owner, a session is the account whose sign-in it is). Every record is its maker's: only the user who made it updates or deletes it, never the organization's owner or an Admin; each answer's `editable` (`1` or `-1`) says whether you may.
 
 ## Sign a member in
 

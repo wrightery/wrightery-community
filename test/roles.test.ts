@@ -72,7 +72,7 @@ test('roles: the Admin role keeps its name and stays; no other role takes the na
   f.rows.get(f.organizationId)!.ownedBy = f.members[0].userId
   const admin = randomUUID()
   f.rows.set(admin, { id: admin, organizationId: f.organizationId, partitionKey: f.organizationId, entityName: 'Role',
-    entityType: 'Member', name: 'Admin', responsibilities: 'Runs the organization.', _etag: 'a' })
+    entityType: 'Member', name: 'Admin', responsibilities: 'Runs the organization.', ownedBy: f.members[0].userId, _etag: 'a' })
   for (const name of ['admin', ' ADMIN ', 'Admin'])
     assert.equal((await alice('/v1/roles', 'POST', { name })).status, 409)
   assert.deepEqual(await (await alice('/v1/roles', 'POST', { name: 'aDmIn' })).json(), { error: 'reserved-name' })
@@ -81,13 +81,16 @@ test('roles: the Admin role keeps its name and stays; no other role takes the na
   assert.deepEqual(await (await alice(path, 'DELETE')).json(), { error: 'built-in-role' })
   const editor = (await (await alice('/v1/roles', 'POST', { name: 'Editor' })).json()).role.id
   assert.deepEqual(await (await alice('/v1/roles/' + editor, 'PUT', { name: 'admin' })).json(), { error: 'reserved-name' })
-  // The Admin role may still change what it holds and says, keeping its name.
+  // The Admin role may still change what it holds and says, keeping its name, by its owner only.
   const saved = await alice(path, 'PUT', { name: 'Admin', responsibilities: 'Runs it all.' })
   assert.equal(saved.status, 200)
   assert.equal(f.rows.get(admin)!.entityType, 'Member')
+  const bob = client(createApi(openOrganization(f.organizationId, f.db)), f.members[1].token)
+  assert.deepEqual(await (await bob(path, 'PUT', { name: 'Admin', responsibilities: 'Mine now.' })).json(), { error: 'forbidden' })
+  assert.equal((await (await bob(path)).json()).role.editable, -1)
 })
 
-test('roles: only the owner or an Admin of an application organization makes a role common or changes one', async () => {
+test('roles: only the owner or an Admin of an application organization makes a role common, and only of their own roles', async () => {
   const { f, alice, bob } = team()
   const owner = f.members[0].userId
   const options = async (as: typeof alice) => (await (await as('/v1/roles/options')).json()).canSetCommon
@@ -109,20 +112,27 @@ test('roles: only the owner or an Admin of an application organization makes a r
   const mine = (await (await bob('/v1/roles', 'POST', { name: 'Mine', common: -1 })).json()).role
   assert.deepEqual(await (await bob('/v1/roles/' + mine.id, 'PUT', { name: 'Mine', common: 1 })).json(), { error: 'common-not-allowed' })
   assert.equal((await bob('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine' })).status, 200)
-  // The owner may make it common; then its creator no longer changes or retires it.
-  assert.equal((await alice('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine', common: 1 })).status, 200)
-  assert.deepEqual(await (await bob('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine', common: -1 })).json(), { error: 'common-not-allowed' })
-  assert.deepEqual(await (await bob('/v1/roles/' + mine.id, 'DELETE')).json(), { error: 'common-not-allowed' })
-  assert.equal(f.rows.get(mine.id)!.common, 1)
+  // The organization's owner never changes a member's role, not even to make it common (owner, 2026-12-26).
+  assert.deepEqual(await (await alice('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine', common: 1 })).json(), { error: 'forbidden' })
+  assert.notEqual(f.rows.get(mine.id)!.common, 1)
+  assert.equal((await (await alice('/v1/roles/' + mine.id)).json()).role.editable, -1)
 
-  // An Admin may too: the Admin role, held.
+  // An Admin (the Admin role, held) makes their own roles common, and never changes someone else's.
   const admin = randomUUID()
   f.rows.set(admin, { id: admin, organizationId: f.organizationId, partitionKey: f.organizationId, entityName: 'Role',
-    entityType: 'Role', name: 'Admin', _etag: 'a' })
+    entityType: 'Role', name: 'Admin', ownedBy: owner, _etag: 'a' })
   f.rows.get(f.members[1].userId)!.roleIds = [admin]
   assert.equal(await options(bob), 1)
-  assert.equal((await bob('/v1/roles/' + common.id, 'PUT', { name: 'Everyone', expertise: 'All of it', common: 1 })).status, 200)
-  assert.equal((await bob('/v1/roles/' + common.id, 'DELETE')).status, 204)
+  assert.equal((await bob('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine', common: 1 })).status, 200)
+  assert.deepEqual(await (await bob('/v1/roles/' + common.id, 'PUT', { name: 'Everyone', expertise: 'All of it', common: 1 })).json(), { error: 'forbidden' })
+  assert.deepEqual(await (await bob('/v1/roles/' + common.id, 'DELETE')).json(), { error: 'forbidden' })
+  // A common role's owner who no longer runs the organization leaves it as it is.
+  f.rows.get(f.members[1].userId)!.roleIds = []
+  assert.deepEqual(await (await bob('/v1/roles/' + mine.id, 'PUT', { name: 'Still mine', common: -1 })).json(), { error: 'common-not-allowed' })
+  assert.deepEqual(await (await bob('/v1/roles/' + mine.id, 'DELETE')).json(), { error: 'common-not-allowed' })
+  // Its owner who runs the organization changes and retires it.
+  assert.equal((await alice('/v1/roles/' + common.id, 'PUT', { name: 'Everyone', expertise: 'All of it', common: 1 })).status, 200)
+  assert.equal((await alice('/v1/roles/' + common.id, 'DELETE')).status, 204)
 })
 
 test("roles: a member organization of a multi-tenant host has no common roles, even for its owner", async () => {

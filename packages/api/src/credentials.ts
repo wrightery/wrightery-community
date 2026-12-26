@@ -7,7 +7,7 @@ export type Sealed = { version: number; iv: string; tag: string; cipher: string 
 export type Key = { keyId: string; createdBy?: string; userId?: string; secretEncrypted: Sealed }
 /** What a request proved who it is with: a member's key, the organization's key, or a session (today the API's own
  *  single-use live dictation ticket). */
-export type Credential = 'user-key' | 'organization-key' | 'live-ticket'
+export type Credential = 'user-key' | 'organization-key' | 'live-ticket' | 'session'
 
 // AES-256-GCM with a fresh IV per value, under the installation's encryption key.
 export function seal(text: string, key: Buffer): Sealed {
@@ -29,6 +29,15 @@ export function matches(row: Key, keyId: string, secret: string, key: Buffer) {
   const supplied = Buffer.from(keyId + '_' + secret)
   return supplied.length === expected.length && timingSafeEqual(supplied, expected)
 }
+
+/**
+ * Whether `userId` owns a record (owner, 2026-12-26: only a record's owner changes it): its `ownedBy`, set to the
+ * creator when it is made, or `createdBy` for a row written before `ownedBy` existed. No one else may update or delete
+ * it, the organization's owner and Admins included.
+ */
+export const owns = (row: { ownedBy?: unknown; createdBy?: unknown }, userId: string) => (row.ownedBy ?? row.createdBy) === userId
+/** The answer's `editable` field: `1` when the caller may change the record (they own it), else `-1`. */
+export const editable = (row: { ownedBy?: unknown; createdBy?: unknown }, userId: string) => owns(row, userId) ? 1 : -1
 
 export type RecordHeader = { id: string; partitionKey: string; organizationId: string; entityName: string
   entityType?: string; pending?: boolean; status?: unknown; authProvider?: string; externalId?: string; signIns?: unknown

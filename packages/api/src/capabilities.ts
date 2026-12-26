@@ -3,7 +3,7 @@ import type { Credential } from './credentials.js'
 import { randomUUID } from 'node:crypto'
 import { runCapability, type Saved } from './capability-run.js'
 import { AUTH_PLACEMENTS, DATABASE_ENGINES, DATABASE_OPERATIONS, EMAIL_PROVIDERS, PARAMETER_KINDS, codes } from './catalog.js'
-import { seal, unseal, uuidPattern, type Sealed } from './credentials.js'
+import { seal, unseal, uuidPattern, type Sealed, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import type { Database } from './store.js'
@@ -95,8 +95,9 @@ export const words = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p
   .slice(0, 8).map(w => w.slice(0, 60))
 
 export function capabilities(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>, credential: Credential) {
+  runsOrganization: () => Promise<boolean>, credential: Credential) {
   const org = organizationId
+  const shown = (row: Row) => ({ ...present(row, db.encryptionKey), editable: editable(row, userId) })
   const scope = () => {
     const where = ["c.entityName = 'Capability'", 'c.capabilityVersion = 1', 'c.organizationId = @org',
       'c.partitionKey = @org', solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)']
@@ -108,7 +109,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
     const { resource: row } = await db.data.item(id, org).read<Row>()
     if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.entityName === 'Capability' &&
         row.capabilityVersion === 1 && row.solutionId === solutionId && CAPABILITY_KINDS.includes(row.entityType) &&
-        (row.ownedBy === userId || await manager())) return row
+        (row.ownedBy === userId || await runsOrganization())) return row
   }
   function secrets(input: Record<string, unknown>, row?: Row) {
     const out: { uriEncrypted?: Sealed; apiKeyEncrypted?: Sealed } = {}
@@ -134,7 +135,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
     const f = parsePage(params, 50)
     if (typeof f === 'string') return json({ error: f }, 400)
     const { where, args } = scope()
-    if (!await manager()) {
+    if (!await runsOrganization()) {
       where.push('c.ownedBy = @me')
       args.push({ name: '@me', value: userId })
     }
@@ -153,7 +154,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
         parameters: [...args, { name: '@ids', value: ids }],
       }, { partitionKey: org }).fetchAll()
       const byId = new Map(resources.map(r => [r.id, r]))
-      return json({ capabilities: [...new Set(ids)].flatMap(id => byId.has(id) ? [present(byId.get(id)!, db.encryptionKey)] : []),
+      return json({ capabilities: [...new Set(ids)].flatMap(id => byId.has(id) ? [shown(byId.get(id)!)] : []),
         next: null })
     }
     const q = params.get('q')?.trim().slice(0, 200) ?? ''
@@ -164,7 +165,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       args.push({ name: `@w${i}`, value: term })
     })
     const result = await pageByChange<Row>(db, org, f, where, args)
-    return json({ capabilities: result.rows.map(r => present(r, db.encryptionKey)), next: result.next })
+    return json({ capabilities: result.rows.map(shown), next: result.next })
   }
 
   // The shared credential route's reveal (`POST /api/v1/me/secrets/capability { recordId }`), the only read of a key.
@@ -197,7 +198,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
         ...(solutionId ? { solutionId } : {}), ...record(input), ...sealed,
         createdAt: now, updatedAt: now, createdBy: userId, updatedBy: userId, ownedBy: userId }
       const { resource } = await db.data.items.create(row)
-      return json({ capability: present(resource as unknown as Row, db.encryptionKey) }, 201)
+      return json({ capability: shown(resource as unknown as Row) }, 201)
     }
     if (!uuidPattern.test(id) || sub && sub !== 'run' && sub !== 'chat') return missing()
     if (params.size) return invalid()
@@ -220,7 +221,9 @@ export function capabilities(db: Database, organizationId: string, userId: strin
       if (!args || typeof args !== 'object' || Array.isArray(args)) return badBody()
       return runCapability(row as unknown as Saved, args as Record<string, unknown>, db)
     }
-    if (method === 'GET') return json({ capability: present(row, db.encryptionKey) })
+    if (method === 'GET') return json({ capability: shown(row) })
+    // Only a capability's owner changes it (owner, 2026-12-26); running it is a use, open to whoever reaches it.
+    if (!owns(row, userId)) return json({ error: 'forbidden' }, 403)
     try {
       if (method === 'DELETE') {
         await db.data.item(id, org).delete(condition(row))
@@ -238,7 +241,7 @@ export function capabilities(db: Database, organizationId: string, userId: strin
         ...(solutionId ? { solutionId } : {}), ...record(input), ...sealed,
         createdAt, createdBy, ownedBy, updatedAt: new Date().toISOString(), updatedBy: userId }
       const { resource } = await db.data.item(id, org).replace(next, condition(row))
-      return json({ capability: present(resource as unknown as Row, db.encryptionKey) })
+      return json({ capability: shown(resource as unknown as Row) })
     } catch (error) {
       if ((error as { code?: number }).code === 412) return json({ error: 'changed' }, 409)
       if ((error as { code?: number }).code === 404) return missing()

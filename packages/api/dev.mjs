@@ -27,7 +27,7 @@ export function developmentEnv(env, local, read = path => parseEnv(readFileSync(
     const remote = read(source)
     for (const name of ['DATABASE_URI', 'DATABASE_KEY', 'DATABASE_ID', 'DATABASE_CONTAINER_ID_FOR_DATA',
       'DATABASE_CONTAINER_ID_FOR_SETTINGS', 'ENCRYPTION_KEY', 'STORAGE_URI', 'STORAGE_KEY',
-      'STORAGE_PRIVATE_CONTAINER', 'RAG_ENABLED', 'TASK_REQUEST_QUEUE_NAME']) {
+      'STORAGE_PRIVATE_CONTAINER', 'STORAGE_PUBLIC_CONTAINER', 'RAG_ENABLED', 'TASK_REQUEST_QUEUE_NAME']) {
       if (remote[name] && !settings[name]) settings[name] = remote[name]
     }
     // The model gateway key, under the serving Platform's name for it.

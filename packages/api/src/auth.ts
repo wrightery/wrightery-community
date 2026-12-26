@@ -6,7 +6,8 @@ import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
 import { published } from './published.js'
-import { active, connectionStatus, matches, providersOf, uuid, uuidPattern, isUser, type Credential, type Key, type RecordHeader } from './credentials.js'
+import { active, connectionStatus, matches, providersOf, signInsOf, uuid, uuidPattern, isUser, type Credential, type Key, type RecordHeader } from './credentials.js'
+import { verifySession } from './session.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
 import { memberModelSettings, modelSettings } from './settings.js'
@@ -39,10 +40,12 @@ export type Origin = (organizationId: string, provider?: string) => string | und
 /**
  * THE one place that decides who is calling (owner, 2026-12-26; the core workspace's AGENTS.md), for Community and
  * Premium alike (Premium opens one per organization in its directory). It takes a credential, a member's key `wu_…`,
- * the organization's key `wo_…` or a session (today the API's own live dictation ticket), and answers either nothing
- * (fail: the route answers 401 and stops) or the caller: `organizationId`, `userId` and the `credential` kind, with
- * every module built for those two ids. No route parses or checks a credential itself; a new kind of credential (a
- * Clerk session, when a browser calls the API directly) is added here, never in a route.
+ * the organization's key `wo_…` or a session (the API's own live dictation ticket, or a signed-in person's Clerk session,
+ * credential `session`), and answers either nothing (fail: the route answers 401 and stops) or the caller:
+ * `organizationId`, `userId` and the `credential` kind, with every module built for those two ids. No route parses or
+ * checks a credential itself; a new kind of credential is added here, never in a route. A Clerk session names the User
+ * whose sign-in it is (`authProvider` ending in the session's issuer, `externalId` = its subject, among the account's own
+ * and linked sign-ins; never an email, session.ts); for now it opens only `GET /api/me` (index.ts).
  *
  * The user is always a real, active user member of the organization: a member's key or a session is that member; the
  * organization's key acts as the organization's owner (its `ownedBy`), never anonymously and never as whoever made
@@ -54,10 +57,22 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     const ticket = liveKey.exec(token)
     const user = ticket ? null : userKey.exec(token)
     const org = ticket ? null : orgKey.exec(token)
-    if ((ticket ?? user ?? org)?.[1] !== organizationId) return
+    const session = !ticket && !user && !org ? await verifySession(token) : undefined
+    if (!session && (ticket ?? user ?? org)?.[1] !== organizationId) return
     let userId: string | undefined
     let live: LiveTicket | undefined
-    if (ticket) {
+    if (session) {
+      // The User whose sign-in the session names, in this organization: exactly one, else no one.
+      const { resources } = await db.data.items.query<RecordHeader>({
+        query: `SELECT * FROM c WHERE c.organizationId = @org AND c.partitionKey = @org
+          AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))`,
+        parameters: [{ name: '@org', value: organizationId }],
+      }, { partitionKey: organizationId }).fetchAll()
+      const named = resources.filter(row => signInsOf(row).some(one => one.externalId === session.subject &&
+        one.authProvider.endsWith(':' + session.issuer)))
+      if (named.length !== 1) return
+      userId = named[0].id
+    } else if (ticket) {
       live = await redeemTicket(db.settings, organizationId, ticket[2], ticket[3])
       if (!live) return
       userId = ticket[2]
@@ -79,17 +94,21 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     if (!active(member, organizationId, userId) || !isUser(member)) return
     // A member key acts as the application its member signs in through: its own sign-in's, else the one application
     // all its linked sign-ins (API 01) belong to here. An organization key acts as the organization's application.
-    const solutionId = user || ticket ? applicationOf(member, organizationId, origin) : origin?.(organizationId, undefined)
+    const solutionId = user || ticket || session ? applicationOf(member, organizationId, origin) : origin?.(organizationId, undefined)
     const members = access(db, tenant, member, solutionId, extension, value => origin?.(organizationId, value))
-    // The organization's owner and its Admins manage every member's records.
-    const manager = async () => tenant.ownedBy === userId || await members.admin()
+    // The organization's owner and its Admins run it: they see every member's records (reads and what a save may point
+    // to), read anyone's activity and make roles common. They never change another member's records: only a record's
+    // owner does (owner, 2026-12-26; `owns` in credentials.ts).
+    const runsOrganization = async () => tenant.ownedBy === userId || await members.admin()
     // Only an application's own organization has common roles (API 10). Community's one organization is its own.
     const applicationOrganization = extension ? extension.applicationOrganization === true : true
-    const credential: Credential = ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
-    const contextsApi = contexts(db, organizationId, userId, solutionId, manager, credential)
-    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, manager, credential)
-    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, manager, credential)
+    const credential: Credential = session ? 'session' : ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
+    const contextsApi = contexts(db, organizationId, userId, solutionId, runsOrganization, credential)
+    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, runsOrganization, credential)
+    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, credential)
     return { organizationId, userId, credential,
+      // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
+      ownsOrganization: () => tenant.ownedBy === userId,
       searches: ideaSearches(db, organizationId, userId),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
       sources: sources(db, organizationId, userId, solutionId),
@@ -101,16 +120,16 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       memberSettings: memberModelSettings(db.settings, organizationId, userId),
       dictation: dictation(db, organizationId, userId, solutionId),
       dictationLive: liveTickets(db, organizationId, userId),
-      activity: activity(db, organizationId, userId, manager),
+      activity: activity(db, organizationId, userId, runsOrganization),
       usage: usage(db, organizationId),
       saveProfile: profileWrite(db, organizationId, userId),
       live: live && liveSession(db, organizationId, userId, live, solutionId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
       capabilities: capabilitiesApi,
-      commands: commands(db, organizationId, userId, solutionId, capabilitiesApi, contextsApi, manager),
-      roles: roles(db, organizationId, userId, solutionId, manager, applicationOrganization),
-      teams: teams(db, organizationId, userId, solutionId, manager),
+      commands: commands(db, organizationId, userId, solutionId, capabilitiesApi, contextsApi, runsOrganization),
+      roles: roles(db, organizationId, userId, solutionId, runsOrganization, applicationOrganization),
+      teams: teams(db, organizationId, userId, solutionId, runsOrganization),
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,

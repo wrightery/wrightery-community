@@ -4,12 +4,14 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 
 ## 接口
 
-组织密钥以组织所有者（`ownedBy`）的身份执行，而不是创建密钥的人；每次写入都记下这个用户。每个路由的调用者都由同一个共享函数判断。
+每个路由的调用者都由同一个共享函数判断。它接受成员密钥、组织密钥或会话，结果要么是 401，要么是调用者的 `organizationId` 和 `userId`。组织密钥以组织所有者（`ownedBy`）的身份执行，而不是创建密钥的人。Clerk 会话（`Authorization: Bearer <会话令牌>`，不接受 cookie）对应的是它的登录身份所属的账户，从不按邮箱；目前它只能打开 `GET /api/me`。每次写入都记下调用者（`createdBy`、`updatedBy`、`ownedBy`）。
+
+只有记录的所有者能修改它：谁创建了记录，谁就拥有它，也只有这个用户能更新或删除它。组织所有者和管理员照旧能读取每个成员的能力、上下文和团队，但不能修改；运行或复制你能读取的记录属于使用，不算修改。返回这类记录的每个结果都用 `editable` 说明你能否修改：`1` 或 `-1`。
 
 | 请求 | 凭据 | 返回 |
 | --- | --- | --- |
 | `GET /api/version` | 无 | 正在运行的构建 |
-| `GET /api/me` | Clerk 会话 | 登录用户的 Clerk 主体 |
+| `GET /api/me` | 成员或组织密钥，或 Clerk 会话 | `organizationId` 和 `userId`：共享检查判断出的调用者 |
 | `GET /api/v1/me` | 成员密钥 | `organizationId` 和 `userId` |
 | `POST /api/v1/members` | 组织密钥（管理员） | 已验证登录对应的成员，必要时认领邀请 |
 | `POST /api/v1/users/{userId}/api-key` | 组织密钥（管理员） | 成员密钥，只创建一次，之后复用 |
@@ -17,7 +19,7 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/me/members` | 成员密钥 | 你有权看到的人和 Agent，见[成员与访问](../03-guides/01-members-and-access.md#列出成员) |
 | `GET /api/v1/me/secrets/openai` | 成员密钥 | 模型连接是否已配置 |
 | `GET /api/v1/settings` | 成员或组织密钥 | 组织为每类工作选的模型，以及所有选项和说明 |
-| `PATCH /api/v1/settings` | 管理员的成员密钥或组织密钥 | 修改组织的选择后，返回同样的内容 |
+| `PATCH /api/v1/settings` | 组织所有者：其成员密钥，或组织密钥 | 修改组织的选择后，返回同样的内容。结果里的 `editable` 说明你能否修改 |
 | `GET`、`PATCH /api/v1/me/settings` | 成员密钥 | 你自己为每个人可以自选的工作（目前是语音输入）选的模型。没有选择时使用组织的模型 |
 | `POST /api/v1/dictation` | 成员密钥 | 把一段录音写成文字，不含 [laughs] 这类声音标注和口头语，使用你自己的语音输入模型，没有则用组织的，从积分中付费 |
 | `POST /api/v1/dictation/live` | 成员密钥 | 一次性票据，60 秒内有效，用于边说边出字的实时会话。你的语音输入模型没有实时版本时返回 409 `live-unavailable` |
@@ -28,17 +30,17 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | 你本人的成员密钥 | 保存你的姓名、用户名、头像、专长、简短介绍、详细说明和时区，从不写入邮箱、状态或角色。用户名已被占用时返回 409 `handle-taken` |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
-| `GET`、`POST /api/v1/agents`；`GET`、`PUT`、`DELETE /api/v1/agents/{id}` | 成员或组织密钥 | 你拥有的 Agent。用组织密钥时是组织自己的 Agent，以组织所有者的身份创建和修改。调用模型（`POST /api/v1/agents/{id}/chat`、`/api/v1/agents/ai/{field}`）需要成员密钥，否则返回 403 `insufficient-scope` |
+| `GET`、`POST /api/v1/agents`；`GET`、`PUT`、`DELETE /api/v1/agents/{id}` | 成员或组织密钥 | 你拥有的 Agent。用组织密钥时是组织自己的 Agent，以组织所有者的身份创建和修改。调用模型（`POST /api/v1/agents/{id}/chat`、`/api/v1/agents/ai/{field}`）需要成员密钥，否则返回 403 `insufficient-scope`。Agent 的 `avatar` 只能是它自己上传的照片：`POST /api/v1/agents/{id}/avatar/upload-url` `{ contentType: "image/jpeg" }` 给出短时有效的地址，由你自己上传 512px 的肖像（`uploadUrl`）和 128px 的缩略图（`thumbUploadUrl`），然后把 `publicUrl` 存为 `avatar`；其他地址返回 400 `invalid-avatar` |
 | `GET`、`POST /api/v1/commands` | 成员或组织密钥 | 组织的命令，即成员在对话的“/”菜单里请团队做的事，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`kinds`、`ids`）。新命令的名字不能已被占用：409 `name-taken` |
-| `GET`、`PUT`、`DELETE /api/v1/commands/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个命令。保存会替换全部字段 |
+| `GET`、`PUT`、`DELETE /api/v1/commands/{id}` | 读取：任何成员。修改：只有所有者 | 单个命令。保存会替换全部字段 |
 | `GET /api/v1/commands/options` | 成员或组织密钥 | 命令类型、`apply` 代码、作品类型和参数类型，各带标签 |
 | `GET`、`POST /api/v1/roles` | 成员或组织密钥 | 组织的角色及每个角色拥有的命令，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`；已停用的用 `archived=1`） |
-| `GET`、`PUT`、`DELETE /api/v1/roles/{id}` | 读取：任何成员。修改：创建者或管理员 | 单个角色。DELETE 会停用有人担任的角色，删除没人用的角色 |
+| `GET`、`PUT`、`DELETE /api/v1/roles/{id}` | 读取：任何成员。修改：只有所有者 | 单个角色。DELETE 会停用有人担任的角色，删除没人用的角色 |
 | `GET /api/v1/roles/options` | 成员或组织密钥 | `canSetCommon`：你可以把角色设为通用角色（组织的每个智能体都担任它）时为 `1`，否则为 `-1`。只有应用自己组织的所有者和管理员可以，也只有他们能修改或停用通用角色（403 `common-not-allowed`） |
 | `GET`、`POST /api/v1/teams` | 成员或组织密钥 | 你的团队，即你一起交谈的一组智能体，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`）。组织所有者和管理员能看到所有团队。成员必须是你在成员列表里能看到的智能体：400 `invalid-reference` |
-| `GET`、`PUT`、`DELETE /api/v1/teams/{id}` | 团队所有者或管理员 | 单个团队：`name`、`description`、`maxResponders`（1 到 10，默认 3）、`minMatch`（0 到 100 的百分比，默认 80）、`members`（最多 50 个智能体，`{ "entityName": "Agent", "id" }`）、`webSites` 和 `subscriptions`（只保留组织列出的）。保存从不改变发布状态。别人的团队返回 404 |
-| `GET /api/v1/teams/{id}/members` | 团队所有者或管理员 | 团队里有谁，按团队的顺序：每个智能体的 `id`、`name`、`status`，以及设置了的 `specialty`、`tagline` 和 `avatar` |
-| `POST`、`DELETE /api/v1/teams/{id}/publish` | 团队所有者或管理员 | 把团队发布到互联网（`visibility` 和 `publishAudience` 为 `1`，并记下 `publishedAt`），或撤下（`visibility` 为 `-1`）。只有本安装允许对外发布的组织才能发布：否则 403 `internet-not-allowed` |
+| `GET`、`PUT`、`DELETE /api/v1/teams/{id}` | 读取：团队所有者、组织所有者和管理员。修改：只有团队所有者 | 单个团队：`name`、`description`、`maxResponders`（1 到 10，默认 3）、`minMatch`（0 到 100 的百分比，默认 80）、`members`（最多 50 个智能体，`{ "entityName": "Agent", "id" }`）、`webSites` 和 `subscriptions`（只保留组织列出的）。保存从不改变发布状态。别人的团队返回 404 |
+| `GET /api/v1/teams/{id}/members` | 团队所有者、组织所有者和管理员 | 团队里有谁，按团队的顺序：每个智能体的 `id`、`name`、`status`，以及设置了的 `specialty`、`tagline` 和 `avatar` |
+| `POST`、`DELETE /api/v1/teams/{id}/publish` | 只有团队所有者 | 把团队发布到互联网（`visibility` 和 `publishAudience` 为 `1`，并记下 `publishedAt`），或撤下（`visibility` 为 `-1`）。只有本安装允许对外发布的组织才能发布：否则 403 `internet-not-allowed` |
 | `GET /api/v1/teams/options` | 成员或组织密钥 | 团队表单需要的内容：`maxMembers`、`maxResponders`、组织的 `webSites` 和 `subscriptions`，以及 `canPublish`（`1` 或 `-1`） |
 
 ## 错误

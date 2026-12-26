@@ -9,7 +9,7 @@ import { AS_MEMORY, AS_TEXT, AS_TOOL, AUTH_PLACEMENTS, BEARER, BY_PERSON, CACHE_
   RUN_STATUSES, SEARCH_CATEGORIES, SEARCH_DEPTHS, STORAGE_ENGINES, SUBJECT_SCOPES, WEB_SEARCH_MODES, codes } from './catalog.js'
 import { BAD, PROVENANCE, code, fields, list, maskUri, onOff, parameters, secret, text, word, words,
   type Check } from './capabilities.js'
-import { ACTIVE, DISABLED, seal, unseal, usable, uuidPattern, type Sealed } from './credentials.js'
+import { ACTIVE, DISABLED, seal, unseal, usable, uuidPattern, type Sealed, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import { hasRunner } from './runners/index.js'
@@ -226,10 +226,10 @@ const userName = (r: Record<string, unknown>) => [r.displayName, [r.firstName, r
 type Arg = { name: string; value: string | string[] | number | number[] }
 
 export function contexts(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
-  manager: () => Promise<boolean>, credential: Credential) {
+  runsOrganization: () => Promise<boolean>, credential: Credential) {
   const org = organizationId, key = db.encryptionKey
-  let managing: Promise<boolean> | undefined
-  const isManager = () => managing ??= manager()
+  let running: Promise<boolean> | undefined
+  const runsIt = () => running ??= runsOrganization()
   const app = solutionId ? 'c.solutionId = @app' : 'NOT IS_DEFINED(c.solutionId)'
   const base: Arg[] = [{ name: '@org', value: org }, ...(solutionId ? [{ name: '@app', value: solutionId }] : [])]
   const query = async <T>(text: string, args: Arg[] = []) =>
@@ -248,14 +248,14 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     isKind(row.entityType)
   async function lookup(id: string) {
     const row = await read<Row>(id)
-    if (isContext(row, id) && (row.ownedBy === userId || await isManager())) return row
+    if (isContext(row, id) && (row.ownedBy === userId || await runsIt())) return row
   }
   // The kind of a record the member may reference: a context they reach, their own work, or a source of the library.
   async function reach(id: string) {
     const row = await read<Row & { draftVersion?: number }>(id)
     if (!row || row.id !== id || row.organizationId !== org || row.partitionKey !== org) return
     if (row.entityName === 'Context' && row.contextVersion === 1)
-      return isContext(row, id) && (row.ownedBy === userId || await isManager()) ? row.entityType : undefined
+      return isContext(row, id) && (row.ownedBy === userId || await runsIt()) ? row.entityType : undefined
     if (row.entityName === 'Context' && row.draftVersion === 1 && WORKS.includes(row.entityType) &&
         row.solutionId === solutionId && row.createdBy === userId && !('garbageBinAt' in row)) return row.entityType
     if (row.entityName === 'Source' && await reachSource(db, { organizationId: org, createdBy: userId, solutionId }, id))
@@ -302,6 +302,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     if (row.uriEncrypted) out.uri = maskUri(unseal(row.uriEncrypted, key))
     out.hasApiKey = row.apiKeyEncrypted ? 1 : -1
     if (memoryCount !== undefined) out.memoryCount = memoryCount
+    out.editable = editable(row, userId)
     return out
   }
   const items = (owner: string, extra = '') => `FROM c WHERE c.organizationId = @org AND c.entityName = 'MemoryItem'
@@ -375,7 +376,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     const f = parsePage(params, 50)
     if (typeof f === 'string') return json({ error: f }, 400)
     const { where, args } = scope()
-    if (!await isManager()) {
+    if (!await runsIt()) {
       where.push('c.ownedBy = @me')
       args.push({ name: '@me', value: userId })
     }
@@ -514,14 +515,14 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     type Agent = { id: string; name?: string; tagline?: string; status?: unknown; avatar?: string; updatedAt?: string
       contextIds?: string[]; instructionContextIds?: string[]; memories?: { contextId?: string }[]; agentType?: string
       ownedBy?: string; createdBy?: string }
-    const [agents, prompts, managing] = await Promise.all([query<Agent>(`SELECT c.id, c.name, c.tagline, c.status, c.avatar,
+    const [agents, prompts, running] = await Promise.all([query<Agent>(`SELECT c.id, c.name, c.tagline, c.status, c.avatar,
       c.updatedAt, c.contextIds, c.instructionContextIds, c.memories, c.agentType, c.ownedBy, c.createdBy FROM c
       WHERE c.organizationId = @org AND c.entityName = 'Member' AND c.entityType = 'Agent' AND NOT IS_DEFINED(c.garbageBinAt)
       AND ${app} AND (ARRAY_CONTAINS(c.contextIds, @id) OR ARRAY_CONTAINS(c.instructionContextIds, @id)
       OR ARRAY_CONTAINS(c.memories, { "contextId": @id }, true))`, at),
     query<Row>(`SELECT c.id, c.name, c.ownedBy, c.contextIds, c.instructionContextIds FROM c WHERE ${scope().where.join(' AND ')}
       AND c.entityType = 'Prompt' AND (ARRAY_CONTAINS(c.contextIds, @id) OR ARRAY_CONTAINS(c.instructionContextIds, @id))`,
-    [...scope().args, ...at]), isManager()])
+    [...scope().args, ...at]), runsIt()])
     const uses = (r: Record<string, unknown>) => [
       ...(r.contextIds as string[] | undefined)?.includes(row.id) ? [AS_TOOL] : [],
       ...(r.instructionContextIds as string[] | undefined)?.includes(row.id) ? [AS_TEXT] : [],
@@ -529,14 +530,14 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     // A personal agent is its owner's alone; a member who manages nothing sees the agents they own.
     const visible = (a: Agent) => {
       const owner = a.ownedBy ?? a.createdBy
-      return owner === userId || a.agentType !== 'User' && managing
+      return owner === userId || a.agentType !== 'User' && running
     }
     return json({
       agents: agents.filter(visible).sort((a, b) => (b.updatedAt ?? '') < (a.updatedAt ?? '') ? -1 : 1)
         .map(a => Object.fromEntries(Object.entries({ id: a.id, name: a.name, tagline: a.tagline,
           status: usable(a.status) ? ACTIVE : DISABLED, avatar: a.avatar, updatedAt: a.updatedAt, uses: uses(a) })
           .filter(([, v]) => v !== undefined))),
-      prompts: prompts.filter(p => managing || p.ownedBy === userId)
+      prompts: prompts.filter(p => running || p.ownedBy === userId)
         .map(p => ({ id: p.id, ...(p.name === undefined ? {} : { name: p.name }), uses: uses(p) })),
     })
   }
@@ -757,6 +758,10 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     if (params.size && !listing) return invalid()
     const row = await lookup(id)
     if (!row) return missing()
+    // Only a context's owner changes it (owner, 2026-12-26): its fields, its memory and its saved queries. Running,
+    // chatting with, probing or cloning it is a use, open to whoever reaches it.
+    if (method !== 'GET' && !(sub && ['run','chat','schema','test','clone','agents'].includes(sub)) && !owns(row, userId))
+      return json({ error: 'forbidden' }, 403)
     try {
       if (sub && ['run','chat','schema','test'].includes(sub)) {
         if (method !== 'POST') return allowed('POST')
