@@ -8,6 +8,7 @@ import type { MongoConnect } from './network.js'
 
 // fetch and mongo are the outbound network a capability run uses: the platform's own unless a test passes stubs.
 export type Database = { data: Container; settings: Container; encryptionKey: Buffer; sourceFiles?: ReturnType<typeof sourceStorage>
+  enqueueSocial?: (id: string, org: string, member: string) => Promise<void>
   publicFiles?: ReturnType<typeof publicStorage>
   memberChatOrigin?: string; gateway?: Gateway; fetch?: typeof fetch; mongo?: MongoConnect }
 export type Agent = { id: string; name: string; instructions: string }
@@ -28,7 +29,8 @@ export function connect(env: Partial<NodeJS.ProcessEnv> = process.env): Database
   const db = new CosmosClient({ endpoint, key }).database(name)
   const gateway = gatewayFrom(env)
   const publicFiles = publicStorage(env)
-  return { data: db.container(data), settings: db.container(settings), encryptionKey, sourceFiles: sourceStorage(env),
+  const sourceFiles = sourceStorage(env)
+  return { data: db.container(data), settings: db.container(settings), encryptionKey, sourceFiles, enqueueSocial: sourceFiles?.social,
     ...(publicFiles ? { publicFiles } : {}),
     memberChatOrigin: chatOrigin(env.MEMBER_CHAT_ORIGIN, profile === 'development'),
     ...(gateway ? { gateway } : {}) }

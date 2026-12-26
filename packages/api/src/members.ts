@@ -114,6 +114,7 @@ export type Extension = {
    * says so explicitly; without an extension (Community, one organization) the organization is the application's own.
    */
   applicationOrganization?: boolean
+  socialUnitUsd?: number
   credits?: (target: string) => ReturnType<typeof readCredits>
   profile?: (target: string, id: string) => ReturnType<typeof readProfile>
   find?: (input: SignIn, solution: string) => ReturnType<typeof findAccount>
