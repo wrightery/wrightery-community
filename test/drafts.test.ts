@@ -24,6 +24,12 @@ test('reject invalid drafts, reserved ids, request-supplied scope and malformed 
   assert.equal((await bob(settings + '/chats')).status,404)
   assert.equal((await alice(settings + '/chats?ownerId=missing')).status,400)
   assert.equal((await alice(settings + '/chat-settings','PATCH',{navMode:'auto'})).status,400)
+  for (const appearance of [{ mode:'dark', background:0 },{ mode:2, background:0 },{ mode:1, background:23 },{ mode:1 },{ mode:1, background:1.5 }])
+    assert.equal((await alice(settings + '/chat-settings','PATCH',{ appearance })).status,400)
+  const chosen = await alice(settings + '/chat-settings','PATCH',{ navMode:1, appearance:{ mode:-1, background:16 } })
+  assert.equal(chosen.status,200)
+  assert.deepEqual((await chosen.json()).settings,{ navMode:1, appearance:{ mode:-1, background:16 } })
+  assert.deepEqual((await (await alice(settings + '/chat-settings','PATCH',{ appearance:null })).json()).settings,{ navMode:1 })
   assert.equal((await alice(settings + '/chats/' + randomUUID(),'PUT',{ title:'Start', messages:[null] })).status,400)
 })
 

@@ -28,6 +28,9 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/organizations/{orgId}/usage?limit=&after=` | 成员或组织密钥 | 你所在组织的用量：每次用过组织积分的操作，最新的在前，默认每页 50 条，最多 100 条，不写是谁做的。把 `next` 作为 `after` 发回即可取下一页。读别的组织返回 404 |
 | `GET /api/v1/organizations/{orgId}/usage/summary` | 成员或组织密钥 | 余额、套餐，以及最近 500 次操作按操作、服务、模型和日期的汇总，每项都有积分和美元金额 |
 | `PUT /api/v1/organizations/{orgId}/members/{userId}/profile` | 你本人的成员密钥 | 保存你的姓名、用户名、头像、专长、简短介绍、详细说明和时区，从不写入邮箱、状态或角色。用户名已被占用时返回 409 `handle-taken` |
+| `GET /api/v1/organizations/{orgId}/members/{userId}/chats` | 你本人的成员密钥，或你的应用替它的某位成员使用的组织密钥 | 你保存的对话，最新的在前：普通对话、某条记录的对话（`ownerEntityName` 和 `ownerId` 一起给出），或所有关于记录的对话（`owned=true`）。`latest=true` 会附上要打开的那一个的全文 |
+| `GET`、`PUT`、`PATCH`、`DELETE …/chats/{chatId}`；`PUT …/chats/latest` | 同上 | 一个对话：读取（`remember=true` 把它设为要打开的那个）、保存标题和消息（第一次保存时记下它关于什么，之后不变）、改名、删除。`PUT chats/latest` `{ chatId }` 记住一个普通对话。别人的对话 ID 保存时返回 403，其他请求返回 404 |
+| `GET`、`PATCH …/members/{userId}/chat-settings` | 同上 | 你的对话偏好，只包含设置过的：`defaultTeam` 和 `defaultFriends`（各最多 20 个 ID）、`navMode`（1 图标，−1 自动）、`chatSide`（1 右侧，−1 左侧）和 `appearance` `{ mode, background }`（mode 0 跟随系统、1 浅色、−1 深色；background 0 灰色到 22）。`null` 清除某一项 |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
 | `GET`、`POST /api/v1/agents`；`GET`、`PUT`、`DELETE /api/v1/agents/{id}` | 成员或组织密钥 | 你拥有的 Agent。用组织密钥时是组织自己的 Agent，以组织所有者的身份创建和修改。调用模型（`POST /api/v1/agents/{id}/chat`、`/api/v1/agents/ai/{field}`）需要成员密钥，否则返回 403 `insufficient-scope`。Agent 的 `avatar` 只能是它自己上传的照片：`POST /api/v1/agents/{id}/avatar/upload-url` `{ contentType: "image/jpeg" }` 给出短时有效的地址，由你自己上传 512px 的肖像（`uploadUrl`）和 128px 的缩略图（`thumbUploadUrl`），然后把 `publicUrl` 存为 `avatar`；其他地址返回 400 `invalid-avatar` |
