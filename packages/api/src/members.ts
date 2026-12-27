@@ -116,6 +116,8 @@ export type Extension = {
    * says so explicitly; without an extension (Community, one organization) the organization is the application's own.
    */
   applicationOrganization?: boolean
+  /** The organization publishing this member’s application team, from a trusted directory grant. */
+  teamSpace?: (solution: string) => string | undefined
   socialUnitUsd?: number
   credits?: (target: string) => ReturnType<typeof readCredits>
   profile?: (target: string, id: string) => ReturnType<typeof readProfile>

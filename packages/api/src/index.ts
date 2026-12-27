@@ -117,6 +117,8 @@ export function createApi(resolve: Resolve) {
     if (command) return principal.commands(request, command[1])
     const role = /^\/api\/v1\/roles(?:\/([^/]+))?$/.exec(path)
     if (role) return principal.roles(request, role[1])
+    const teamAgent = /^\/api\/v1\/teams\/([^/]+)\/agents\/([^/]+)\/chat$/.exec(path)
+    if (teamAgent) return principal.teamAgentChat(request, teamAgent[1], teamAgent[2])
     // Teams (API 11): a member's own groups of agents; the organization's owner and Admins reach every one.
     const team = /^\/api\/v1\/teams(?:\/([^/]+)(?:\/(members|publish))?)?$/.exec(path)
     if (team) return principal.teams(request, team[1], team[2])

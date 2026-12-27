@@ -125,14 +125,25 @@ export function memberKeys(db: Database, organizationId: string, userId: string)
 
 // Only registered settings are visible. Never pass a client-supplied database path to Cosmos.
 const connections = new Map([['openai', { prefix: 'setting-user-openai-', type: 'UserOpenAI' }]])
+async function connection(db: Database, org: string, userId: string, kind: string) {
+  const spec = connections.get(kind)
+  if (!spec) return
+  const id = spec.prefix + userId
+  const { resource } = await db.settings.item(id, org).read<RecordHeader & { apiKeyEncrypted?: Sealed }>()
+  if (resource && (!active(resource, org, id) || resource.entityName !== 'Setting' ||
+      resource.entityType !== spec.type || resource.ownedBy && resource.ownedBy !== userId)) throw Error('Invalid connection')
+  return { encrypted: resource?.apiKeyEncrypted }
+}
+
 export function connectionStatus(db: Database, org: string, userId: string) {
   return async (kind: string) => {
-    const spec = connections.get(kind)
-    if (!spec) return
-    const id = spec.prefix + userId
-    const { resource } = await db.settings.item(id, org).read<RecordHeader & { apiKeyEncrypted?: unknown }>()
-    if (resource && (!active(resource, org, id) || resource.entityName !== 'Setting' ||
-        resource.entityType !== spec.type)) throw Error('Invalid connection')
-    return { configured: !!resource?.apiKeyEncrypted, canReveal: false }
+    const setting = await connection(db, org, userId, kind)
+    if (setting) return { configured: !!setting.encrypted, canReveal: false }
   }
+}
+
+// Server transport only. The status endpoint never decrypts the key.
+export async function openAIKey(db: Database, owner: { organizationId: string; userId: string }) {
+  const field = (await connection(db, owner.organizationId, owner.userId, 'openai'))?.encrypted
+  return field && unseal(field, db.encryptionKey)
 }

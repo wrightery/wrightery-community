@@ -7,6 +7,7 @@ import { catalog } from '@wrightery/models'
 
 export const ACTION_OTHER = 0
 export const ACTION_DICTATION = 1
+export const ACTION_CHAT = 2
 export const HELD = 0
 export const SETTLED = 1
 export const RELEASED = -1
@@ -22,7 +23,7 @@ export type Hold = { credits: number; createdAt: string; expiresAt: string }
 export type Organization = { id: string; partitionKey: string; entityName: string; creditBalance?: number
   creditReservations?: Record<string, Hold>; updatedAt?: string; _etag: string }
 /** What one model used and cost: what it paid for (`service`), its units each named (`seconds`, `inputTokens`, …). */
-export type Usage = { model: string; service: number; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
+export type Usage = { model: string; gateway?: 1 | 2 | 3; service: number; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
   outputTokens?: number; images?: number; characters?: number; calls?: number }
 
 /** Credits for a cost in USD, at the catalog's rate. Kept fractional. */
@@ -75,7 +76,7 @@ export function reconcile(org: Organization, id: string, actual: number, now = n
 const pause = () => new Promise(done => setTimeout(done, PAUSE_MS[0] + Math.random() * (PAUSE_MS[1] - PAUSE_MS[0])))
 
 /** One conditional change of the organization record, retried on a lost race. `busy` after every race is lost. */
-async function change<T>(data: Container, organizationId: string, mutate: (org: Organization) => { org?: Organization; result: T }) {
+async function change<T>(data: Container, organizationId: string, userId: string, mutate: (org: Organization) => { org?: Organization; result: T }) {
   const item = data.item(organizationId, organizationId)
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const { resource: org } = await item.read<Organization>()
@@ -84,7 +85,7 @@ async function change<T>(data: Container, organizationId: string, mutate: (org: 
     const { org: next, result } = mutate(org)
     if (!next) return { result }
     try {
-      await item.replace(next, { accessCondition: { type: 'IfMatch', condition: org._etag } })
+      await item.replace({ ...next, modifiedBy: userId }, { accessCondition: { type: 'IfMatch', condition: org._etag } })
       return { result }
     } catch (error) {
       if ((error as { code?: number }).code !== 412) throw error
@@ -102,8 +103,16 @@ type UsageRecord = { id: string; partitionKey: string; organizationId: string; e
 export type Refusal = { status: 402; balance: number; required: number } | { status: 503 } | { status: 409 }
 
 /** `solutionId` is the application the member acts through, when the server knows it (API 01). */
-export function credits(data: Container, organizationId: string, userId: string, solutionId?: string) {
+export function credits(data: Container, organizationId: string, userId: string, solutionId?: string, runOrganizationId?: string) {
   const record = (id: string) => data.item(id, organizationId)
+  function usageRecord(id: string, actionType: number, owner?: { entityName: string; id: string }) {
+    const now = new Date().toISOString()
+    return { id, partitionKey: organizationId, organizationId, entityName: 'CreditUsage', actionType,
+      actorUserId: userId, ...(owner ? { ownerEntityName: owner.entityName, ownerId: owner.id } : {}),
+      ...(solutionId ? { solutionId } : {}), ownedBy: userId, ownedAt: now,
+      ...(runOrganizationId && runOrganizationId !== organizationId ? { runOrganizationId } : {}),
+      createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId, modifiedBy: userId }
+  }
   async function read(id: string) {
     const { resource: row } = await record(id).read<UsageRecord>()
     if (row && row.partitionKey === organizationId && row.entityName === 'CreditUsage') return row
@@ -116,7 +125,7 @@ export function credits(data: Container, organizationId: string, userId: string,
     const now = new Date().toISOString()
     await record(id).replace({ ...row, status, ...(outcome !== undefined ? { outcome } : {}), usd, credits: creditsFor(usd),
       creditsPerUsd: catalog.creditsPerUsd, breakdown, ...(overshoot > 0 ? { overshootCredits: overshoot } : {}),
-      updatedAt: now, updatedBy: userId })
+      updatedAt: now, updatedBy: userId, modifiedBy: userId })
   }
   return {
     /**
@@ -127,7 +136,7 @@ export function credits(data: Container, organizationId: string, userId: string,
       Promise<{ held: number } | Refusal> {
       const existing = await read(id)
       if (existing && existing.status !== HELD) return { status: 409 }
-      const outcome = await change(data, organizationId, org => {
+      const outcome = await change(data, organizationId, userId, org => {
         const result = reserve(org, id, minimum, desired)
         return { org: result.org, result }
       })
@@ -135,12 +144,8 @@ export function credits(data: Container, organizationId: string, userId: string,
       const result = outcome.result
       if ('short' in result) return { status: 402, balance: result.short, required: minimum }
       if (!existing) {
-        const now = new Date().toISOString()
         try {
-          await data.items.create({ id, partitionKey: organizationId, organizationId, entityName: 'CreditUsage', actionType,
-            actorUserId: userId, status: HELD, ...(owner ? { ownerEntityName: owner.entityName, ownerId: owner.id } : {}),
-            ...(solutionId ? { solutionId } : {}), ownedBy: userId, ownedAt: now,
-            createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId })
+          await data.items.create({ ...usageRecord(id, actionType, owner), status: HELD })
         } catch (error) {
           if ((error as { code?: number }).code !== 409) throw error
         }
@@ -153,7 +158,7 @@ export function credits(data: Container, organizationId: string, userId: string,
      */
     async settle(id: string, usage: Usage[], result = SUCCEEDED) {
       const actual = creditsFor(usage.reduce((sum, entry) => sum + entry.usd, 0))
-      const outcome = await change(data, organizationId, org => {
+      const outcome = await change(data, organizationId, userId, org => {
         const settled = reconcile(org, id, actual)
         return { org: settled?.org, result: settled ? settled.overshoot : undefined }
       })
@@ -163,11 +168,16 @@ export function credits(data: Container, organizationId: string, userId: string,
     },
     /** Give the whole hold back: the provider refused without cost (`FAILED`), or the action never started (none). */
     async release(id: string, result?: number) {
-      const outcome = await change(data, organizationId, org => {
+      const outcome = await change(data, organizationId, userId, org => {
         const released = reconcile(org, id, 0)
         return { org: released?.org, result: !!released }
       })
       if (!('busy' in outcome) && outcome.result) await finish(id, RELEASED, [], 0, result)
+    },
+    // The requester supplied their own key. Only that case bypasses the credit hold.
+    async personalChat(id: string, entry: Omit<Usage, 'usd' | 'gateway'>, owner?: { entityName: string; id: string }, outcome = SUCCEEDED) {
+      await data.items.create({ ...usageRecord(id, ACTION_CHAT, owner), status: SETTLED, outcome,
+        usd: 0, credits: 0, creditsPerUsd: catalog.creditsPerUsd, breakdown: [{ ...entry, gateway: 1, usd: 0, credits: 0 }] })
     },
     read,
   }

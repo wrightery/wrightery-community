@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BAD, fields, list, text, word, words, type Check } from './capabilities.js'
-import { uuidPattern, owns, editable } from './credentials.js'
+import { uuidPattern, owns, editable, active, isUser, type RecordHeader } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
 import { settingList, splitList } from './published.js'
 import { allowed, badBody, condition, empty, invalid, json, missing } from './responses.js'
@@ -75,6 +75,26 @@ function present(row: Row) {
 }
 /** A row without the database's own fields (`_etag`, `_ts`…), ready to write back. */
 const stripped = (row: Row) => Object.fromEntries(Object.entries(row).filter(([name]) => !name.startsWith('_')))
+
+// Only the app owner's published team can authorize their key for another member. Recheck publication
+// and membership on every execution, even if the app already checked availability.
+export async function publishedTeamOwner(db: Database, org: string, solution: string | undefined, teamId: string, agentId: string) {
+  const { resource: tenant } = await db.data.item(org, org).read<RecordHeader>()
+  if (!active(tenant, org, org) || tenant.entityName !== 'Organization' || !tenant.ownedBy ||
+      !uuidPattern.test(tenant.ownedBy)) return
+  const owner = tenant.ownedBy
+  const { resource: team } = await db.data.item(teamId, org).read<Row>()
+  if (!team || team.id !== teamId || team.organizationId !== org || team.partitionKey !== org ||
+      team.entityName !== 'Team' || team.solutionId !== solution || team.ownedBy !== owner ||
+      'garbageBinAt' in team || team.visibility !== 1 || team.publishAudience !== 1 ||
+      !Array.isArray(team.members) || !team.members.some(m => m?.entityName === 'Agent' && m.id === agentId) ||
+      !Array.isArray(team.webSites) || (team.subscriptions !== undefined &&
+        (!Array.isArray(team.subscriptions) || team.subscriptions.length))) return
+  const sites = await settingList(db, org, 'setting-web-sites', 'WebSites', 'domains')
+  if (!team.webSites.some(site => sites.includes(site))) return
+  const { resource: member } = await db.data.item(owner, org).read<RecordHeader>()
+  if (active(member, org, owner) && isUser(member)) return owner
+}
 
 export function teams(db: Database, organizationId: string, userId: string, solutionId: string | undefined,
   runsOrganization: () => Promise<boolean>) {
