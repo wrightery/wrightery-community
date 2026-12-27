@@ -1,3 +1,5 @@
+import type { JSONValue } from '@azure/cosmos'
+import { applicationInvitations, memberSocial, socialStore, type Member } from './chat-invitations.js'
 import { conversations } from './chats.js'
 import { ACTIVE, active, isUser, memberKeys, providersOf, signInsOf, usable, uuidPattern, type RecordHeader } from './credentials.js'
 import type { Database } from './store.js'
@@ -119,6 +121,13 @@ export type Extension = {
   profile?: (target: string, id: string) => ReturnType<typeof readProfile>
   find?: (input: SignIn, solution: string) => ReturnType<typeof findAccount>
   issue?: (target: string, userId: string) => ReturnType<typeof issueForMember>
+  /** The other organizations whose members the application reaches (Premium's grants): people are found there too. */
+  organizations?: () => string[]
+  /**
+   * Where the application keeps its invitations and friends when a member's own key calls (its App Organization).
+   * The application's organization key always uses its own organization. None: sharing isn't reachable with a member key.
+   */
+  socialSpace?: (solution: string) => string | undefined
 }
 
 export function access(db: Database, tenant: RecordHeader, member: RecordHeader, solution: string | undefined,
@@ -140,15 +149,85 @@ export function access(db: Database, tenant: RecordHeader, member: RecordHeader,
     if (target === org) return readProfile(db, org, id, value => provider?.(value) === solution)
     return extension?.profile?.(target, id)
   }
+  // Sharing (chat-invitations.ts): the application's social space, and its members wherever they are.
+  const spaceOf = (application: boolean) => application ? org : extension ? extension.socialSpace?.(solution ?? '') : org
+  const reach = () => [org, ...(extension?.organizations?.() ?? [])]
+  const ofApplication = (row: RecordHeader) => !!solution && providersOf(row).some(value => provider?.(value) === solution)
+  const asMember = (row: User): Member => {
+    const email = (row.email ?? '').toLowerCase()
+    const handle = (row.handle ?? '').trim().replace(/^@+/, '')
+    return { organizationId: row.organizationId, userId: row.id, email,
+      name: row.displayName?.trim() || [row.firstName, row.lastName].filter(Boolean).join(' ').trim() || email.split('@')[0] || 'A member',
+      handle: handle === row.id ? '' : handle, photo: row.avatar ?? '' }
+  }
+  const usersWhere = (filter: string, parameters: { name: string; value: JSONValue }[], target: string) =>
+    db.data.items.query<User>({
+      query: `SELECT * FROM c WHERE c.organizationId = @org AND NOT IS_DEFINED(c.garbageBinAt)
+        AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User')) AND ${filter}`,
+      parameters: [{ name: '@org', value: target }, ...parameters],
+    }, { partitionKey: target }).fetchAll().then(({ resources }) => resources.filter(row => row.partitionKey === target && ofApplication(row)))
+  /** The application's members among these ids (at most 100), as their records say now, in any organization it reaches. */
+  async function people(ids: string[]) {
+    const wanted = [...new Set(ids.filter(id => uuidPattern.test(id)).map(id => id.toLowerCase()))].slice(0, 100)
+    const found = new Map<string, Member>()
+    if (!wanted.length) return found
+    for (const target of reach())
+      for (const row of await usersWhere('ARRAY_CONTAINS(@ids, c.id)', [{ name: '@ids', value: wanted }], target))
+        if (!found.has(row.id)) found.set(row.id, asMember(row))
+    return new Map(wanted.flatMap(id => found.has(id) ? [[id, found.get(id)!] as const] : []))
+  }
+  /** A current member of the application in that organization, else undefined. */
+  async function memberOf(target: string, id: string) {
+    if (!reach().includes(target)) return
+    const { resource: row } = await db.data.item(id, target).read<User>()
+    return active(row, target, id) && isUser(row) && ofApplication(row) ? asMember(row as User) : undefined
+  }
+  const lookup = { people, member: memberOf }
   return {
     admin,
+    /** For the application's organization key: whether an address belongs to a current member, and members by id. */
+    async directory(application: boolean) {
+      if (!application || !solution || !await admin()) return
+      return {
+        people,
+        async exists(email: string) {
+          for (const target of reach()) {
+            const rows = await usersWhere('LOWER(c.email) = @email', [{ name: '@email', value: email.trim().toLowerCase() }], target)
+            if (rows.some(row => active(row, target, row.id))) return true
+          }
+          return false
+        },
+      }
+    },
+    /** A member's invitations, shared chats, friends, waiting conversations and notices. */
+    async social(target: string, id: string, application: boolean) {
+      const space = spaceOf(application)
+      if (!solution || !space || !await profile(target, id, application)) return
+      const self = await memberOf(target, id)
+      if (!self) return
+      const app = solution
+      const ownsChat = async (chatId: string) => {
+        const { resource } = await db.data.item(`${app}-chat-${chatId}`, target).read<RecordHeader & { userId?: string; solutionId?: string }>()
+        return !!resource && resource.entityName === 'MemberChat' && resource.organizationId === target && resource.userId === id &&
+          resource.solutionId === app && !('garbageBinAt' in resource)
+      }
+      return memberSocial(socialStore(db, space, app, member.id), self, lookup, application, ownsChat)
+    },
+    /** The application's own invitation routes (a join link's invitation, a send's outcome), for its organization key. */
+    async invitations(application: boolean) {
+      const space = spaceOf(application)
+      if (!application || !solution || !space || !await admin()) return
+      return applicationInvitations(socialStore(db, space, solution, member.id), lookup)
+    },
     async credits(target: string, application: boolean) {
       if (target === org) return credits(tenant)
       if (application && solution && await admin()) return extension?.credits?.(target)
     },
     profile,
     async chats(target: string, id: string, application: boolean) {
-      if (solution && await profile(target, id, application)) return conversations(db,target,id,solution)
+      if (!solution || !await profile(target, id, application)) return
+      const space = spaceOf(application)
+      return conversations(db,target,id,solution,space ? socialStore(db,space,solution,member.id) : undefined)
     },
     status: memberKeys(db, org, member.id).status,
     issue: (target: string, id: string) => target === org

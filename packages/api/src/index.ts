@@ -163,12 +163,43 @@ export function createApi(resolve: Resolve) {
       if (params.size || !uuidPattern.test(work[1])) return invalid()
       return principal.draft(request, work[1], !!work[4], work[5], !!work[2], work[3])
     }
-    const chat = /^\/api\/v1\/organizations\/([^/]+)\/members\/([^/]+)\/(chats|chat-settings|shared-chats)(?:\/([^/]+))?(\/invitations)?$/.exec(path)
+    const chat = /^\/api\/v1\/organizations\/([^/]+)\/members\/([^/]+)\/(chats|chat-settings|shared-chats|friends|invitations)(?:\/([^/]+))?(\/invitations)?$/.exec(path)
     if (chat) {
-      if (!uuidPattern.test(chat[1]) || !uuidPattern.test(chat[2])) return missing()
-      if (chat[5] && (chat[3] !== 'chats' || !uuidPattern.test(chat[4])) || chat[3] === 'shared-chats' && chat[4]) return missing()
-      const handle = await members.chats(chat[1],chat[2],principal.credential === 'organization-key')
-      return handle ? handle(request,chat[5] ? 'invitations' : chat[3],chat[4]) : missing()
+      const [, org, user, area, sub, nested] = chat
+      if (!uuidPattern.test(org) || !uuidPattern.test(user)) return missing()
+      const application = principal.credential === 'organization-key'
+      // Sharing (chat-invitations.ts): a chat's invitations, the chats shared with them, friends, waiting and notice.
+      const sharing = nested ? (area === 'chats' && uuidPattern.test(sub) ? 'invitations' : undefined)
+        : area === 'shared-chats' || area === 'friends' ? (sub ? undefined : area)
+        : area === 'invitations' ? (sub === 'waiting' || sub === 'notice' ? sub : undefined) : 'chats'
+      if (!sharing) return missing()
+      if (sharing !== 'chats') {
+        const handle = await members.social(org.toLowerCase(),user.toLowerCase(),application)
+        return handle ? handle(request,sharing,nested ? sub.toLowerCase() : undefined) : missing()
+      }
+      const handle = await members.chats(org,user,application)
+      return handle ? handle(request,area,sub) : missing()
+    }
+    const invitationRoute = /^\/api\/v1\/members\/invitations(?:\/([^/]+))?$/.exec(path)
+    if (invitationRoute) {
+      if (invitationRoute[1] && !uuidPattern.test(invitationRoute[1])) return missing()
+      const handle = await members.invitations(principal.credential === 'organization-key')
+      return handle ? handle(request,invitationRoute[1]?.toLowerCase()) : missing()
+    }
+    if (path === '/api/v1/members' && method === 'GET') {
+      // The application's members: `?email=` whether a current member has that address, `?ids=` up to 100 by id.
+      const directory = await members.directory(principal.credential === 'organization-key')
+      if (!directory) return missing()
+      const email = params.get('email'), ids = params.get('ids')
+      if (params.size !== 1 || (email === null) === (ids === null)) return json({ error: 'invalid-query' }, 400)
+      if (email !== null) {
+        if (email.length > 320 || !email.includes('@')) return json({ error: 'invalid-query' }, 400)
+        return json({ exists: await directory.exists(email) })
+      }
+      const list = ids!.split(',').filter(Boolean)
+      if (!list.length || list.length > 100 || !list.every(id => uuidPattern.test(id))) return json({ error: 'invalid-query' }, 400)
+      const found = await directory.people(list)
+      return json({ people: [...found.values()].map(({ userId, email: address, name, handle, photo }) => ({ id: userId, email: address, name, handle, photo })) })
     }
     const account = /^\/api\/v1\/organizations\/([^/]+)\/(?:credits|members\/([^/]+)\/profile)$/.exec(path)
     if (account) {

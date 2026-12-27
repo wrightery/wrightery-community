@@ -31,6 +31,12 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/organizations/{orgId}/members/{userId}/chats` | 你本人的成员密钥，或你的应用替它的某位成员使用的组织密钥 | 你保存的对话，最新的在前：普通对话、某条记录的对话（`ownerEntityName` 和 `ownerId` 一起给出），或所有关于记录的对话（`owned=true`）。`latest=true` 会附上要打开的那一个的全文 |
 | `GET`、`PUT`、`PATCH`、`DELETE …/chats/{chatId}`；`PUT …/chats/latest` | 同上 | 一个对话：读取（`remember=true` 把它设为要打开的那个）、保存标题和消息（第一次保存时记下它关于什么，之后不变）、改名、删除。`PUT chats/latest` `{ chatId }` 记住一个普通对话。别人的对话 ID 保存时返回 403，其他请求返回 404 |
 | `GET`、`PATCH …/members/{userId}/chat-settings` | 同上 | 你的对话偏好，只包含设置过的：`defaultTeam` 和 `defaultFriends`（各最多 20 个 ID）、`navMode`（1 图标，−1 自动）、`chatSide`（1 右侧，−1 左侧）和 `appearance` `{ mode, background }`（mode 0 跟随系统、1 浅色、−1 深色；background 0 灰色到 22）。`null` 清除某一项 |
+| `GET`、`POST …/chats/{chatId}/invitations` | 同上；发出邀请需要应用的组织密钥 | 对话中没有失败的邀请、是否发出过邀请，以及谁已加入（`joinedPeople`）。`POST` 最多邀请 10 个 `emails`（状态为 Sent，之后由应用发邮件），或所有者最多 10 位 `friends`（立即加入），只能邀请到所有者自己的对话。拒绝时用 `own-address`、`invalid-email`、`not-friend` 和 `unavailable-member` 说明原因 |
+| `GET …/shared-chats`、`GET …/invitations/waiting`、`POST …/invitations/notice` | 同上 | 某人加入的对话，每个一条；在他们看到之前等着他们的对话；看到其中一个 `{ chatId }`，这会让他们加入，并和对话所有者成为好友 |
+| `GET`、`POST …/members/{userId}/friends` | 同上；添加需要应用的组织密钥 | 他们的好友，最早的在前。`POST` `{ friendId }` 让应用的两位成员互相成为好友 |
+| `PUT …/chats/{chatId}?shared=true` | 应用的组织密钥，用所有者的路径 | 好友保存到所有者的对话里。`friendId` 必须已加入。不会新建对话；`ifUpdatedAt` 与对话的 `updatedAt` 不同时返回 409 `changed` |
+| `GET`、`PATCH /api/v1/members/invitations/{id}`；`PATCH /api/v1/members/invitations` | 应用的组织密钥 | 加入链接对应的邀请及其步骤：`Opened`、`Joined` `{ userId, organizationId }`（只有邀请地址的那位成员可以加入；先加入的保留这份邀请）、`Sent`、`Failed` `{ error }`（已加入的邀请不会失败）。不带 ID 时，一次发送最多 10 个 `ids` 的结果。保存的状态代码：1 Sent、2 Opened、3 Joined、−1 Failed |
+| `GET /api/v1/members?email=` 或 `?ids=` | 应用的组织密钥 | 应用中是否有当前成员使用这个邮箱；或按 ID 查最多 100 位成员，每位带 `email`、`name`、`handle` 和 `photo` |
 | `GET`、`POST /api/v1/me/agents` | 成员或组织密钥 | 你的 Agent 草稿，见[Agent 草稿](../03-guides/02-agents.md) |
 | `GET`、`PUT`、`DELETE /api/v1/me/agents/{id}` | 成员或组织密钥 | 单份草稿 |
 | `GET`、`POST /api/v1/agents`；`GET`、`PUT`、`DELETE /api/v1/agents/{id}` | 成员或组织密钥 | 你拥有的 Agent。用组织密钥时是组织自己的 Agent，以组织所有者的身份创建和修改。调用模型（`POST /api/v1/agents/{id}/chat`、`/api/v1/agents/ai/{field}`）需要成员密钥，否则返回 403 `insufficient-scope`。Agent 的 `avatar` 只能是它自己上传的照片：`POST /api/v1/agents/{id}/avatar/upload-url` `{ contentType: "image/jpeg" }` 给出短时有效的地址，由你自己上传 512px 的肖像（`uploadUrl`）和 128px 的缩略图（`thumbUploadUrl`），然后把 `publicUrl` 存为 `avatar`；其他地址返回 400 `invalid-avatar` |
