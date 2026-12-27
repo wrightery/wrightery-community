@@ -10,7 +10,10 @@ type Chat = Key & About & {
   chatId: string; title: string; titleSource: number; updatedAt: string; createdAt: string
   messages: Record<string, unknown>[]; participants?: string[]; inviteHintClosed?: number
 }
-type Choices = { defaultTeam?: string[]; defaultFriends?: string[]; navMode?: number; chatSide?: number }
+// Appearance (API 05 pick lists): mode 0 system, 1 light, -1 dark; background 0 Gray (the default) to 22.
+type Appearance = { mode: number; background: number }
+type Choices = { defaultTeam?: string[]; defaultFriends?: string[]; navMode?: number; chatSide?: number; appearance?: Appearance }
+const BACKGROUNDS = 23
 type Preferences = Key & { settings: Choices }
 const validMember = (s: unknown): s is string => typeof s === 'string' && /^[\w-]{1,80}$/.test(s)
 
@@ -29,14 +32,26 @@ function project(row: Chat) {
     participants: row.participants, inviteHintClosed: row.inviteHintClosed === 1 || undefined }
 }
 
+function appearanceOf(value: unknown): Appearance | undefined {
+  if (!objectWith(value,['mode','background'])) return
+  const { mode, background } = value
+  if (typeof mode !== 'number' || ![0,1,-1].includes(mode)) return
+  if (typeof background !== 'number' || !Number.isInteger(background) || background < 0 || background >= BACKGROUNDS) return
+  return { mode, background }
+}
+
 function settingsChange(current: Choices, input: unknown) {
-  if (!objectWith(input,['defaultTeam','defaultFriends','navMode','chatSide'])) return
+  if (!objectWith(input,['defaultTeam','defaultFriends','navMode','chatSide','appearance'])) return
   const result = { ...current }
-  for (const key of ['defaultTeam','defaultFriends','navMode','chatSide'] as const) {
+  for (const key of ['defaultTeam','defaultFriends','navMode','chatSide','appearance'] as const) {
     if (!(key in input)) continue
     const value = input[key]
     if (value === null) delete result[key]
-    else if (key === 'defaultTeam' || key === 'defaultFriends') {
+    else if (key === 'appearance') {
+      const appearance = appearanceOf(value)
+      if (!appearance) return
+      result.appearance = appearance
+    } else if (key === 'defaultTeam' || key === 'defaultFriends') {
       if (!Array.isArray(value) || value.length > 20 || !value.every(validMember)) return
       result[key] = [...new Set(value)]
     } else {
