@@ -1,0 +1,230 @@
+// The queue carries a job ID only. All identity, prices and media paths come from the authorized work.
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {setTimeout as sleep} from 'node:timers/promises'
+import {CosmosClient, type Container} from '@azure/cosmos'
+import {sourceStorage} from './source-storage.js'
+import {active,isUser,uuidPattern,type RecordHeader} from './credentials.js'
+import {credits,FAILED,HELD,SETTLED,SUCCEEDED} from './credits.js'
+import {condition} from './responses.js'
+import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
+import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
+import {clipKey,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
+
+const exec=promisify(execFile)
+const origin='https://openrouter.ai/api/v1/videos'
+export async function makeClip(key:string,model:string,shot:Shot,signal:AbortSignal,send=fetch,direction?:Direction){
+  const request=async(url:string,body?:object)=>{
+    if(!url.startsWith(origin+'/') && url!==origin)throw Error('Unexpected provider link')
+    const res=await send(url,{redirect:'error',signal,method:body?'POST':'GET',
+      headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:body?JSON.stringify(body):undefined})
+    if(!res.ok)throw Error('Video provider refused the request')
+    return res
+  }
+  const spec=clipRequest(model,shot,direction)
+  if(!spec.duration)throw Error('Unsupported video model')
+  const task=await (await request(origin,spec)).json()
+  if(!task.id||typeof task.polling_url!=='string')throw Error('No video job')
+  for(let n=0;n<180;n++){
+    const result=await (await request(task.polling_url)).json()
+    if(result.status==='completed'){
+      const res=await request(result.unsigned_urls[0])
+      if(!res.body)throw Error('Empty video')
+      const parts:Buffer[]=[]
+      let bytes=0
+      for await(const chunk of res.body as unknown as AsyncIterable<Uint8Array>){
+        bytes+=chunk.byteLength
+        if(bytes>64*1024*1024)throw Error('Clip too large')
+        parts.push(Buffer.from(chunk))
+      }
+      const data=Buffer.concat(parts)
+      if(data.toString('ascii',4,8)!=='ftyp')throw Error('Invalid clip')
+      return data
+    }
+    if(!['pending','in_progress'].includes(result.status))throw Error('Generation failed')
+    await sleep(4000,undefined,{signal})
+  }
+  throw Error('Generation timed out')
+}
+
+// Budget 16 full-width glyphs per line. Wrap between words when possible and page long captions.
+export function subtitles(text:string,seconds:number){
+  const lines:string[]=[]
+  const clean=text.replace(/[<>\r\n{}\\]/g,' ').trim().replace(/\s+/g,' ')
+  const units=(x:string)=>/^[\x20-\x7e]$/.test(x)?1:2
+  let line='',size=0
+  for(const word of clean.match(/[!-~]{1,32}|./gu)??[]){
+    const width=Array.from(word).reduce((n,c)=>n+units(c),0)
+    if(size+width>32){
+      lines.push(line.trim())
+      line=''
+      size=0
+    }
+    if(!line && word===' ')continue
+    line+=word
+    size+=width
+  }
+  if(line.trim())lines.push(line.trim())
+  const pages=Math.ceil(lines.length/2)
+  const at=(i:number)=>new Date(Math.round(seconds*1000*i/pages)).toISOString().slice(11,23).replace('.',',')
+  return Array.from({length:pages},(_,i)=>[String(i+1),at(i)+' --> '+at(i+1),...lines.slice(i*2,i*2+2)].join('\n')).join('\n\n')
+}
+
+// All file names and filter parameters are generated here. User text is data in an SRT, never a command.
+export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction){
+  const [width,height]=dimensions(direction)
+  const dir=await mkdtemp(join(tmpdir(),'video-cut-'))
+  const options={cwd:dir,signal,timeout:120000,maxBuffer:500000}
+  const run=(args:string[])=>exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe',...args],options)
+  try{
+    for(const [i,s] of shots.entries()){
+      const input=i+'.mp4'
+      await writeFile(join(dir,input),await load(i))
+      const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','mov','-select_streams','a','-show_entries','stream=index','-of','csv=p=0',input],options)
+      const sound=!!stdout.trim()
+      if(s.voice&&!sound)throw Error('Narration missing')
+      const caption=subtitles(s.caption,s.seconds)
+      if(caption)await writeFile(join(dir,'caption.srt'),caption+'\n')
+      const filters=[`scale=${width}:${height}:force_original_aspect_ratio=increase`,`crop=${width}:${height}`,'setsar=1','fps=30','tpad=stop_mode=clone:stop_duration=5']
+      if(caption)filters.push(`subtitles=caption.srt:force_style='FontName=Noto Sans CJK SC,FontSize=${height>width?8:14},Outline=1,MarginV=50,Alignment=2'`)
+      await run(['-f','mov','-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000',
+        '-map','0:v:0','-map',s.voice?'0:a:0':'1:a:0','-vf',filters.join(','),'-t',String(s.seconds),'-af',s.voice?'loudnorm=I=-16:TP=-1.5:LRA=11,apad':'apad',
+        '-threads','2','-c:v','libx264','-preset','veryfast','-maxrate','6M','-bufsize','12M','-pix_fmt','yuv420p','-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
+    }
+    await writeFile(join(dir,'files'),shots.map((s,i)=>'file cut'+i+'.mkv\nduration '+s.seconds).join('\n'))
+    await run(['-f','concat','-safe','1','-i','files','-c:v','copy','-c:a','aac','-b:a','160k','-movflags','+faststart','final.mp4'])
+    return await readFile(join(dir,'final.mp4'))
+  }finally{await rm(dir,{recursive:true,force:true})}
+}
+
+// Decode each source section once per use, then concatenate identical streams.
+// PCM between cuts avoids adding an AAC encoder delay at every boundary.
+export async function joinSections(parts:Part[],load:(index:number)=>Promise<Buffer>,direction:Direction|undefined,
+  signal:AbortSignal,upload:(path:string)=>Promise<void>,progress:(n:number)=>Promise<void>){
+  const dir=await mkdtemp(join(tmpdir(),'video-join-'))
+  const [width,height]=dimensions(direction)
+  const run=(args:string[])=>exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y','-protocol_whitelist','file,pipe',...args],
+    {cwd:dir,signal,timeout:240000,maxBuffer:500000})
+  try{
+    for(const [i,part] of parts.entries()){
+      signal.throwIfAborted()
+      await writeFile(join(dir,'source.mp4'),await load(i))
+      const duration=part.end-part.start
+      const picture=[`scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,'setsar=1','fps=30','setpts=PTS-STARTPTS']
+      if(part.fade===1)picture.push('fade=in:d=0.25','fade=out:st='+(duration-0.25)+':d=0.25')
+      const edge=part.fade===1?0.25:0.015
+      const audio=['aresample=48000','asetpts=PTS-STARTPTS',part.sound===-1?'volume=0':'anull',
+        'apad','atrim=duration='+duration,'afade=in:d='+edge,'afade=out:st='+(duration-edge)+':d='+edge]
+      await run(['-ss',String(part.start),'-f','mov','-i','source.mp4','-t',String(duration),
+        '-map','0:v:0','-map','0:a:0','-vf',picture.join(','),'-af',audio.join(','),
+        '-threads','2','-c:v','libx264','-preset','veryfast','-crf','17','-maxrate','6M','-bufsize','12M',
+        '-pix_fmt','yuv420p','-c:a','pcm_s16le','-ac','2','-ar','48000','part'+i+'.mkv'])
+      await progress(i+1)
+    }
+    await writeFile(join(dir,'parts'),parts.map((p,i)=>'file part'+i+'.mkv\nduration '+(p.end-p.start)).join('\n'))
+    await run(['-f','concat','-safe','1','-i','parts','-c:v','copy','-c:a','aac','-b:a','160k','-movflags','+faststart','movie.mp4'])
+    await upload(join(dir,'movie.mp4'))
+  }finally{await rm(dir,{recursive:true,force:true})}
+}
+
+type Files=Pick<NonNullable<ReturnType<typeof sourceStorage>>,'put'|'read'|'putVideo'>
+export async function runVideo(data:Container,files:Files,org:string,member:string,id:string,signal:AbortSignal,
+ generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction)=>Promise<Buffer>,compose=assemble){
+  if(![org,member,id].every(v=>uuidPattern.test(v)))return false
+  const item=data.item(id,org)
+  const first=(await item.read<VideoJob>()).resource
+  if(!first||first.id!==id||first.organizationId!==org||first.partitionKey!==org||first.ownedBy!==member||first.createdBy!==member||
+    first.entityName!=='VideoRender'||!uuidPattern.test(first.workId)||!shotsOf(first.cut.shots)||
+    !validParts(first.cut.parts??[],shotSeconds(first.cut))||!totalSeconds(first.cut))return false
+  if(first.status===1||first.status===-1)return first.status===1
+  let job=first
+  const save=async(patch:Partial<VideoJob>)=>{
+    const {resource}=await item.replace<VideoJob>({...job,...patch,modifiedBy:member,updatedBy:member,updatedAt:new Date().toISOString()},condition(job))
+    if(!resource)throw Error('Video update failed')
+    job=resource
+  }
+  const pay=credits(data,org,member,job.solutionId)
+  const invoice=job.fresh.length?await pay.read(job.actionId):undefined
+  if(job.fresh.length&&(!invoice||invoice.actorUserId!==member||invoice.ownerId!==id||invoice.ownerEntityName!=='VideoRender'))return false
+  if(job.status===2){
+    if(Date.now()-Date.parse(job.updatedAt)<45*60_000)return false
+    await save({status:3,error:'Render interrupted. Review the completed clips before retrying.'})
+  }
+  if(job.status===0){
+    if(invoice&&invoice.status!==HELD)return false
+    const [user,tenant]=await Promise.all([member,org].map(key=>data.item(key,org).read<RecordHeader>().then(r=>r.resource)))
+    const work=(await data.item(job.workId,org).read()).resource
+    const parts=await openParts(data,org,member,job.solutionId,job.cut.parts??[])
+    if(!parts || renderIssue(job.model,job.cut) || (job.cut.shots.length && profileFor(job.model)?.seconds!==job.clipSeconds) ||
+      !active(user,org,member)||!isUser(user)||!active(tenant,org,org)||tenant.entityName!=='Organization'||
+      !work||work.ownedBy!==member||work.organizationId!==org||work.solutionId!==job.solutionId||work.entityType!=='Video'||
+      work.renderId!==id||work.garbageBinAt||Date.now()-Date.parse(job.createdAt)>30*60_000){
+      if(invoice)await pay.release(job.actionId)
+      await save({status:-1,error:'Authorization expired.'})
+      return false
+    }
+    await save({status:2,completed:0})
+    const path=folder(org,job.workId)
+    const assets=job.cut.shots.map(s=>clipKey(job.model,s,job.cut.direction))
+    let cost=0
+    try{
+      for(const [i,asset] of assets.entries()){
+        const file=path+asset+'.mp4'
+        if(!await files.read(file,1)){
+          if(!job.fresh.includes(asset)||!invoice)throw Error('Missing cached clip')
+          const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction)
+          cost+=job.rate*job.clipSeconds
+          await files.put(file,bytes)
+        }
+        await save({completed:i+1,cost})
+      }
+      const result=path+id+'.mp4'
+      const section=path+id+'-section.mp4'
+      if(assets.length){
+        const video=await compose(job.cut.shots,async i=>{
+          const bytes=await files.read(path+assets[i]+'.mp4',64*1024*1024)
+          if(!bytes)throw Error('Missing clip')
+          return bytes
+        },signal,job.cut.direction)
+        await files.put(parts.length?section:result,video)
+      }
+      if(parts.length){
+        await save({joined:0})
+        await joinSections(sections(job),async i=>{
+          const bytes=await files.read(parts[i]?.path??section,96*1024*1024)
+          if(!bytes)throw Error('Missing section')
+          return bytes
+        },job.cut.direction,signal,file=>files.putVideo(result,file,signal),joined=>save({joined}))
+      }
+      await save({status:3,cost})
+    }catch{
+      await save({status:3,cost,error:'Render failed. Saved shots can be reused.'})
+    }
+  }
+  if(job.status!==3)return false
+  if(invoice&&invoice.status!==SETTLED){
+    if(invoice.status!==HELD)return false
+    const cost=Number((job.cost??0).toFixed(6))
+    if(cost){
+      const charge=await pay.settle(job.actionId,[{service:9,model:job.model,seconds:Math.round(cost/job.rate),usd:cost}],job.error?FAILED:SUCCEEDED)
+      if('status' in charge)throw Error('Settlement pending')
+    }else await pay.release(job.actionId)
+  }
+  await save({status:job.error?-1:1})
+  return !job.error
+}
+
+export function videoRunner(env:Record<string,string|undefined>){
+  const {DATABASE_URI:endpoint,DATABASE_KEY:key,DATABASE_ID:db,DATABASE_CONTAINER_ID_FOR_DATA:container,LLM_OPENROUTER_KEY:token}=env
+  const files=sourceStorage(env)
+  if(!endpoint||!key||!db||!container||!token||!files||
+    !/^https:\/\/[a-z0-9-]+-(dev|prod)\.documents\.azure\.com(?::443)?\/?$/.test(endpoint)||
+    !endpoint.includes(env.WRIGHTERY_PROFILE==='production'?'-prod.':'-dev.'))throw Error('Invalid video worker configuration')
+  const data=new CosmosClient({endpoint,key}).database(db).container(container)
+  return (org:string,member:string,id:string,signal:AbortSignal)=>runVideo(data,files,org,member,id,signal,
+    (model,shot,signal,direction)=>makeClip(token,model,shot,signal,fetch,direction))
+}

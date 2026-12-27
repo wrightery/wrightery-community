@@ -118,6 +118,7 @@ export type Extension = {
   applicationOrganization?: boolean
   /** The organization publishing this member’s application team, from a trusted directory grant. */
   teamSpace?: (solution: string) => string | undefined
+  videoTeam?: (solution: string) => { id: string; site: string } | undefined
   socialUnitUsd?: number
   credits?: (target: string) => ReturnType<typeof readCredits>
   profile?: (target: string, id: string) => ReturnType<typeof readProfile>

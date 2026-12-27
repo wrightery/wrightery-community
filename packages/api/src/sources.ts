@@ -87,8 +87,9 @@ async function statuses(db: Database, org: string, rows: Source[]) {
 }
 
 async function create(db: Database, actor: Scope, input: unknown): Promise<Source | Response> {
-  if (!objectWith(input,['kind','name','mimeType','sizeBytes','title','description','markdown','authorized','url','hostedFallback']) ||
+  if (!objectWith(input,['kind','name','mimeType','sizeBytes','title','description','markdown','authorized','url','hostedFallback','reuse']) ||
       input.authorized !== true) return badBody()
+  if ('reuse' in input && (input.kind !== 'video' || input.reuse !== 1)) return badBody()
   if ('hostedFallback' in input && (input.kind !== 'video' || input.hostedFallback !== 1 && input.hostedFallback !== -1)) return badBody()
   const { kind, name, sizeBytes, description, markdown = '', url } = input
   const now = new Date().toISOString()
@@ -100,6 +101,15 @@ async function create(db: Database, actor: Scope, input: unknown): Promise<Sourc
         input.title !== undefined && !validTitle(input.title)) return json({error:'invalid-video-url',
           message:'Enter a YouTube video, Instagram Reel or TikTok video link.'},400)
     if ('hostedFallback' in input && link.entityType === 'YouTube') return badBody()
+    if (input.reuse === 1) {
+      const {where,args} = scope(actor)
+      const {resources} = await db.data.items.query<Source>({
+        query: 'SELECT TOP 1 * FROM c WHERE '+where.join(' AND ')+
+          ' AND c.createdBy = @owner AND c.url = @url AND c.videoVersion = 1 AND c.videoReady = 1 AND c.status != -1',
+        parameters:[...args,{name:'@owner',value:actor.createdBy},{name:'@url',value:link.url}],
+      },{partitionKey:actor.organizationId}).fetchAll()
+      if(resources[0])return json({source:{...describe(resources[0]),status:state.ready}})
+    }
     const source: Omit<Source,'_etag'> = { ...common,...link,
       ...(input.hostedFallback === 1 || input.hostedFallback === -1 ? {hostedFallback:input.hostedFallback} : {}),
       title:typeof input.title === 'string' ? input.title.trim() : link.url,

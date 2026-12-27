@@ -70,6 +70,9 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return method === 'GET' ? json({ organizationId, userId }) : allowed('GET')
     }
+    const video = /^\/api\/v1\/works\/([^/]+)\/video(?:\/([^/]+))?$/.exec(path)
+    if (video) return principal.credential === 'user-key' && !params.size
+      ? principal.videos(request, video[1], video[2]) : missing()
     const secretRoute = /^\/api\/v1\/me\/secrets\/([a-z0-9-]+)$/.exec(path)
     if (secretRoute) {
       if (principal.credential !== 'user-key') return missing()

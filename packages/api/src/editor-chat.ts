@@ -28,10 +28,10 @@ const unavailable = () => json({ error: 'model-unavailable' }, 503)
 // These identities come from openOrganization and the authorized team lookup, never from the message body.
 type Account = { organizationId: string; userId: string }
 export type ModelCall = { payer: Account; executor: Account; solutionId?: string; credential: Credential
+  storyboard?: 1
   owner?: { entityName: string; id: string } }
 type Completion = { choices?: { message?: Reply; finish_reason?: string }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number } }
-const maxTokens = 2048
 const count = (n?: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : 0
 function tokens(model: string, usage: Completion['usage']) {
   const prompt = count(usage?.prompt_tokens)
@@ -48,6 +48,7 @@ function reply(body: Completion | null) {
 
 async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string): Promise<Response | Reply> {
   const { payer, executor, credential, solutionId, owner } = call
+  const maxTokens = call.storyboard === 1 ? 4096 : 2048
   if (credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
   const payload = { messages, stream: false, tools: actions.length ? actions.map(({ name, description, parameters }) =>
     ({ type: 'function', function: { name, description, parameters } })) : undefined }
@@ -120,12 +121,12 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
 
 // The hold, any refund, and the invoice all use the same authenticated payer.
 async function paidCompletion(pay: ReturnType<typeof credits>, id: string, owner: ModelCall['owner'], spec: Model,
-  request: object, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>) {
+  request: { max_tokens: number }, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>) {
   const input = spec.usdPerMillionInput, output = spec.usdPerMillionOutput
   if (input === undefined || output === undefined) return unavailable()
   const model = spec.id
   // Bound the prompt by its UTF-8 bytes plus message framing. Settle at the gateway's actual cost.
-  const estimate = (Buffer.byteLength(JSON.stringify(request)) * input + maxTokens * output) / 1e6
+  const estimate = (Buffer.byteLength(JSON.stringify(request)) * input + request.max_tokens * output) / 1e6
   const reserve = creditsFor(estimate)
   const held = await pay.hold(id, ACTION_CHAT, reserve, reserve, owner)
   if ('status' in held) return held.status === 402 ? json({ error: 'insufficient-credits' }, 402) : unavailable()

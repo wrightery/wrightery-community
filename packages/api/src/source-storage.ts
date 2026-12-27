@@ -16,7 +16,14 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   const socialQueue = env.SOCIAL_SEARCH_ENABLED === '1' ? queue ?? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
+  const renders = env.VIDEO_RENDER_ENABLED === '1' ? queue ?? new QueueClient(
+    `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   return {
+    ...(renders ? {render: async (jobId:string, organizationId:string, createdBy:string) => {
+      const task = {schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
+        createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}
+      await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
+    }} : {}),
     ...(socialQueue ? { social: (async (id: string, organizationId: string, createdBy: string) => {
       const task = { schemaVersion: 1, id: randomUUID(), entityName: 'TaskRequest', organizationId, createdBy,
         createdAt: new Date().toISOString(), type: 'http.social.topic', typeVersion: 1, input: { jobId: id } }
@@ -29,6 +36,10 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         createdBy:userId, type:'rag.video.dna', typeVersion:1, input:{ sourceId,userId,documentId,indexTaskId } }
       await queue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal:AbortSignal.timeout(8000) })
     } : undefined,
+    async putVideo(path:string, file:string, signal:AbortSignal) {
+      await blobs.getBlockBlobClient(path).uploadFile(file,{abortSignal:signal,conditions:{ifNoneMatch:'*'},
+        blobHTTPHeaders:{blobContentType:'video/mp4'}})
+    },
     async put(path: string, bytes: Buffer) {
       await blobs.getBlockBlobClient(path).uploadData(bytes, { conditions: { ifNoneMatch: '*' } })
     },

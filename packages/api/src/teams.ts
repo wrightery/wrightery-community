@@ -78,7 +78,7 @@ const stripped = (row: Row) => Object.fromEntries(Object.entries(row).filter(([n
 
 // Only the app owner's published team can authorize their key for another member. Recheck publication
 // and membership on every execution, even if the app already checked availability.
-export async function publishedTeamOwner(db: Database, org: string, solution: string | undefined, teamId: string, agentId: string) {
+export async function publishedTeamOwner(db: Database, org: string, solution: string | undefined, teamId: string, agentId: string, site?: string) {
   const { resource: tenant } = await db.data.item(org, org).read<RecordHeader>()
   if (!active(tenant, org, org) || tenant.entityName !== 'Organization' || !tenant.ownedBy ||
       !uuidPattern.test(tenant.ownedBy)) return
@@ -91,6 +91,7 @@ export async function publishedTeamOwner(db: Database, org: string, solution: st
       !Array.isArray(team.webSites) || (team.subscriptions !== undefined &&
         (!Array.isArray(team.subscriptions) || team.subscriptions.length))) return
   const sites = await settingList(db, org, 'setting-web-sites', 'WebSites', 'domains')
+  if (site && (team.webSites.length !== 1 || team.webSites[0] !== site)) return
   if (!team.webSites.some(site => sites.includes(site))) return
   const { resource: member } = await db.data.item(owner, org).read<RecordHeader>()
   if (active(member, org, owner) && isUser(member)) return owner
