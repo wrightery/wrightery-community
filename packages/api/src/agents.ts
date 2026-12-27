@@ -1,6 +1,6 @@
 import { avatarPath, avatarThumbPath, ownAvatar } from './public-storage.js'
 import { randomUUID } from 'node:crypto'
-import type { Credential } from './credentials.js'
+import type { ModelCall } from './editor-chat.js'
 import { BAD, code, fields, list, onOff, secret, text, type Check, type capabilities } from './capabilities.js'
 import { cacheRefreshAt, webSearchOptions, type contexts } from './contexts.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
@@ -54,18 +54,37 @@ function present(row: Record<string, unknown>) {
     ...(row.sandboxKeyEncrypted ? { hasSandboxKey: 1 } : {}) }
 }
 
+async function ownedAgent(db: Database, org: string, owner: string, solutionId: string | undefined, id: string) {
+  const { resource: row } = await db.data.item(id, org).read<Row>()
+  if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.ownedBy === owner &&
+      row.solutionId === solutionId && row.entityName === 'Member' && row.entityType === 'Agent' &&
+      row.agentVersion === 1 && !('garbageBinAt' in row)) return row
+}
+
+function answer(db: Database, req: Request, call: ModelCall, row: Row, instructions: string[],
+  actions: Parameters<typeof editorChat>[5] = []) {
+  return editorChat(db, req, { ...call, owner: { entityName: 'Agent', id: row.id } },
+    { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'), actions, row.defaultModel as string | undefined)
+}
+
+// Only the named published agent. No access to the owner's editor, other agents or private tools.
+export async function publishedAgentChat(db: Database, req: Request, call: ModelCall, id: string) {
+  const row = await ownedAgent(db, call.executor.organizationId, call.executor.userId, call.solutionId, id)
+  if (!row || row.status !== 1 || row.llmRouter || row.webSearch || row.sourceSearch || row.useDocuments ||
+      ['contextIds','instructionContextIds','capabilityIds','agentIds','memories','fileIds','sourceIds','enabledToolNames']
+        .some(key => Array.isArray(row[key]) && row[key].length)) return missing()
+  if (req.method === 'GET') return json({ available: 1 })
+  if (req.method !== 'POST') return allowed('GET, POST')
+  return answer(db, req, call, row, [String(row.instruction ?? '')])
+}
+
 export function agents(db: Database, org: string, owner: string, solutionId: string | undefined,
   contextsApi: ReturnType<typeof contexts>, capabilitiesApi: ReturnType<typeof capabilities>,
-  credential: Credential) {
+  call: ModelCall) {
   // Only an agent's owner reaches it here, so every agent answered is one the caller may change (owner, 2026-12-26).
   const shown = (row: Record<string, unknown>) => ({ ...present(row), editable: editable(row as { ownedBy?: unknown }, owner) })
   const get = async (id: string) => (await db.data.item(id, org).read<Row>()).resource
-  const own = async (id: string) => {
-    const row = await get(id)
-    if (row && row.id === id && row.organizationId === org && row.partitionKey === org && row.ownedBy === owner &&
-      row.solutionId === solutionId && row.entityName === 'Member' && row.entityType === 'Agent' &&
-      row.agentVersion === 1 && !('garbageBinAt' in row)) return row
-  }
+  const own = (id: string) => ownedAgent(db, org, owner, solutionId, id)
   async function references(row: Record<string, unknown>, validate: boolean) {
     const refs: Record<string, Reference[]> = { contexts: [], files: [], agents: [], capabilities: [], roles: [], sources: [] }
     const ids = (k: string) => (row[k] ?? []) as string[]
@@ -178,8 +197,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       const context = await contextsApi.lookup(id)
       if (context?.entityType === 'Text' && typeof context.content === 'string') instructions.push(context.content)
     }
-    return editorChat(db, req, credential, { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'),
-      actions, row.defaultModel as string | undefined)
+    return answer(db, req, call, row, instructions, actions)
   }
 
   // POST /api/v1/agents/{id}/avatar/upload-url `{ contentType: "image/jpeg" }` (moved from the platform's
@@ -201,7 +219,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
     const { method } = req
     const params = new URL(req.url).searchParams
     if (id === 'options' && !sub) return method === 'GET' ? contextsApi.options() : allowed('GET')
-    if (id === 'ai' && sub) return method === 'POST' ? editorDraft(db, req, credential, sub) : allowed('POST')
+    if (id === 'ai' && sub) return method === 'POST' ? editorDraft(db, req, call, sub) : allowed('POST')
     if (!id && method === 'GET') return listAgents(params)
     if (id && !uuidPattern.test(id)) return missing()
     const row = id ? await own(id) : undefined

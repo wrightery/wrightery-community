@@ -1,0 +1,152 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createApi, creditsFor, openOrganization } from '@wrightery/api'
+import { client, fixture } from '@wrightery/api/testing'
+
+const input = { messages: [{ role: 'user', content: 'Hello' }] }
+const answer = (cost?: number) => Response.json({ choices: [{ message: { content: 'Hello!' } }],
+  usage: { prompt_tokens: 16, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 8 }, cost } })
+const direct = 'https://api.openai.com/v1/chat/completions'
+const router = 'https://router.example/v1/chat/completions'
+
+async function setup(owner = true) {
+  const f = fixture()
+  const who = owner ? f.issue(f.ownerId) : f.members[0]
+  const api = createApi(openOrganization(f.organizationId, f.db))
+  const send = client(api, who.token)
+  const { agent } = await (await send('/v1/agents', 'POST', { name: 'Test', defaultModel: '@default:standard' })).json()
+  const path = '/v1/agents/' + agent.id + '/chat'
+  const account = () => f.rows.get(f.organizationId)!
+  const usage = () => [...f.rows.values()].filter(r => r.entityName === 'CreditUsage')
+  const calls: Request[] = []
+  f.db.gateway = { url: 'https://router.example/v1', key: 'gateway-only' }
+  const network = (handler: (request: Request) => Response | Promise<Response>) => {
+    f.db.fetch = async (url, init) => {
+      const request = new Request(url, init)
+      calls.push(request)
+      return handler(request)
+    }
+  }
+  return { f, who, api, send, agent, path, calls, network, account, usage }
+}
+
+for (const owner of [true, false]) test('zero balance permits direct GPT calls by ' + (owner ? 'a signed-in app owner' : 'a member'), async () => {
+  const { f, who, send, path, calls, network, usage, account } = await setup(owner)
+  f.saveOpenAIKey(who.userId, 'synthetic-personal')
+  network(() => answer(1))
+  const result = await send(path, 'POST', input)
+  assert.equal(result.status, 200)
+  assert.deepEqual(calls.map(c => c.url), [direct])
+  assert.equal(calls[0].headers.get('authorization'), 'Bearer synthetic-personal')
+  assert.equal(calls[0].redirect, 'error')
+  assert.match((await calls[0].json()).model, /^gpt-/)
+  assert.equal(account().creditReservations, undefined)
+  assert.equal(account().creditBalance, undefined)
+  assert.equal(usage().length, 1)
+  const [row] = usage()
+  assert.equal(row.actorUserId, who.userId)
+  assert.equal(row.credits, 0)
+  assert.deepEqual(row.breakdown, [{ model: 'openai/gpt-6.1-terra', gateway: 1, service: 1, calls: 1,
+    usd: 0, credits: 0, inputTokens: 8, cachedInputTokens: 8, outputTokens: 3 }])
+  assert.doesNotMatch(JSON.stringify(row) + await result.text(), /synthetic-personal/)
+})
+
+for (const status of [401, 429, 500]) test('app owner pays once on OpenAI refusal ' + status, async () => {
+  const { f, who, send, path, network, calls, account, usage } = await setup()
+  f.saveOpenAIKey(who.userId, 'synthetic-personal')
+  account().creditBalance = 1000
+  network(req => req.url === direct ? new Response(null, { status }) : answer(0.003))
+  assert.equal((await send(path, 'POST', { ...input, payer: f.members[1], organizationId: 'forged' })).status, 200)
+  assert.deepEqual(calls.map(c => c.url), [direct, router])
+  assert.equal(calls[1].headers.get('authorization'), 'Bearer gateway-only')
+  assert.doesNotMatch(await calls[1].text(), /synthetic-personal|forged/)
+  assert.equal(account().creditBalance, 1000 - creditsFor(0.003))
+  assert.equal(account().creditReservations, undefined)
+  assert.equal(usage().length, 1)
+  assert.equal(usage()[0].actorUserId, f.ownerId)
+  assert.equal((usage()[0].breakdown as { gateway: number }[])[0].gateway, 3)
+})
+
+test('a private agent cannot use another member’s key or spend their balance', async () => {
+  const { f, send, path, network, calls, account, usage } = await setup(false)
+  f.saveOpenAIKey(f.ownerId, 'other-person')
+  network(() => answer(0.002))
+  assert.equal((await send(path, 'POST', input)).status, 402)
+  assert.equal(calls.length, 0)
+  account().creditBalance = 1000
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.deepEqual(calls.map(c => c.url), [router])
+  assert.equal((usage()[0].breakdown as { gateway: number }[])[0].gateway, 2)
+})
+
+test('no replay after cancellation, truncated content, a tool call or a usage write failure', async () => {
+  for (const scenario of ['abort', 'length', 'tool', 'storage']) {
+    const { f, who, api, path, network, calls, account } = await setup()
+    f.saveOpenAIKey(who.userId, 'synthetic')
+    account().creditBalance = 1000
+    const controller = new AbortController()
+    network(() => {
+      if (scenario === 'abort') { controller.abort(); throw Error('cancelled') }
+      if (scenario === 'length') return Response.json({ choices: [{ finish_reason: 'length', message: { content: 'partial' } }] })
+      if (scenario === 'tool') return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'unknown' } }] } }] })
+      f.db.data.items.create = async () => { throw Error('offline') }
+      return answer()
+    })
+    const response = await api(new Request('http://localhost/api' + path, { method: 'POST', signal: controller.signal,
+      headers: { authorization: 'Bearer ' + who.token }, body: JSON.stringify(input) }))
+    assert.equal(response.status, 503, scenario)
+    assert.deepEqual(calls.map(c => c.url), [direct], scenario)
+    assert.equal(account().creditBalance, 1000)
+  }
+})
+
+test('a refused gateway releases the member hold and never retries a failed dispatch', async () => {
+  const { f, who, send, path, network, calls, account, usage } = await setup()
+  f.saveOpenAIKey(who.userId, 'personal')
+  account().creditBalance = 1000
+  network(req => req.url === direct ? new Response(null, { status: 429 }) : Response.json({ error: 'unavailable' }))
+  assert.equal((await send(path, 'POST', input)).status, 503)
+  assert.deepEqual(calls.map(c => c.url), [direct, router])
+  assert.equal(account().creditReservations, undefined)
+  assert.equal(account().creditBalance, 1000)
+  assert.equal(usage()[0].status, -1)
+  assert.equal(usage()[0].credits, 0)
+})
+
+test('an unsupported model never receives the personal key, and editor drafts use the same member routing', async () => {
+  const { f, who, send, path, network, calls, agent } = await setup()
+  f.saveOpenAIKey(who.userId, 'personal')
+  f.db.memberChatOrigin = 'https://meter.example'
+  network(() => answer())
+  assert.equal((await send('/v1/agents/' + agent.id, 'PUT', { defaultModel: 'openai/gpt-oss-120b' })).status, 200)
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.equal(calls[0].url, 'https://meter.example/api/v1/chat/completions')
+  assert.equal(calls[0].headers.get('authorization'), 'Bearer ' + who.token)
+  for (const editor of ['agents', 'contexts', 'capabilities']) {
+    assert.equal((await send('/v1/' + editor + '/ai/tagline', 'POST', { name: 'Editor' })).status, 200)
+  }
+  assert.deepEqual(calls.slice(1).map(req => req.url), [direct, direct, direct])
+})
+
+test('members sharing one organization pay for app-provided tokens while the signed-in key owner is exempt', async () => {
+  const { f, api, who, agent, network, calls, account, usage } = await setup()
+  const teamId = crypto.randomUUID()
+  const scope = { organizationId: f.organizationId, partitionKey: f.organizationId, ownedBy: f.ownerId }
+  f.rows.set(teamId, { ...scope, id: teamId, entityName: 'Team', members: [{ entityName: 'Agent', id: agent.id }],
+    visibility: 1, publishAudience: 1, webSites: ['example.org'] })
+  f.rows.set('setting-web-sites', { ...scope, id: 'setting-web-sites', entityName: 'Setting',
+    entityType: 'WebSites', value: { domains: ['example.org'] } })
+  const path = '/v1/teams/' + teamId + '/agents/' + agent.id + '/chat'
+  f.saveOpenAIKey(who.userId, 'app')
+  network(() => answer(0))
+  account().creditBalance = 1000
+  assert.equal((await client(api, who.token)(path, 'POST', input)).status, 200)
+  assert.equal(account().creditBalance, 1000)
+  assert.equal(usage()[0].credits, 0)
+  assert.equal((await client(api, f.members[0].token)(path, 'POST', input)).status, 200)
+  assert.equal(usage()[1].actorUserId, f.members[0].userId)
+  const charge = creditsFor((8 * 2 + 8 * 0.1 + 3 * 10) / 1e6)
+  assert.equal(usage()[1].credits, charge)
+  assert.equal(account().creditBalance, 1000 - charge)
+  assert.deepEqual(calls.map(req => req.url), [direct, direct])
+})

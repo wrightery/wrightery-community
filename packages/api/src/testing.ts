@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { seal } from './credentials.js'
 import { connect, type Database } from './store.js'
 
 // A small evaluator for the Cosmos SQL the API sends, enough for isolated tests: SELECT [TOP n] *, VALUE c.f,
@@ -120,7 +121,9 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
     return { fetchAll: async () => ({ resources: select(query, parameters, partition) }) }
   } }
   const db = { encryptionKey, data: { item, items }, settings: { item, items } } as unknown as Database
-  return { organizationId, ownerId, members, orgKey, rows, issue, db }
+  const saveOpenAIKey = (userId: string, value: string) => put('setting-user-openai-' + userId, 'Setting',
+    { entityType: 'UserOpenAI', ownedBy: userId, apiKeyEncrypted: seal(value, encryptionKey) })
+  return { organizationId, ownerId, members, orgKey, rows, issue, db, saveOpenAIKey }
 }
 
 type Member = { userId: string; token: string }

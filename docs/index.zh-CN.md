@@ -20,6 +20,7 @@ Wrightery 是面向团队的 AI Agent 平台。社区版是可以自行部署的
 | 查某个设置 | [配置](02-configuration.md) |
 | 接入你应用的登录 | [成员与访问](03-guides/01-members-and-access.md) |
 | 创建 Agent | [Agent 草稿](03-guides/02-agents.md) |
+| 核对一笔对话费用 | [和 Agent 对话，扣谁的积分？](03-guides/04-chat-credits.md) |
 | 部署到服务器 | [部署](03-guides/03-deployment.md) |
 | 调用 API | [API 参考](04-reference/01-api.md) |
 

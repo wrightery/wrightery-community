@@ -1,6 +1,7 @@
+import { missing } from './responses.js'
 import { editorArchives } from './editor-archives.js'
 import { editorMcp } from './editor-mcp.js'
-import { agents } from './agents.js'
+import { agents, publishedAgentChat } from './agents.js'
 import { socialTopic } from './social-topic.js'
 import { socialGroups } from './social-groups.js'
 import { sources } from './sources.js'
@@ -15,7 +16,7 @@ import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
 import { roles } from './roles.js'
-import { teams } from './teams.js'
+import { publishedTeamOwner, teams } from './teams.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
 import { activity } from './activity.js'
@@ -104,9 +105,11 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     // Only an application's own organization has common roles (API 10). Community's one organization is its own.
     const applicationOrganization = extension ? extension.applicationOrganization === true : true
     const credential: Credential = session ? 'session' : ticket ? 'live-ticket' : user ? 'user-key' : 'organization-key'
-    const contextsApi = contexts(db, organizationId, userId, solutionId, runsOrganization, credential)
-    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, runsOrganization, credential)
-    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, credential)
+    const payer = { organizationId, userId }
+    const call = { payer, executor: payer, solutionId, credential }
+    const contextsApi = contexts(db, organizationId, userId, solutionId, runsOrganization, call)
+    const capabilitiesApi = capabilities(db, organizationId, userId, solutionId, runsOrganization, call)
+    const agentsApi = agents(db, organizationId, userId, solutionId, contextsApi, capabilitiesApi, call)
     return { organizationId, userId, credential,
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
@@ -135,6 +138,15 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,
+      async teamAgentChat(request: Request, teamId: string, agentId: string) {
+        if (!user || !uuidPattern.test(teamId) || !uuidPattern.test(agentId)) return missing()
+        const org = extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId
+        if (!org) return missing()
+        const owner = await publishedTeamOwner(db, org, solutionId, teamId, agentId)
+        if (!owner) return missing()
+        const delegated = { ...call, executor: { organizationId: org, userId: owner } }
+        return publishedAgentChat(db, request, delegated, agentId)
+      },
       archives: editorArchives(db, organizationId, userId, solutionId, { Agent: agentsApi, Context: contextsApi, Capability: capabilitiesApi }),
       store: agentStore(db.data, organizationId, userId, solutionId) }
   }
