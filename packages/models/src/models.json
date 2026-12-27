@@ -1048,6 +1048,853 @@
         "video.generate"
       ],
       "usdPerSecond": 0.05
+    },
+    {
+      "id": "moonshotai/kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "maker": "MoonshotAI",
+      "summary": "Answers questions about documents, pictures and video clips at low cost.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.3,
+      "usdPerMillionCachedInput": 0.006,
+      "usdPerMillionOutput": 1.2
+    },
+    {
+      "id": "tencent/hy4.1-flash",
+      "name": "Hy4.1 flash",
+      "maker": "Tencent",
+      "summary": "Handles short questions and visual reasoning at low cost.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.035,
+      "usdPerMillionCachedInput": 0.0015,
+      "usdPerMillionOutput": 0.1405
+    },
+    {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Claude Opus 5.6",
+      "maker": "Anthropic",
+      "summary": "Works through complex reasoning, code changes and long writing projects.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "content.remove-ai-tone",
+        "web-search"
+      ],
+      "usdPerMillionInput": 4,
+      "usdPerMillionCachedInput": 0.2,
+      "usdPerMillionOutput": 20
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Claude Sonnet 5.6",
+      "maker": "Anthropic",
+      "summary": "Handles everyday writing, coding and repeated tasks that use tools.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "web-search"
+      ],
+      "usdPerMillionInput": 2,
+      "usdPerMillionCachedInput": 0.1,
+      "usdPerMillionOutput": 10
+    },
+    {
+      "id": "subquadratic/subq-savant-1.5",
+      "name": "SubQ Savant 1.5",
+      "maker": "Subquadratic",
+      "summary": "Compares details across long documents and images.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.05,
+      "usdPerMillionCachedInput": 0.005,
+      "usdPerMillionOutput": 0.25
+    },
+    {
+      "id": "prime-intellect/intellect-4",
+      "name": "INTELLECT-4",
+      "maker": "Prime Intellect",
+      "summary": "Works through text problems that involve reasoning and code.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.1,
+      "usdPerMillionCachedInput": 0.01,
+      "usdPerMillionOutput": 0.4
+    },
+    {
+      "id": "meta/muse-glimmer-1.5",
+      "name": "Muse Glimmer 1.5",
+      "maker": "Meta",
+      "summary": "Combines written instructions with images and video for analysis.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.3,
+      "usdPerMillionCachedInput": 0.04,
+      "usdPerMillionOutput": 1.2
+    },
+    {
+      "id": "google/gemini-helium",
+      "name": "Gemini Helium",
+      "maker": "Google",
+      "summary": "Answers questions across audio, video, images and documents.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call",
+        "web-search"
+      ],
+      "usdPerMillionInput": 1.5,
+      "usdPerMillionCachedInput": 0.075,
+      "usdPerMillionOutput": 7.5
+    },
+    {
+      "id": "mistralai/mistral-5-flash",
+      "name": "Mistral 5 Flash",
+      "maker": "Mistral",
+      "summary": "Handles quick drafting and questions about images.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.084,
+      "usdPerMillionCachedInput": 0.01,
+      "usdPerMillionOutput": 0.24
+    },
+    {
+      "id": "mistralai/mistral-5-nano",
+      "name": "Mistral 5 Nano",
+      "maker": "Mistral",
+      "summary": "Handles small, repeated text and image tasks at low cost.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.042,
+      "usdPerMillionCachedInput": 0.005,
+      "usdPerMillionOutput": 0.12
+    },
+    {
+      "id": "nex-agi/nex-ic",
+      "name": "Nex-IC",
+      "maker": "Nex AGI",
+      "summary": "Uses visual context and tools to complete multi-step tasks.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.6,
+      "usdPerMillionCachedInput": 0.012,
+      "usdPerMillionOutput": 2.4
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "maker": "DeepSeek",
+      "summary": "Handles coding and visual reasoning at low cost.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.02,
+      "usdPerMillionCachedInput": 0.018,
+      "usdPerMillionOutput": 0.1
+    },
+    {
+      "id": "meta/muse-ember-1.1",
+      "name": "Muse Ember 1.1",
+      "maker": "Meta",
+      "summary": "Processes short tasks involving documents, audio or video.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call",
+        "fast",
+        "title.generate",
+        "memory"
+      ],
+      "usdPerMillionInput": 0.07,
+      "usdPerMillionCachedInput": 0.002,
+      "usdPerMillionOutput": 0.35
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen4 35B A3B",
+      "maker": "Qwen",
+      "summary": "Answers questions about text, images and video at low cost.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.02,
+      "usdPerMillionOutput": 0.15
+    },
+    {
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax M4",
+      "maker": "MiniMax",
+      "summary": "Reasons across text, images and video and can call tools.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 0.8,
+      "usdPerMillionCachedInput": 0.05,
+      "usdPerMillionOutput": 3.1
+    },
+    {
+      "id": "z-ai/glm-5.4",
+      "name": "GLM 5.4",
+      "maker": "Z.ai",
+      "summary": "Combines visual reasoning with writing and tool use.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "vision",
+        "video.analyze",
+        "tool-call"
+      ],
+      "usdPerMillionInput": 1.4,
+      "usdPerMillionCachedInput": 0.26,
+      "usdPerMillionOutput": 4.4
+    },
+    {
+      "id": "amazon/ergo-1.0",
+      "name": "Ergo 1.0",
+      "maker": "Amazon",
+      "summary": "Works through multi-step text tasks that use tools.",
+      "does": [
+        "artifact.generate",
+        "artifact.input",
+        "chat",
+        "content.assistant",
+        "content.generate",
+        "content.translate",
+        "tool-call",
+        "web-search"
+      ],
+      "usdPerMillionInput": 1,
+      "usdPerMillionCachedInput": 0.03,
+      "usdPerMillionOutput": 3
+    },
+    {
+      "id": "typesafe/jev-1.16",
+      "name": "Jev 1.16",
+      "maker": "TypeSafe",
+      "summary": "Scores several choices about the same input in parallel.",
+      "does": [
+        "model.route",
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.021,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "nvidia/nemotron-3.5-decision-8b",
+      "name": "Nemotron 3.5 Decision 8B",
+      "maker": "NVIDIA",
+      "summary": "Chooses from a supplied set of answers for classification and routing.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.042,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "google/gemini-decision-2",
+      "name": "Gemini Decision 2",
+      "maker": "Google",
+      "summary": "Chooses from a supplied set of answers for classification and routing.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.1,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "liquid/d1.3",
+      "name": "d1.3",
+      "maker": "LiquidAI",
+      "summary": "Chooses from a supplied set of answers for classification and routing.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.02,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "cloudflare/clef-2",
+      "name": "Clef 2",
+      "maker": "Cloudflare",
+      "summary": "Chooses from a supplied set of answers for classification and routing.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.24,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "subquadratic/subq-snap-1.3",
+      "name": "SubQ Snap 1.3",
+      "maker": "Subquadratic",
+      "summary": "Selects an answer from a long source document.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.02,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "celeris/celeris-1.1-decision",
+      "name": "Celeris 1.1 Decision",
+      "maker": "Celeris",
+      "summary": "Scores text and answers yes-or-no or multiple-choice questions.",
+      "does": [
+        "decision.choose"
+      ],
+      "usdPerMillionInput": 0.004,
+      "usdPerMillionOutput": 0
+    },
+    {
+      "id": "meta/muse-image-2",
+      "name": "Muse Image 2",
+      "maker": "Meta",
+      "summary": "Creates images from prompts and edits them using reference pictures.",
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.01
+    },
+    {
+      "id": "sourceful/riverflow-v2.7-pro",
+      "name": "Riverflow V2.7 Pro",
+      "maker": "Sourceful",
+      "summary": "Plans a composition before creating or editing an image. The price shown is for 1024px.",
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.13
+    },
+    {
+      "id": "recraft/recraft-v2",
+      "name": "Recraft V2",
+      "maker": "Recraft",
+      "summary": "Creates raster illustrations from text in a range of aspect ratios.",
+      "does": [
+        "image.generate"
+      ],
+      "usdPerImage": 0.022
+    },
+    {
+      "id": "resembleai/chatterbox-multilingual",
+      "name": "Chatterbox Multilingual",
+      "maker": "Resemble AI",
+      "summary": "Reads scripts aloud in multiple languages.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.001
+    },
+    {
+      "id": "resembleai/chatterbox-turbo",
+      "name": "Chatterbox Turbo",
+      "maker": "Resemble AI",
+      "summary": "Produces English narration and quick spoken replies.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.001
+    },
+    {
+      "id": "inworld/inworld-tts-2-flash",
+      "name": "TTS-2 Flash",
+      "maker": "Inworld",
+      "summary": "Generates quick spoken responses for voice conversations.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.015
+    },
+    {
+      "id": "inworld/inworld-tts-2",
+      "name": "TTS-2",
+      "maker": "Inworld",
+      "summary": "Uses natural language directions to guide the delivery of a script.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.02
+    },
+    {
+      "id": "mistralai/voxtral-mini-tts-3-1",
+      "name": "Voxtral Mini TTS 3.1",
+      "maker": "Mistral",
+      "summary": "Turns written passages into spoken narration.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.013
+    },
+    {
+      "id": "stepfun/stepaudio-3-tts",
+      "name": "StepAudio 3 TTS",
+      "maker": "StepFun",
+      "summary": "Reads short passages aloud in multiple languages.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.014
+    },
+    {
+      "id": "assemblyai/assemblyai-tts-1-1",
+      "name": "TTS 1.1",
+      "maker": "AssemblyAI",
+      "summary": "Produces spoken responses and narration from text.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.015
+    },
+    {
+      "id": "qwen/qwen-audio-3.1-tts-plus",
+      "name": "Qwen-Audio-3.1-TTS Plus",
+      "maker": "Qwen",
+      "summary": "Generates expressive speech from a written script.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerThousandCharacters": 0.03
+    },
+    {
+      "id": "bytedance-seed/seed-audio-1-5",
+      "name": "Seed Audio 1.5",
+      "maker": "ByteDance Seed",
+      "summary": "Creates timed speech and sound effects from a description.",
+      "does": [
+        "audio.speak"
+      ],
+      "usdPerMinute": 0.15
+    },
+    {
+      "id": "bytedance/seedance-2.6-flash",
+      "name": "Seedance 2.6 Flash",
+      "maker": "ByteDance",
+      "summary": "Quick drafts with optional synchronized sound.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.10152
+    },
+    {
+      "id": "bytedance/seedance-2.6",
+      "name": "Seedance 2.6",
+      "maker": "ByteDance",
+      "summary": "Makes clips up to 30 seconds long with optional sound and up to 4K output.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.25272
+    },
+    {
+      "id": "bytedance/seedance-2.5-flash",
+      "name": "Seedance 2.5 Flash",
+      "maker": "ByteDance",
+      "summary": "Creates quick previews of scenes before a longer render.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1512
+    },
+    {
+      "id": "bytedance/seedance-2.5",
+      "name": "Seedance 2.5",
+      "maker": "ByteDance",
+      "summary": "Creates scenes for longer stories from written directions.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.23112
+    },
+    {
+      "id": "bytedance/seedance-2.0-mini",
+      "name": "Seedance 2.0 Mini",
+      "maker": "ByteDance",
+      "summary": "Makes low-cost drafts from text or a starting image.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.0756
+    },
+    {
+      "id": "tbc/mischief-2",
+      "name": "mischief 2",
+      "maker": "TBC",
+      "summary": "Creates short clips at low cost.",
+      "points": [
+        "Estimated price for 768p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.02
+    },
+    {
+      "id": "meta/muse-video-2",
+      "name": "Muse Video 2",
+      "maker": "Meta",
+      "summary": "Generates footage with synchronized audio.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.08
+    },
+    {
+      "id": "black-forest-labs/flux-3-1-video",
+      "name": "FLUX 3.1 Video",
+      "maker": "Black Forest Labs",
+      "summary": "Creates clips from text or a starting image at several quality levels.",
+      "points": [
+        "Estimated price for 720p, low quality setting from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "black-forest-labs/flux-3-video",
+      "name": "FLUX 3 Video",
+      "maker": "Black Forest Labs",
+      "summary": "Turns a written scene or still image into a moving shot.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.15
+    },
+    {
+      "id": "alibaba/happywan-prime",
+      "name": "HappyWan Prime",
+      "maker": "Alibaba",
+      "summary": "Renders scenes faster than HappyWan and supports up to 4K.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.14
+    },
+    {
+      "id": "alibaba/happywan",
+      "name": "HappyWan",
+      "maker": "Alibaba",
+      "summary": "Creates scenes from text, still images or reference footage.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "alibaba/wan-3.0-prime",
+      "name": "Wan 3.0 Prime",
+      "maker": "Alibaba",
+      "summary": "Speeds up scene generation for repeated takes.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.14
+    },
+    {
+      "id": "alibaba/wan-3.0",
+      "name": "Wan 3.0",
+      "maker": "Alibaba",
+      "summary": "Creates scenes from a prompt or a reference image.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.1
+    },
+    {
+      "id": "google/gemini-omni-1.2-flash",
+      "name": "Gemini Omni 1.2 Flash",
+      "maker": "Google",
+      "summary": "Generates clips with audio and edits existing footage.",
+      "points": [
+        "Estimated price for 720p with audio from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.069504
+    },
+    {
+      "id": "google/gemini-omni-1.1-flash",
+      "name": "Gemini Omni 1.1 Flash",
+      "maker": "Google",
+      "summary": "Makes videos with sound from written directions.",
+      "points": [
+        "Estimated price for 720p with audio from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.069504
+    },
+    {
+      "id": "x-ai/grok-imagine-video-1.5-lite",
+      "name": "Grok Imagine Video 1.5 Lite",
+      "maker": "SpaceXSI",
+      "summary": "Makes lower-cost previews of Grok Imagine scenes.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.03
+    },
+    {
+      "id": "x-ai/grok-imagine-video-1.5",
+      "name": "Grok Imagine Video 1.5",
+      "maker": "SpaceXSI",
+      "summary": "Turns prompts or pictures into clips up to 1080p.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.14
+    },
+    {
+      "id": "heygen/heygen-video-1",
+      "name": "HeyGen Video",
+      "maker": "HeyGen",
+      "summary": "Creates short clips from a written scene.",
+      "points": [
+        "Estimated price for 768p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.035
+    },
+    {
+      "id": "minimax/hailuo-3-max",
+      "name": "H3 Max",
+      "maker": "MiniMax",
+      "summary": "Produces short clips at 480p or 768p.",
+      "points": [
+        "Estimated price for 768p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.08
+    },
+    {
+      "id": "minimax/hailuo-3",
+      "name": "H3",
+      "maker": "MiniMax",
+      "summary": "Produces 2K footage with optional reference images.",
+      "points": [
+        "Estimated price for 2K from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.13
+    },
+    {
+      "id": "runway/gen-4.5",
+      "name": "Gen-4.5",
+      "maker": "Runway",
+      "summary": "Creates a moving shot from a description or a starting frame.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.12
+    },
+    {
+      "id": "alibaba/happyhorse-1.1",
+      "name": "HappyHorse 1.1",
+      "maker": "Alibaba",
+      "summary": "Makes short scenes at 720p or 1080p.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.0988
+    },
+    {
+      "id": "alibaba/happyhorse-1.0",
+      "name": "HappyHorse 1.0",
+      "maker": "Alibaba",
+      "summary": "Turns written scene descriptions into short clips.",
+      "points": [
+        "Estimated price for 720p from text alone."
+      ],
+      "does": [
+        "video.generate"
+      ],
+      "usdPerSecond": 0.0988
     }
   ]
 }
