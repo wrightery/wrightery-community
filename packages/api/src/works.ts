@@ -80,7 +80,7 @@ type Draft = Row & BookOutline & {
   webSites?: string[]; ownedBy: string; translationModel?: string
   partitionKey: string; organizationId: string; createdBy: string; entityName: string; _etag: string
   sourceIds?: string[]; draftVersion: number; solutionId?: string; writerId?: string; markdown?: string; citations?: unknown
-  memory?: { id: string; brief: Slot[]; notes: never[] }
+  renderId?: string; memory?: { id: string; brief: Slot[]; notes: never[] }
 }
 
 function inputOf(value: unknown) {
@@ -200,7 +200,7 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
         query: "SELECT TOP 1 VALUE c.id FROM c WHERE c.organizationId = @org AND c.ownerId = @id AND c.entityName != 'MemberChat'",
         parameters: [{ name: '@org', value: org }, { name: '@id', value: id }],
       }, { partitionKey: org }).fetchAll()
-      if (resources.length || row.outline?.length || row.coverImageLight || row.coverImageDark) return json({ error: 'cleanup-required' },409)
+      if ((row.entityType === 'Video' && row.renderId) || resources.length || row.outline?.length || row.coverImageLight || row.coverImageDark) return json({ error: 'cleanup-required' },409)
       await item.delete(condition(row))
       return empty()
     }

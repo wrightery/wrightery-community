@@ -15,6 +15,7 @@ import { agentStore, type Database } from './store.js'
 import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
+import { videos } from './videos.js'
 import { roles } from './roles.js'
 import { publishedTeamOwner, teams } from './teams.js'
 import { contexts } from './contexts.js'
@@ -113,6 +114,15 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     return { organizationId, userId, credential,
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
+      videos: videos(db, organizationId, userId, solutionId, async (request, agentId) => {
+        const crew = extension ? solutionId && extension.videoTeam?.(solutionId)
+          : { id: process.env.VIDEO_TEAM_ID, site: process.env.VIDEO_TEAM_SITE }
+        const org = extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId
+        if (!user || !org || !crew || !crew.site || !crew.id || !uuidPattern.test(crew.id) || !uuidPattern.test(agentId)) return missing()
+        const owner = await publishedTeamOwner(db, org, solutionId, crew.id, agentId, crew.site)
+        if (!owner) return missing()
+        return publishedAgentChat(db, request, { ...call, storyboard: 1, executor: { organizationId: org, userId: owner } }, agentId)
+      }),
       searches: ideaSearches(db, organizationId, userId),
       socialTopic: socialTopic(db, organizationId, userId, solutionId, extension?.socialUnitUsd),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
