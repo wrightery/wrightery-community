@@ -1,4 +1,4 @@
-import { chatInvitations } from './chat-invitations.js'
+import type { SocialStore } from './chat-invitations.js'
 import { uuidPattern } from './credentials.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import type { Database } from './store.js'
@@ -14,7 +14,8 @@ type Chat = Key & About & {
 type Appearance = { mode: number; background: number }
 type Choices = { defaultTeam?: string[]; defaultFriends?: string[]; navMode?: number; chatSide?: number; appearance?: Appearance }
 const BACKGROUNDS = 23
-type Preferences = Key & { settings: Choices }
+// `opened`: the conversation shared with them that they opened last (a friend's, so it has no `openedAt` of theirs).
+type Preferences = Key & { settings: Choices; opened?: { chatId: string; at: string } }
 const validMember = (s: unknown): s is string => typeof s === 'string' && /^[\w-]{1,80}$/.test(s)
 
 function about(name: unknown, id: unknown): About | undefined {
@@ -62,8 +63,9 @@ function settingsChange(current: Choices, input: unknown) {
   return result
 }
 
-// The caller supplies a verified application and current membership, never a namespace from the URL.
-export function conversations(db: Database, org: string, userId: string, solutionId: string) {
+// The caller supplies a verified application and current membership, never a namespace from the URL. `social`: the
+// application's invitations (chat-invitations.ts), for a friend's save and a shared chat they open; none, neither.
+export function conversations(db: Database, org: string, userId: string, solutionId: string, social?: SocialStore) {
   const base = { partitionKey: org, organizationId: org, userId, solutionId }
   const matches = (row: Key, id: string, type: string) => row.id === id && row.entityName === type &&
     row.partitionKey === org && row.organizationId === org && row.userId === userId &&
@@ -98,10 +100,32 @@ export function conversations(db: Database, org: string, userId: string, solutio
     if (generic) for (const row of rows) {
       if ((row.openedAt ?? row.updatedAt) > (latest.openedAt ?? latest.updatedAt)) latest = row
     }
+    // A shared conversation opened after their own latest is the one to open; the application reads it from its owner.
+    const opened = generic ? (await preferencesRow())?.opened : undefined
+    const shared = opened && (!latest || opened.at > (latest.openedAt ?? latest.updatedAt)) ? opened.chatId : undefined
     const detail = params.get('latest') === 'true'
-    const full = detail && latest ? await read(latest.chatId) : undefined
-    return json({ chats: rows.map(summary), latestChatId: latest?.chatId ?? null,
+    const full = detail && latest && !shared ? await read(latest.chatId) : undefined
+    return json({ chats: rows.map(summary), latestChatId: shared ?? latest?.chatId ?? null,
       ...(detail ? { latest: full ? project(full) : null } : {}) })
+  }
+  async function preferencesRow() {
+    const id = identity('settings-' + userId)
+    const { resource: row } = await db.data.item(id,org).read<Preferences>()
+    return row && matches(row,id,'MemberChatSettings') ? row : undefined
+  }
+  /** Remembers a conversation shared with them as the one they opened last, in their settings record. */
+  async function rememberShared(chatId: string) {
+    const id = identity('settings-' + userId)
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const row = await preferencesRow()
+      const opened = { chatId, at: new Date().toISOString() }
+      try {
+        if (row) await db.data.item(id,org).replace({ ...row, opened },condition(row))
+        else await db.data.items.create({ ...base, id, entityName: 'MemberChatSettings', settings: {}, opened })
+        return
+      } catch (error) { if (![409,412].includes((error as { code?: number }).code ?? 0)) throw error }
+    }
+    throw Error('Chat settings kept changing')
   }
   async function preferences(request: Request) {
     const id = identity('settings-' + userId)
@@ -117,16 +141,46 @@ export function conversations(db: Database, org: string, userId: string, solutio
     else await db.data.items.create(doc)
     return json({ settings })
   }
+  /**
+   * A friend's save of the owner's conversation (this member's): `friendId` must have joined it through one of its
+   * invitations. Never creates one; `ifUpdatedAt` (the chat's `updatedAt` as the application read it) answers 409
+   * `changed` when someone saved it since. Their title, messages and team are written; it stays where it was in the
+   * owner's list.
+   */
+  async function saveShared(req: Request, chatId: string) {
+    if (!uuidPattern.test(chatId) || !social) return missing()
+    const body = await req.json().catch(() => null)
+    if (!objectWith(body,['title','titleSource','messages','participants','ifUpdatedAt','friendId','ownerEntityName','ownerId']) ||
+        typeof body.title !== 'string' || !body.title.trim() || typeof body.friendId !== 'string' ||
+        !uuidPattern.test(body.friendId) || !Array.isArray(body.messages) || body.messages.length > 1000 ||
+        body.messages.some((m: unknown) => !m || typeof m !== 'object' || Array.isArray(m)) ||
+        (body.ifUpdatedAt !== undefined && typeof body.ifUpdatedAt !== 'string')) return badBody()
+    const friendId = body.friendId.toLowerCase()
+    const invited = (await social.sharedWith(friendId)).some(invite => invite.chatId === chatId && invite.inviterUserId === userId)
+    if (!invited) return missing()
+    const id = identity(chatId)
+    const item = db.data.item(id,org)
+    const { resource: row } = await item.read<Chat>()
+    if (!row || !owned(row,chatId)) return missing()
+    if (body.ifUpdatedAt !== undefined && body.ifUpdatedAt !== row.updatedAt) return json({ error: 'changed' },409)
+    const messages = body.messages.filter((m: Record<string, unknown>) => !m.system).slice(-400)
+    if (Buffer.byteLength(JSON.stringify(messages)) > 1500000) return json({ error: 'too-big' },413)
+    const participants = Array.isArray(body.participants) ? [...new Set(body.participants.filter(validMember))].slice(0,20) : row.participants
+    const next = { ...row, title: body.title.trim().slice(0,120), messages, participants, updatedAt: new Date().toISOString(),
+      titleSource: body.titleSource === 'manual' ? 1 : body.titleSource === 'auto' ? 2 : 0 }
+    try {
+      const { resource } = await item.replace(next,condition(row))
+      return json({ chat: project(resource as unknown as Chat) })
+    } catch (error) {
+      if ((error as { code?: number }).code === 412) return json({ error: 'changed' },409)
+      throw error
+    }
+  }
   return async (req: Request, route: string, chatId?: string) => {
     const params = new URL(req.url).searchParams
     const { method } = req
-    if (params.has('shared')) return missing()
-    if (route === 'shared-chats' || route === 'invitations') {
-      if (method !== 'GET') return allowed('GET')
-      if (params.size) return invalid()
-      if (route === 'invitations' && (!chatId || !await read(chatId))) return missing()
-      return json(await chatInvitations(db,org,solutionId,userId,chatId))
-    }
+    if (params.has('shared')) return params.get('shared') === 'true' && params.size === 1 && method === 'PUT' && chatId
+      ? saveShared(req,chatId) : missing()
     if (route === 'chat-settings') return chatId ? missing() : preferences(req)
     if (!chatId) return method === 'GET' ? list(params) : allowed('GET')
     if (chatId === 'latest') {
@@ -134,8 +188,13 @@ export function conversations(db: Database, org: string, userId: string, solutio
       const body = await req.json().catch(() => null)
       if (typeof body?.chatId !== 'string' || !uuidPattern.test(body.chatId)) return badBody()
       const row = await read(body.chatId)
-      if (!row) return missing()
-      await remember(row)
+      if (row) {
+        await remember(row)
+        return empty()
+      }
+      // A conversation shared with them: remembered on their side, never on its owner's record.
+      if (!social || !(await social.sharedWith(userId)).some(invite => invite.chatId === body.chatId)) return missing()
+      await rememberShared(body.chatId)
       return empty()
     }
     if (!uuidPattern.test(chatId)) return missing()
