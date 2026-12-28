@@ -15,6 +15,9 @@ export const ROOTS = ['platform', 'standard', 'fast']
 // Text use cases can follow a root (`@default:<root>`). The roots follow nothing, so a cycle cannot exist.
 const TEXT = new Set(['improve', 'translation', 'removeAiTone', 'content', 'title', 'chat', 'artifactGenerate',
   'artifactRunInput', 'vision', 'memory', 'webSearch', 'toolCall'])
+// The default roles accepted by text generation endpoints, including the three model roots.
+export const textRoles = new Map(useCases.filter(use => TEXT.has(use.key) || ROOTS.includes(use.key))
+  .map(use => [use.role ?? use.key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), use]))
 const PICTURES = ['imagePlace', 'imagePeople', 'imageReference']
 const follow = (root: string): ModelOption => ({ model: '@default:' + root, name: 'Same as ' + root[0].toUpperCase() + root.slice(1),
   maker: 'Wrightery', summary: `Uses whatever model the ${root[0].toUpperCase() + root.slice(1)} setting uses.` })

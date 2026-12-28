@@ -159,6 +159,11 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return principal.memberSettings(request)
     }
+    if (path === '/api/v1/improvements') {
+      if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
+      if (params.size) return invalid()
+      return method === 'POST' ? principal.improve(request) : allowed('POST')
+    }
     if (path === '/api/v1/me/native-search') {
       if (principal.credential !== 'user-key' || params.size) return missing()
       return method === 'POST' ? principal.nativeSearch(request) : allowed('POST')
