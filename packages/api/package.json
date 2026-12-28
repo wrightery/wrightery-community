@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.32.0",
+  "version": "0.38.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -32,6 +32,7 @@
   },
   "files": [
     "dist",
+    "recognize.py",
     "dev.mjs",
     "next-config.mjs"
   ],
@@ -51,7 +52,7 @@
     "ws": "8.23.4"
   },
   "peerDependencies": {
-    "@wrightery/models": "0.4.0"
+    "@wrightery/models": "0.5.0"
   },
   "devDependencies": {
     "@types/sanitize-html": "2.16.1",

@@ -16,10 +16,28 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   const socialQueue = env.SOCIAL_SEARCH_ENABLED === '1' ? queue ?? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
-  const renders = env.VIDEO_RENDER_ENABLED === '1' ? queue ?? new QueueClient(
+  const renders = env.VIDEO_RENDER_ENABLED === '1' || env.VIDEO_RECORDING_ENABLED === '1' ? queue ?? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   return {
-    ...(renders ? {render: async (jobId:string, organizationId:string, createdBy:string) => {
+    ...(renders && env.VIDEO_RECORDING_ENABLED === '1' ? {recordings:{
+      async queue(jobId:string,organizationId:string,createdBy:string){
+        const task={schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
+          createdAt:new Date().toISOString(),type:'http.video.recording',typeVersion:1,input:{jobId}}
+        await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
+      },
+      async createUrl(path:string){
+        return blobs.getBlockBlobClient(path).generateSasUrl({permissions:BlobSASPermissions.parse('c'),
+          expiresOn:new Date(Date.now()+900000)})
+      },
+      async size(path:string){
+        try{return (await blobs.getBlobClient(path).getProperties()).contentLength}
+        catch(e){if((e as {statusCode:number}).statusCode!==404)throw e}
+      },
+      async download(path:string,file:string,length:number,signal:AbortSignal){
+        await blobs.getBlobClient(path).downloadToFile(file,0,length,{abortSignal:signal})
+      }
+    }}:{}),
+    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string) => {
       const task = {schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
         createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})

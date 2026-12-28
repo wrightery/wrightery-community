@@ -48,6 +48,8 @@ API 位于你服务器的 `/api` 下，请求和响应都是 JSON。密钥用 `A
 | `GET /api/v1/roles/options` | 成员或组织密钥 | `canSetCommon`：你可以把角色设为通用角色（组织的每个智能体都担任它）时为 `1`，否则为 `-1`。只有应用自己组织的所有者和管理员可以，也只有他们能修改或停用通用角色（403 `common-not-allowed`） |
 | `GET`、`POST /api/v1/teams` | 成员或组织密钥 | 你的团队，即你一起交谈的一组智能体，按最近修改排序，每页 50 条（`limit`、`after`、`q`、`ids`）。组织所有者和管理员能看到所有团队。成员必须是你在成员列表里能看到的智能体：400 `invalid-reference` |
 | `GET`、`PUT`、`DELETE /api/v1/teams/{id}` | 读取：团队所有者、组织所有者和管理员。修改：只有团队所有者 | 单个团队：`name`、`description`、`maxResponders`（1 到 10，默认 3）、`minMatch`（0 到 100 的百分比，默认 80）、`members`（最多 50 个智能体，`{ "entityName": "Agent", "id" }`）、`webSites` 和 `subscriptions`（只保留组织列出的）。保存从不改变发布状态。别人的团队返回 404 |
+| `GET /api/v1/teams/{id}/chat` | 成员密钥或本组织密钥 | 可对话的成员名单，不含指令和凭据。 |
+| `POST /api/v1/teams/{id}/chat` | 成员密钥 | 发送以用户提问结尾的 `messages`。可用 `memberIds` 限定候选人，加 `answerAll: true` 逐一点名。响应为逐行 JSON，以 `done` 结束。`costs: true` 显示选人、回答、检索和摘要费用。 |
 | `GET /api/v1/teams/{id}/members` | 团队所有者、组织所有者和管理员 | 团队里有谁，按团队的顺序：每个智能体的 `id`、`name`、`status`，以及设置了的 `specialty`、`tagline` 和 `avatar` |
 | `POST`、`DELETE /api/v1/teams/{id}/publish` | 只有团队所有者 | 把团队发布到互联网（`visibility` 和 `publishAudience` 为 `1`，并记下 `publishedAt`），或撤下（`visibility` 为 `-1`）。只有本安装允许对外发布的组织才能发布：否则 403 `internet-not-allowed` |
 | `GET /api/v1/teams/options` | 成员或组织密钥 | 团队表单需要的内容：`maxMembers`、`maxResponders`、组织的 `webSites` 和 `subscriptions`，以及 `canPublish`（`1` 或 `-1`） |

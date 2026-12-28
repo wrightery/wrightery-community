@@ -227,9 +227,10 @@
       "key": "webSearch",
       "title": "Web search",
       "label": "Web search model or service",
-      "help": "Searching the web, with a model or a search service.",
+      "help": "Your OpenAI key is used first for web searches. Without one, your choice here overrides the organization’s search setting. Managed searches use credits for the search and the model that reads its results.",
       "needs": "web-search",
-      "default": "openai/gpt-6.1-terra"
+      "personal": 1,
+      "default": "perplexity"
     },
     {
       "key": "toolCall",
@@ -398,6 +399,7 @@
     {
       "id": "anthropic/claude-sonnet-5.5",
       "name": "Claude Sonnet 5.5",
+      "usdPerCall": 0.01,
       "maker": "Anthropic",
       "summary": "Anthropic's model for well-scoped everyday work.",
       "points": [
@@ -777,17 +779,31 @@
       "usdPerCall": 0.0035
     },
     {
-      "id": "exa",
-      "name": "Exa",
-      "maker": "Exa",
-      "summary": "Exa is a search engine built for AI agents: one call returns the results and each page's text from its own index, cut to the size the model can use, with publication dates.",
+      "id": "perplexity",
+      "name": "Perplexity Search",
+      "maker": "Perplexity",
+      "summary": "Find ranked web results through OpenRouter and cite the pages that support your answer.",
       "points": [
-        "Plus $0.001 for each page it returns."
+        "No separate Perplexity key is required.",
+        "Model tokens are charged separately."
       ],
       "does": [
         "web-search"
       ],
       "usdPerCall": 0.005
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "maker": "Exa",
+      "summary": "Exa is a search engine built for AI agents: one call returns the results and each page's text from its own index, cut to the size the model can use, with publication dates.",
+      "points": [
+        "Auto search includes up to 10 results. Model tokens are charged separately."
+      ],
+      "does": [
+        "web-search"
+      ],
+      "usdPerCall": 0.007
     },
     {
       "id": "elevenlabs/scribe-v3",

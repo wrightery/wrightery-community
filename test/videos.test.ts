@@ -93,6 +93,23 @@ test('one render and debit, no second charge for a trim or caption, only changed
  assert.equal(count(),2)
  assert.ok(Number(balanceOf(f))<after)
 })
+test('one invoice counts only generated clips, including on settlement replay',async()=>{
+ const {alice,f,path,queue,render,run,count}=setup()
+ await alice(path,'PUT',{...start,shots:[shot,{...shot,id:'two',visual:'A boat'},{...shot,id:'copy'}]})
+ assert.equal((await render()).status,202)
+ assert.equal(await run(0),true)
+ assert.equal(await run(0),true)
+ assert.equal(count(),2)
+ const job=f.rows.get(queue[0])!
+ const rows=[...f.rows.values()].filter(row=>row.entityName==='CreditUsage' && row.ownerId===queue[0])
+ assert.equal(rows.length,1)
+ const bill=rows[0]
+ assert.equal(bill.actorUserId,f.members[0].userId)
+ assert.equal(bill.organizationId,f.organizationId)
+ assert.deepEqual(bill.breakdown,[{service:9,model:job.model,gateway:2,calls:2,
+   seconds:2*Number(job.clipSeconds),usd:bill.usd,credits:bill.credits}])
+ assert.equal(Number(balanceOf(f)),100000-Number(bill.credits))
+})
 function balanceOf(f:ReturnType<typeof fixture>){return f.rows.get(f.organizationId)?.creditBalance}
 
 test('refuses an untrusted polling URL before any second provider call',async()=>{
@@ -176,11 +193,12 @@ test('the idea works without a sample, choices use numbers and review catches ti
 })
 
 test('provider receives a single shot, format, camera, language and continuity with supported duration',async()=>{
- let sent
+ let sent: {aspect_ratio:string;duration:number;resolution:string;generate_audio:boolean;prompt:string}|undefined
  await assert.rejects(makeClip('test','google/veo-3.1',{...shot,framing:3,camera:2,voice:'欢迎'},new AbortController().signal,async(_,init)=>{
    sent=JSON.parse(String(init?.body))
    return Response.json({}, {status:400})
  },{type:2,format:1,language:'Mandarin',continuity:'Blue cabin in fog'}),/refused/)
+ assert.ok(sent)
  assert.equal(sent.aspect_ratio,'16:9')
  assert.equal(sent.duration,6)
  assert.equal(sent.resolution,'720p')

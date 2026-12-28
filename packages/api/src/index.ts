@@ -95,6 +95,9 @@ export function createApi(resolve: Resolve) {
       if (principal.credential !== 'user-key') return missing()
       return principal.socialGroups(request,socialGroup[1])
     }
+    const mine = /^\/api\/v1\/me\/source-mines\/([^/]+)$/.exec(path)
+    if (mine) return principal.credential === 'user-key' && uuidPattern.test(mine[1]) && !params.size
+      ? principal.sourceMines(request, mine[1]) : missing()
     const source = /^\/api\/v1\/me\/sources(?:\/([^/]+)(?:\/(file|process|dna|retry-transcript))?)?$/.exec(path)
     if (source) {
       if (principal.credential !== 'user-key' || source[1] && !uuidPattern.test(source[1])) return missing()
@@ -120,6 +123,8 @@ export function createApi(resolve: Resolve) {
     if (command) return principal.commands(request, command[1])
     const role = /^\/api\/v1\/roles(?:\/([^/]+))?$/.exec(path)
     if (role) return principal.roles(request, role[1])
+    const teamChat = /^\/api\/v1\/teams\/([^/]+)\/chat$/.exec(path)
+    if (teamChat) return params.size ? invalid() : principal.teamChat(request, teamChat[1])
     const teamAgent = /^\/api\/v1\/teams\/([^/]+)\/agents\/([^/]+)\/chat$/.exec(path)
     if (teamAgent) return principal.teamAgentChat(request, teamAgent[1], teamAgent[2])
     // Teams (API 11): a member's own groups of agents; the organization's owner and Admins reach every one.
@@ -153,6 +158,10 @@ export function createApi(resolve: Resolve) {
       if (principal.credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
       if (params.size) return invalid()
       return principal.memberSettings(request)
+    }
+    if (path === '/api/v1/me/native-search') {
+      if (principal.credential !== 'user-key' || params.size) return missing()
+      return method === 'POST' ? principal.nativeSearch(request) : allowed('POST')
     }
     if (path === '/api/v1/me/idea-searches') {
       if (method !== 'GET') return allowed('GET')

@@ -42,6 +42,8 @@ function offered(choices: Choices, key: string) {
 // What runs without a choice: the organization's platform model when it can do the work, else the catalog default.
 export function defaultModel(key: string, choices: Choices): string {
   const useCase = byKey.get(key)!
+  // An implicit platform model must not mask the catalog's search service. Explicit follow choices still work.
+  if (key === 'webSearch') return useCase.default
   if (key === 'photo') return offered(choices, 'imagePlace') ?? byKey.get('imagePlace')!.default
   const platform = key === 'platform' ? undefined : offered(choices, 'platform')
   return platform && serves(platform, useCase) ? platform : useCase.default
@@ -127,6 +129,13 @@ export function memberModelFor(key: string, own: Choices, organization: Choices)
   return value !== undefined && offers(key, organization).some(o => o.model === value) ? value : modelFor(key, organization)
 }
 
+export function searchService(own: Choices, organization: Choices) {
+  const selection = memberModelFor('webSearch', own, organization)
+  if (!selection.startsWith('@default:')) return selection
+  const model = modelFor(selection.slice(9), organization)
+  return serves(model, byKey.get('webSearch')!) ? model : defaultModel('webSearch', organization)
+}
+
 /**
  * What a person sees: their own choices, and each personal use case with what runs when they choose nothing (the
  * organization's model) and the options the organization's settings give it.
@@ -166,12 +175,12 @@ export function modelSettings(settings: Container, organizationId: string, userI
     if (!next) return badBody()
     const now = new Date().toISOString()
     if (row) {
-      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId }, condition(row))
+      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId, modifiedBy: userId }, condition(row))
     } else {
       try {
         await settings.items.create({ id: SETTING, partitionKey: organizationId, entityName: 'Setting',
           entityType: 'ModelSettings', models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId,
-          ownedBy: userId })
+          ownedBy: userId, modifiedBy: userId })
       } catch (error) {
         if ((error as { code?: number }).code === 409) return json({ error: 'conflict' }, 409)
         throw error
@@ -195,11 +204,12 @@ export function memberModelSettings(settings: Container, organizationId: string,
     if (!next) return badBody()
     const now = new Date().toISOString()
     if (row) {
-      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId }, condition(row))
+      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId, modifiedBy: userId }, condition(row))
     } else {
       try {
         await settings.items.create({ id, partitionKey: organizationId, entityName: 'Setting', entityType: 'MemberModelSettings',
-          userId, models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId })
+          userId, models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId,
+          ownedBy: userId, modifiedBy: userId })
       } catch (error) {
         if ((error as { code?: number }).code === 409) return json({ error: 'conflict' }, 409)
         throw error

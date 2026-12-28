@@ -23,7 +23,7 @@ export type Hold = { credits: number; createdAt: string; expiresAt: string }
 export type Organization = { id: string; partitionKey: string; entityName: string; creditBalance?: number
   creditReservations?: Record<string, Hold>; updatedAt?: string; _etag: string }
 /** What one model used and cost: what it paid for (`service`), its units each named (`seconds`, `inputTokens`, …). */
-export type Usage = { model: string; gateway?: 1 | 2 | 3; service: number; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
+export type Usage = { model: string; gateway?: 1 | 2 | 3 | 4 | 5; service: number; usd: number; seconds?: number; inputTokens?: number; cachedInputTokens?: number
   outputTokens?: number; images?: number; characters?: number; calls?: number }
 
 /** Credits for a cost in USD, at the catalog's rate. Kept fractional. */

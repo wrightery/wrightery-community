@@ -10,6 +10,7 @@ function setup() {
   const blobs = new Map<string,Buffer<ArrayBuffer>>()
   f.db.sourceFiles = {
     indexing:true,
+    putVideo: async () => assert.fail('a linked source must not upload video bytes'),
     video: async (...ids) => { jobs.push(ids) },
     read: async path => blobs.get(path),
     index: async () => assert.fail('must not index an unprocessed video'),

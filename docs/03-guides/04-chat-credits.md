@@ -49,3 +49,5 @@ Wrightery reserves credits before a paid request. The final cost depends on the 
 1. In your profile, check that your OpenAI key is saved for the account and organization you used for the chat.
 2. In **Activity**, if available, find the message by time. Check the model, any tools and the credits charged. The organization’s balance can also change when other members use credits.
 3. If the charge is still unclear, give support the organization, agent name, approximate time with time zone, and credit amount. **Never include your API key.**
+
+See also [How web search works](05-web-search.md).

@@ -1,5 +1,14 @@
 # @wrightery/api
 
+In 0.38.0, `GET /api/v1/teams/{id}/chat` reads the available conversation roster. Use a member key to
+`POST` a turn to the same path. Send `messages` ending with a user question. Optionally restrict the
+roster with `memberIds`, or set `answerAll` with those IDs for named replies. The decision model scores
+responders, commands and follow-up targets. Each selected agent answers with its configured model and
+decides whether to use search. Read newline-delimited JSON through `done`. Request `costs` to see the
+selection, model, search and digest charges. The server derives the payer from the credential.
+
+In 0.37.0, an agent or prompt chat with web search enabled sends a tool request from its own model. The search service returns evidence. The same model receives the tool result with the original instructions and history, with further tools disabled. Each model call and search is metered independently. A failed final call never exposes an intermediate search response as the agent's reply.
+
 Shared server API for Wrightery, an AI agent platform for teams. Requires Node 24.16+, Clerk for browser sessions and remote Azure Cosmos DB for API credentials and drafts.
 
 | Entry | Responsibility |

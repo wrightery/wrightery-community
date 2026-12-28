@@ -8,7 +8,7 @@ import { roster } from './roster.js'
 import type { Database } from './store.js'
 
 // API 11. A Team is a group of agents a member talks to together: for each message the best-matched members answer,
-// at most `maxResponders`, each at or above `minMatch` percent (team execution is not here). A team belongs to its
+// at most `maxResponders`, each at or above `minMatch` percent (execution is in team-chat.ts). A team belongs to its
 // owner: the owner, the organization's owner and its Admins read it, only its owner changes it (owner, 2026-12-26); for anyone else it does not exist
 // (404). Its members are agents of the organization: one a save adds must be one the saving member reaches (their own,
 // or any for the organization's owner and Admins), as the members list shows them; one already there stays while it is still an agent here. A team

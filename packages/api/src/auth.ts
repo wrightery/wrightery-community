@@ -4,6 +4,8 @@ import { editorMcp } from './editor-mcp.js'
 import { agents, publishedAgentChat } from './agents.js'
 import { socialTopic } from './social-topic.js'
 import { socialGroups } from './social-groups.js'
+import { sourceMines } from './source-mines.js'
+import { nativeSearch } from './native-search.js'
 import { sources } from './sources.js'
 import { works, draft, ideaSearches } from './works.js'
 import { library } from './library.js'
@@ -17,6 +19,7 @@ import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
 import { videos } from './videos.js'
 import { roles } from './roles.js'
+import { teamChat } from './team-chat.js'
 import { publishedTeamOwner, teams } from './teams.js'
 import { contexts } from './contexts.js'
 import { dictation } from './dictation.js'
@@ -124,8 +127,10 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
         return publishedAgentChat(db, request, { ...call, storyboard: 1, executor: { organizationId: org, userId: owner } }, agentId)
       }),
       searches: ideaSearches(db, organizationId, userId),
+      nativeSearch: (request: Request) => nativeSearch(db, request, payer, solutionId),
       socialTopic: socialTopic(db, organizationId, userId, solutionId, extension?.socialUnitUsd),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
+      sourceMines: sourceMines(db, organizationId, userId, solutionId),
       sources: sources(db, organizationId, userId, solutionId),
       works: works(db, organizationId, userId, solutionId),
       draft: draft(db, organizationId, userId, solutionId),
@@ -148,6 +153,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       contexts: contextsApi,
       mcp: editorMcp(db, contextsApi, capabilitiesApi),
       agents: agentsApi,
+      teamChat: (request:Request,id:string) => teamChat(db, request, call, id,
+        extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId, member),
       async teamAgentChat(request: Request, teamId: string, agentId: string) {
         if (!user || !uuidPattern.test(teamId) || !uuidPattern.test(agentId)) return missing()
         const org = extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId
