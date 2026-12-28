@@ -20,7 +20,7 @@ export function chatOrigin(value: string | undefined, development: boolean) {
 
 type Message = { role: string; content: string; tool_call_id?: string; tool_calls?: Reply['tool_calls'] }
 export type Action = { name: string; description: string; parameters: object; run: (args: Record<string, unknown>) => Promise<Response> }
-type Reply = { content?: string; tool_calls?: { id?: string; type?: string; function?: { name?: string; arguments?: string } }[] }
+type Reply = { model?: string; content?: string; tool_calls?: { id?: string; type?: string; function?: { name?: string; arguments?: string } }[] }
 
 const frames = (...events: object[]) => new Response(events.map(e => JSON.stringify(e) + '\n').join(''),
   { headers: { ...headers, 'Content-Type': 'application/x-ndjson; charset=utf-8' } })
@@ -32,6 +32,7 @@ export type ChatCharge = { service: string; provider: string; model: string; cal
 type Delta = (text:string, reset?:boolean) => void
 export type ModelCall = { payer: Account; executor: Account; solutionId?: string; credential: Credential
   storyboard?: 1
+  improvement?: { work: string; effort?: string }
   delta?: Delta
   team?: { maxTokens: number; delta?: Delta; charge: (line: ChatCharge) => void; activity: (text:string) => void
     lookup: (query: string) => Promise<Response> }
@@ -45,11 +46,13 @@ function tokens(model: string, usage: Completion['usage']) {
   return { model, service: 1, calls: 1, inputTokens: prompt - cachedInputTokens, cachedInputTokens,
     outputTokens: count(usage?.completion_tokens) }
 }
-function reply(body: Completion | null) {
+function reply(body: Completion | null, model?: string, improvement?: ModelCall['improvement']) {
   const choice = body?.choices?.[0]
   const message = choice?.message
+  if (improvement && (typeof message?.content !== 'string' || !message.content.trim() || message.tool_calls?.length))
+    return json({error:'improvement-failed'},502)
   return message && (message.content || message.tool_calls?.length) && !['length','content_filter','error'].includes(choice?.finish_reason ?? '')
-    ? message : unavailable()
+    ? { ...message, model } : unavailable()
 }
 
 async function agentModel(db: Database, executor: Account, requested?: string) {
@@ -110,15 +113,16 @@ async function completion(response: Response, delta?: Delta): Promise<Completion
   return {choices:[{message:tools.length ? {tool_calls:tools} : {content},finish_reason:stop || 'stop'}],usage}
 }
 
-async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
+export async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
   const { payer, executor, credential, solutionId, owner } = call
-  const maxTokens = call.team?.maxTokens ?? (call.storyboard === 1 ? 4096 : 2048)
+  const maxTokens = call.team?.maxTokens ?? (call.improvement ? 6000 : call.storyboard === 1 ? 4096 : 2048)
+  const effort = call.improvement?.effort
   if (credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
   const delta = requireSearch ? undefined : call.team?.delta ?? call.delta
   const payload = { messages, stream: !!delta, ...(delta ? {stream_options:{include_usage:true}} : {}), tools: actions.length ? actions.map(({ name, description, parameters }) =>
     ({ type: 'function', function: { name, description, parameters } })) : undefined,
     ...(requireSearch ? { tool_choice: { type: 'function', function: { name: 'web_search' } } } : {}) }
-  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(24000)])
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(call.improvement ? 60000 : 24000)])
   const post = (url: string, authorization: string, body: object, send = db.fetch ?? fetch) =>
     send(url, { method: 'POST', redirect: 'error', cache: 'no-store', signal,
       headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -134,27 +138,27 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
     // On the payer's own key, one tier up when they turned that on (the catalog's `upgrade`). Every fallback, the app's
     // key or the gateway, runs the model as chosen.
     const ownModel = personalKey && await readOwnKeyUpgrade(db.settings, payer.organizationId, payer.userId)
-      ? upgradeFor(model, 'chat') ?? model : model
+      ? upgradeFor(model, call.improvement?.work ?? 'chat') ?? model : model
 
     // A refused direct attempt can fall back. A completed answer, tool call or truncated reply cannot be replayed.
     const direct = async (key: string, use = model) => {
       signal.throwIfAborted()
       const response = await post('https://api.openai.com/v1/chat/completions', 'Bearer ' + key,
-        { ...payload, model: use.slice(7), max_completion_tokens: maxTokens }).catch(() => undefined)
+        { ...payload, model: use.slice(7), max_completion_tokens: maxTokens, ...(effort ? {reasoning_effort:effort} : {}) }).catch(() => undefined)
       if (!response?.ok) {
         await response?.body?.cancel().catch(() => {})
         return
       }
       const body = await completion(response, delta)
       const choice = body?.choices?.[0]
-      if (body && (choice?.message?.content || choice?.message?.tool_calls?.length || choice?.finish_reason === 'length'))
+      if (body && (call.improvement && choice?.message || choice?.message?.content || choice?.message?.tool_calls?.length || choice?.finish_reason === 'length'))
         return body
     }
     // Only a requester supplying their own key is exempt from Wrightery model charges.
     if (personalKey) {
       const body = await direct(personalKey, ownModel)
       if (body) {
-        const answer = reply(body)
+        const answer = reply(body, ownModel, call.improvement)
         await pay.personalChat(id, tokens(ownModel, body.usage), owner, answer instanceof Response ? FAILED : SUCCEEDED)
         call.team?.charge({ service:'llm', provider:'openai', model: ownModel, callCount:1, usd:0, credits:0 })
         return answer
@@ -162,8 +166,9 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
     }
     signal.throwIfAborted()
     const gateway = db.gateway
-    if (!spec || !eligible && !(call.team && spec.does.includes('chat')) || (!gateway && !appKey)) {
-      if (call.team) return unavailable()
+    const supported = eligible || (call.team && spec?.does.includes('chat')) || (call.improvement && spec?.does.includes(call.improvement.work))
+    if (!spec || !supported || (!gateway && !appKey)) {
+      if (call.team || call.improvement) return unavailable()
       const authorization = req.headers.get('authorization')
       if (personalKey || !db.memberChatOrigin || !authorization) return unavailable()
       const result = await post(db.memberChatOrigin + '/api/v1/chat/completions', authorization,
@@ -172,9 +177,9 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
       return result.ok ? reply(await completion(result, delta)) : unavailable()
     }
 
-    const request = { ...payload, model, max_tokens: maxTokens }
+    const request = { ...payload, model, max_tokens: maxTokens, ...(effort ? {reasoning:{effort}} : {}) }
     // The app can use its own key or the gateway. Reserve the member's credits before either provider and settle once.
-    return await paidCompletion(pay, id, owner, spec, request, async () => {
+    return await paidCompletion(pay, id, call, spec, request, async () => {
       if (appKey) {
         const body = await direct(appKey)
         if (body) return { route: 1, body, ok: true }
@@ -184,21 +189,20 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
       const result = await post(gateway.url + '/chat/completions', 'Bearer ' + gateway.key, request,
         gateway.fetch ?? db.fetch ?? fetch)
       return { route: personalKey || appKey ? 3 : 2, body: await completion(result, result.ok ? delta : undefined), ok: result.ok }
-    }, call.team?.charge)
+    })
   } catch { return unavailable() }
 }
 
 // The hold, any refund, and the invoice all use the same authenticated payer.
-async function paidCompletion(pay: ReturnType<typeof credits>, id: string, owner: ModelCall['owner'], spec: Model,
-  request: { max_tokens: number }, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>,
-  charge?: (line:ChatCharge) => void) {
+async function paidCompletion(pay: ReturnType<typeof credits>, id: string, call: ModelCall, spec: Model,
+  request: { max_tokens: number }, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>) {
   const input = spec.usdPerMillionInput, output = spec.usdPerMillionOutput
   if (input === undefined || output === undefined) return unavailable()
   const model = spec.id
   // Bound the prompt by its UTF-8 bytes plus message framing. Settle at the gateway's actual cost.
   const estimate = (Buffer.byteLength(JSON.stringify(request)) * input + request.max_tokens * output) / 1e6
   const reserve = creditsFor(estimate)
-  const held = await pay.hold(id, ACTION_CHAT, reserve, reserve, owner)
+  const held = await pay.hold(id, ACTION_CHAT, reserve, reserve, call.owner)
   if ('status' in held) return held.status === 402 ? json({ error: 'insufficient-credits' }, 402) : unavailable()
   const result = await send().catch(() => undefined)
   if (!result) {
@@ -207,7 +211,7 @@ async function paidCompletion(pay: ReturnType<typeof credits>, id: string, owner
   }
   const { body, ok, route } = result
   const used = tokens(model, body?.usage)
-  const answer = ok ? reply(body) : unavailable()
+  const answer = ok ? reply(body, model, call.improvement) : unavailable()
   // Subscription grants affect our upstream bill only. Price app-funded OpenAI tokens at the catalog rate.
   const reported = route === 1 ? undefined : body?.usage?.cost
   const tokenUsd = (used.inputTokens * input + used.cachedInputTokens * (spec.usdPerMillionCachedInput ?? input) +
@@ -222,7 +226,7 @@ async function paidCompletion(pay: ReturnType<typeof credits>, id: string, owner
   const settlement = await pay.settle(id, [{ ...used, gateway: route, usd }],
     answer instanceof Response ? FAILED : SUCCEEDED)
   if ('status' in settlement) return unavailable()
-  charge?.({ service:'llm', provider:route === 1 ? 'openai' : 'openrouter', model, callCount:1, usd, credits:settlement.credits })
+  call.team?.charge({ service:'llm', provider:route === 1 ? 'openai' : 'openrouter', model, callCount:1, usd, credits:settlement.credits })
   return answer
 }
 

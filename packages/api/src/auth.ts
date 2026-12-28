@@ -1,3 +1,4 @@
+import { improve } from './improvements.js'
 import { missing } from './responses.js'
 import { editorArchives } from './editor-archives.js'
 import { editorMcp } from './editor-mcp.js'
@@ -127,6 +128,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
         return publishedAgentChat(db, request, { ...call, storyboard: 1, executor: { organizationId: org, userId: owner } }, agentId)
       }),
       searches: ideaSearches(db, organizationId, userId),
+      improve: (request: Request) => improve(db, request, call, solutionId && extension?.teamSpace?.(solutionId)),
       nativeSearch: (request: Request) => nativeSearch(db, request, payer, solutionId),
       socialTopic: socialTopic(db, organizationId, userId, solutionId, extension?.socialUnitUsd),
       socialGroups: socialGroups(db, organizationId, userId, solutionId),

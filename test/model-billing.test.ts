@@ -202,3 +202,94 @@ test('agent chat streams immediately and retracts an interrupted reply', {timeou
   assert.match(rest,/memberError/)
   assert.doesNotMatch(rest,/"type":"reply"/)
 })
+
+const improvePath = '/v1/improvements'
+const edit = { text: ' A book about homes. ', prompt: ' Make it specific. ' }
+test('Improve with AI uses the actual own-key model, costs zero credits and logs only model usage', async () => {
+  const { f, who, send, network, calls, usage, account } = await setup(false)
+  f.saveOpenAIKey(who.userId, 'personal-only')
+  assert.equal((await send('/settings', 'PATCH', {upgradeOnOwnKey:1})).status, 200)
+  network(() => Response.json({choices:[{message:{content:'\x60\x60\x60md\n“Buying a first home”\n\x60\x60\x60'}}],usage:{prompt_tokens:21,completion_tokens:8}}))
+  const result = await send(improvePath,'POST',{...edit,model:'@default:assistant'})
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{model:'openai/gpt-6.2-sol',text:'Buying a first home'})
+  assert.equal(calls[0].url,direct)
+  const req=await calls[0].json()
+  assert.equal(req.model,'gpt-6.2-sol')
+  assert.equal(req.messages[1].content,'Text:\nA book about homes.\n\nInstruction:\nMake it specific.')
+  assert.equal(req.max_completion_tokens,6000)
+  assert.equal(usage().length,1)
+  assert.equal(usage()[0].credits,0)
+  assert.equal(usage()[0].actorUserId,who.userId)
+  const lines=usage()[0].breakdown
+  assert.ok(Array.isArray(lines))
+  assert.equal(lines[0].model,'openai/gpt-6.2-sol')
+  assert.doesNotMatch(JSON.stringify(usage()),/personal-only|book about homes|Make it specific/)
+  assert.equal(account().creditBalance,undefined)
+  await send('/settings','PATCH',{upgradeOnOwnKey:-1})
+  assert.equal((await (await send(improvePath,'POST',edit)).json()).model,'openai/gpt-6.1-terra')
+})
+
+test('a refused own-key rewrite pays once on the original model and preserves the requested effort',async()=>{
+  const { f, who, send, network, calls, usage, account } = await setup(false)
+  account().creditBalance=1000
+  upgradeSetting(f,who.userId,1)
+  f.saveOpenAIKey(who.userId,'personal-only')
+  network(request=>request.url===direct ? new Response(null,{status:429}) : answer(0.003))
+  const response=await send(improvePath,'POST',{...edit,model:'@default:remove-ai-tone'})
+  assert.deepEqual(await response.json(),{model:'openai/gpt-6.2-sol',text:'Hello!'})
+  assert.deepEqual(calls.map(c=>c.url),[direct,router])
+  const [first,second]=await Promise.all(calls.map(c=>c.json()))
+  assert.equal(first.model,'gpt-6.3-astra')
+  assert.equal(first.reasoning_effort,'low')
+  assert.equal(second.model,'openai/gpt-6.2-sol')
+  assert.deepEqual(second.reasoning,{effort:'low'})
+  assert.equal(account().creditBalance,1000-creditsFor(0.003))
+  assert.equal(usage().length,1)
+  const lines=usage()[0].breakdown
+  assert.ok(Array.isArray(lines))
+  assert.equal(lines[0].gateway,3)
+  assert.equal(lines[0].model,'openai/gpt-6.2-sol')
+})
+
+test('rewrite settings support root follows, explicit overrides and non-GPT models on the shared gateway', async()=>{
+  const { send, network, calls, account, f, who }=await setup()
+  account().creditBalance=1000
+  f.saveOpenAIKey(who.userId,'personal-only')
+  upgradeSetting(f,who.userId,1)
+  const chosen='anthropic/claude-sonnet-5.5'
+  const settings=await send('/v1/settings','PATCH',{models:{improve:'@default:standard',standard:chosen}})
+  assert.equal(settings.status,200)
+  network(()=>answer(0.002))
+  assert.equal((await (await send(improvePath,'POST',edit)).json()).model,chosen)
+  assert.equal(calls[0].url,router)
+  assert.equal((await calls[0].json()).model,chosen)
+  for(const model of ['@default:fast','@default:translation','openai/gpt-6.1-terra']){
+    const result=await send(improvePath,'POST',{...edit,model,reasoningEffort:'medium'})
+    assert.equal((await result.json()).model,'openai/gpt-6.2-sol')
+    assert.equal((await calls.at(-1)!.json()).reasoning_effort,'medium')
+  }
+})
+
+test('rewrites refuse anonymous, app-funded, invalid, over-limit and unfunded requests before generation',async()=>{
+  const { f, api, send, calls }=await setup()
+  assert.equal((await client(api,f.orgKey.token)(improvePath,'POST',edit)).status,403)
+  assert.equal((await client(api,'bad')(improvePath,'POST',edit)).status,401)
+  assert.equal((await send(improvePath)).status,405)
+  for(const invalid of [{text:''},{prompt:' '},{text:'x'.repeat(12001)},{prompt:'x'.repeat(4001)},
+    {model:'@default:unknown'},{model:'openai/gpt-image-2.6-flare'},{reasoningEffort:'extreme'},{payer:f.ownerId}])
+    assert.equal((await send(improvePath,'POST',{...edit,...invalid})).status,400)
+  assert.equal((await send(improvePath,'POST',edit)).status,402)
+  assert.equal(calls.length,0)
+})
+
+test('an empty improvement cannot trigger a paid replay or be applied',async()=>{
+  const { f, who, send, network, calls, account }=await setup()
+  account().creditBalance=1000
+  f.saveOpenAIKey(who.userId,'personal-only')
+  network(()=>Response.json({choices:[{message:{content:''}}],usage:{prompt_tokens:10}}))
+  const response=await send(improvePath,'POST',edit)
+  assert.equal(response.status,502)
+  assert.deepEqual(calls.map(c=>c.url),[direct])
+  assert.equal(account().creditBalance,1000)
+})

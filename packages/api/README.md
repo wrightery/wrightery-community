@@ -1,5 +1,10 @@
 # @wrightery/api
 
+In 0.41.0, send `POST /api/v1/improvements` with a member key and `{text, prompt, model?, reasoningEffort?}`.
+The response contains the actual `model` and the rewritten `text`. The default role is `@default:assistant`
+(Improve with AI). A direct OpenAI call follows the payer’s own-key upgrade setting and uses zero model credits.
+A gateway fallback uses the original model and charges the payer’s organization. This call does not save the draft.
+
 In 0.40.0, conversation clients receive live member text through the NDJSON stream, including when tools
 are available. Append each `delta` to that member's preview. Clear it first when `reset` is true. A
 `reply` replaces the preview and supplies the complete answer. Keep only complete replies in history.
