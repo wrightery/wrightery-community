@@ -35,7 +35,7 @@ test('private upload, analysis, chat proposal, reversible edits, replay, export 
   const f=fixture(),org=f.organizationId,member=f.members[0].userId
   const api=createApi(openOrganization(org,f.db))
   const [alice,bob]=f.members.map(m=>client(api,m.token))
-  const id='706b0006'+randomUUID().slice(8),path='/v1/works/'+id+'/video',url=path+'/recording'
+  const id=randomUUID(),path='/v1/works/'+id+'/video',url=path+'/recording'
   const files=new Map<string,number>(),queue:string[]=[]
   const ops={createUrl:async(key:string)=>key,size:async(key:string)=>files.get(key),download:async()=>{},
     queue:async(key:string)=>queue.push(key)}

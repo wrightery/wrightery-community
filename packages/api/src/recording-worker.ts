@@ -17,7 +17,7 @@ export async function runRecording(data:Container,files:Files,org:string,member:
   const item=data.item(id,org)
   const {resource:r}=await item.read<Recording>()
   if(!r||r.entityName!=='VideoRecording'||r.id!==id||r.createdBy!==member||r.ownedBy!==member||r.organizationId!==org||
-    r.partitionKey!==org||!uuidPattern.test(r.workId)||!r.workId.startsWith('706b0006-')||'garbageBinAt'in r)return false
+    r.partitionKey!==org||!uuidPattern.test(r.workId)||'garbageBinAt'in r)return false
   if(r.status!==0)return r.status===1
   const [u,t,w]=await Promise.all([data.item(member,org).read<RecordHeader>(),data.item(org,org).read<RecordHeader>(),data.item(r.workId,org).read<Work>()])
   const work=w.resource

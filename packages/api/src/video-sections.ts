@@ -40,7 +40,7 @@ export async function openParts(data:Container,org:string,member:string,solution
   await Promise.all(ids.map(async id=>{
     const {resource:job}=await data.item(id,org).read<VideoJob>()
     if(!job||job.id!==id||!belongs(job)||job.entityName!=='VideoRender'||job.status!==1||
-       !uuidPattern.test(job.workId)||!job.workId.startsWith('706b0006-')||!job.cut?.shots?.length)return
+       !uuidPattern.test(job.workId)||!job.cut?.shots?.length)return
     const {resource:work}=await data.item(job.workId,org).read()
     if(!belongs(work)||work.id!==job.workId||work.entityName!=='Context'||work.entityType!=='Video'||work.draftVersion!==1)return
     jobs.set(id,job)
