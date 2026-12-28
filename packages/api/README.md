@@ -1,5 +1,12 @@
 # @wrightery/api
 
+In 0.43.0, `/api/v1/me/members/{id}/audio-sample` stores one private sample for a member. Use a member key.
+A user manages their own voice. An agent or human record's owner manages that character's sample.
+`GET` returns the audio bytes or 204 for an empty slot. `PUT` takes raw MP3, WAV, Ogg, WebM or M4A
+with its audio content type, up to 4 MiB. `DELETE` clears the sample. Successful changes return 204.
+A missing or inaccessible member returns 404, a concurrent change 409, invalid media 415, an oversized
+body 413 and unconfigured private storage 503. Audio stays outside the public avatar and library paths.
+
 In 0.42.0, a catalog Claude model runs on the member's own Anthropic key the way a GPT model runs on their OpenAI
 key: agent and team chats, a work's conversation and improvements call Anthropic's Messages API directly, streamed,
 at zero Wrightery credits. The key is the member's `setting-user-anthropic-{userId}` setting (`UserAnthropic`). A

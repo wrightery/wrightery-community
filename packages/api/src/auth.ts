@@ -1,3 +1,4 @@
+import { memberAudio } from './member-audio.js'
 import { improve } from './improvements.js'
 import { missing } from './responses.js'
 import { editorArchives } from './editor-archives.js'
@@ -148,6 +149,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       live: live && liveSession(db, organizationId, userId, live, solutionId),
       connectionStatus: connectionStatus(db, organizationId, userId),
       members,
+      memberAudio: memberAudio(db, organizationId, userId, solutionId),
       capabilities: capabilitiesApi,
       commands: commands(db, organizationId, userId, solutionId, capabilitiesApi, contextsApi, runsOrganization),
       roles: roles(db, organizationId, userId, solutionId, runsOrganization, applicationOrganization),
