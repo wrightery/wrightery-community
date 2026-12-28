@@ -6,3 +6,4 @@ Step-by-step guides for the tasks you do after the server is running.
 - [Agent drafts](02-agents.md): create, edit and remove private agent drafts.
 - [Deployment](03-deployment.md): run Wrightery on a server.
 - [Who pays for an agent chat?](04-chat-credits.md) explains personal OpenAI keys, shared agents and credit charges.
+- [How web search works](05-web-search.md) covers finding original sources, choosing a service and checking charges.

@@ -291,7 +291,7 @@ export function sources(db: Database, organizationId: string, createdBy: string,
   }
 }
 
-async function linked(db: Database, work: Work, ids = work.sourceIds ?? []) {
+async function linked(db: Database, work: Scope & {sourceIds?:string[]}, ids = work.sourceIds ?? []) {
   if (!ids.length) return []
   const { where,args } = scope(work)
   const { resources } = await db.data.items.query<Source>({
@@ -302,18 +302,33 @@ async function linked(db: Database, work: Work, ids = work.sourceIds ?? []) {
   return ids.flatMap(id => rows.get(id) ?? [])
 }
 
+// Use the same source scope and excerpt ranking as the work editor, in the caller's partition.
+export async function chatSources(db:Database,actor:Scope,options:{openId?:string;link:string},query:string) {
+  const {where,args}=scope(actor)
+  const {resources}=await db.data.items.query<string>({
+    query:`SELECT TOP 24 VALUE c.id FROM c WHERE ${where.join(' AND ')} ORDER BY c.updatedAt DESC`,parameters:args,
+  },{partitionKey:actor.organizationId}).fetchAll()
+  const ids=[...new Set([...(options.openId?[options.openId]:[]),...resources])].slice(0,24)
+  const hits=await passages(db,actor,ids,query,5)
+  return json({text:JSON.stringify(hits.map(({documentId,title,text})=>({title,text,link:options.link+'/'+documentId})))})
+}
+
 // Bounded lexical excerpts. Only read blobs already linked to this work.
 async function search(db: Database, work: Work, req: Request) {
   const input = await req.json().catch(() => null)
   if (!objectWith(input,['query','limit']) || typeof input.query !== 'string' || input.query.length > 4000) return badBody()
   const limit = input.limit ?? 6
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20) return badBody()
-  const words = [...new Set(input.query.toLowerCase().match(/[\p{L}\p{N}]+/gu))].slice(0,16)
+  return json({hits:await passages(db,work,work.sourceIds??[],input.query,limit)})
+}
+
+async function passages(db:Database,work:Scope,ids:string[],query:string,limit:number) {
+  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))].slice(0,16)
   const score = (t: string) => {
     const text = t.toLowerCase()
     return words.filter(w => text.includes(w)).length
   }
-  const rows = (await linked(db,work)).sort((a,b) => score(b.title)-score(a.title)).slice(0,24)
+  const rows = (await linked(db,work,ids)).sort((a,b) => score(b.title)-score(a.title)).slice(0,24)
   const hits = []
   for (let i=0;i<rows.length;i+=4) {
     hits.push(...await Promise.all(rows.slice(i,i+4).map(async row => {
@@ -329,7 +344,7 @@ async function search(db: Database, work: Work, req: Request) {
         text:text.slice(start,start+1400),score:best+score(row.title) }
     })))
   }
-  return json({hits:hits.filter(h => h !== undefined).sort((a,b) => b.score-a.score).slice(0,limit)})
+  return hits.filter(h => h !== undefined).sort((a,b) => b.score-a.score).slice(0,limit)
 }
 
 export async function workDocuments(db: Database, work: Work, req: Request, target?: string) {

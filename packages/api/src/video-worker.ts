@@ -210,7 +210,11 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     if(invoice.status!==HELD)return false
     const cost=Number((job.cost??0).toFixed(6))
     if(cost){
-      const charge=await pay.settle(job.actionId,[{service:9,model:job.model,seconds:Math.round(cost/job.rate),usd:cost}],job.error?FAILED:SUCCEEDED)
+      // All generated clips in this job use the same duration and rate.
+      // The saved cost excludes cache hits, polling, trimming and joins.
+      const seconds=Math.round(cost/job.rate)
+      const calls=Math.round(seconds/job.clipSeconds)
+      const charge=await pay.settle(job.actionId,[{service:9,model:job.model,gateway:2,calls,seconds,usd:cost}],job.error?FAILED:SUCCEEDED)
       if('status' in charge)throw Error('Settlement pending')
     }else await pay.release(job.actionId)
   }
@@ -228,3 +232,4 @@ export function videoRunner(env:Record<string,string|undefined>){
   return (org:string,member:string,id:string,signal:AbortSignal)=>runVideo(data,files,org,member,id,signal,
     (model,shot,signal,direction)=>makeClip(token,model,shot,signal,fetch,direction))
 }
+export {recordingRunner,runRecording} from './recording-worker.js'

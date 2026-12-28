@@ -26,7 +26,7 @@ test('a member reads only the use cases a person may choose, with the organizati
   assert.match(response.headers.get('cache-control')!, /no-store/)
   const view: View = await response.json()
   assert.deepEqual(view.settings.models, {})
-  assert.deepEqual(view.useCases.map(u => u.key), ['dictation'])
+  assert.deepEqual(view.useCases.map(u => u.key), ['dictation', 'webSearch'])
   assert.equal(view.creditsPerUsd, 1000)
   const [dictation] = view.useCases
   assert.equal(dictation.defaultModel, 'elevenlabs/scribe-v3')
@@ -64,6 +64,8 @@ test('any member saves their own choice, which never touches another member or t
   assert.deepEqual([row.entityName, row.entityType, row.partitionKey, row.userId, row.createdBy, row.updatedBy],
     ['Setting', 'MemberModelSettings', f.organizationId, bob.userId, bob.userId, bob.userId])
   assert.ok(row.createdAt && row.updatedAt)
+  assert.equal(row.ownedBy, bob.userId)
+  assert.equal(row.modifiedBy, bob.userId)
   assert.deepEqual(row.models, { dictation: 'qwen/qwen-audio-3.1-asr-flash' })
   assert.equal(f.rows.has('model-settings'), false)
   assert.deepEqual((await (await first('/settings')).json()).settings.models, {}, "another member's choice is never read")

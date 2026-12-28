@@ -21,6 +21,7 @@ Wrightery is an AI agent platform for teams. Community Edition is the open-sourc
 | Connect your application's sign-in | [Members and access](03-guides/01-members-and-access.md) |
 | Create agents | [Agent drafts](03-guides/02-agents.md) |
 | Understand a charge for a chat | [Who pays for an agent chat?](03-guides/04-chat-credits.md) |
+| Verify a claim and understand search charges | [How web search works](03-guides/05-web-search.md) |
 | Put it on a server | [Deployment](03-guides/03-deployment.md) |
 | Call the API | [API reference](04-reference/01-api.md) |
 

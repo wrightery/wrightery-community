@@ -13,7 +13,7 @@ import { ACTIVE, DISABLED, seal, unseal, usable, uuidPattern, type Sealed, owns,
 import { pageByChange, parsePage } from './paging.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
 import { hasRunner } from './runners/index.js'
-import { modelFor, readChoices } from './settings.js'
+import { modelFor, readChoices, readMemberChoices, searchService } from './settings.js'
 import { lookup as reachSource } from './sources.js'
 import type { Database } from './store.js'
 
@@ -409,7 +409,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
   // The choices a context form offers. Each list is read for the caller; any that can't be read fails the whole read.
   async function options() {
     try {
-      const [choices, sandboxes] = await Promise.all([readChoices(db.settings, org), query<Sandbox>(
+      const [choices, own, sandboxes] = await Promise.all([readChoices(db.settings, org), readMemberChoices(db.settings, org, userId), query<Sandbox>(
         "SELECT * FROM c WHERE c.organizationId = @org AND c.entityName = 'Sandbox' AND c.ownedBy = @me",
         [{ name: '@me', value: userId }])])
       const follow = TEXT_USE_CASES.map(k => {
@@ -426,7 +426,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
         subjectScopes: SUBJECT_SCOPES, memoryCategories: MEMORY_CATEGORIES, memoryStatuses: MEMORY_STATUSES,
         memoryAuthors: MEMORY_AUTHORS, runStatuses: RUN_STATUSES, uses: CONTEXT_USES,
         models: { defaultModel: writing, postprocessModel: writing, memoryModel: [...doing('memory').map(option), ...follow] },
-        webSearchServices: doing('web-search').map(option), webSearchDefaults: { service: modelFor('webSearch', choices) },
+        webSearchServices: doing('web-search').map(option), webSearchDefaults: { service: searchService(own, choices) },
         sandboxes: sandboxes.flatMap(s => {
           const name = sandboxName(s)
           return name ? [{ id: s.id, name, createdAt: s.createdAt }] : []
@@ -776,7 +776,8 @@ export function contexts(db: Database, organizationId: string, userId: string, s
           }] : []
           if (!actions.length && row.entityType !== 'Prompt') return json({ error: 'unsupported-executor' }, 501)
           return editorChat(db, req, call, { id, name: row.name ?? row.entityType, role: row.entityType },
-            String(system ?? 'Answer using the attached data.'), actions, row.defaultModel as string | undefined)
+            String(system ?? 'Answer using the attached data.'), actions, row.defaultModel as string | undefined,
+            row.entityType === 'Prompt' ? row.webSearch : undefined)
         }
         const body = await req.json().catch(() => null)
         if (sub === 'run') return execute(row, body, req)

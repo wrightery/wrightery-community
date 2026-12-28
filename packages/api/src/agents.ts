@@ -64,13 +64,13 @@ async function ownedAgent(db: Database, org: string, owner: string, solutionId: 
 function answer(db: Database, req: Request, call: ModelCall, row: Row, instructions: string[],
   actions: Parameters<typeof editorChat>[5] = []) {
   return editorChat(db, req, { ...call, owner: { entityName: 'Agent', id: row.id } },
-    { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'), actions, row.defaultModel as string | undefined)
+    { id: row.id, name: row.name, role: 'Agent' }, instructions.join('\n'), actions, row.defaultModel as string | undefined, row.webSearch)
 }
 
 // Only the named published agent. No access to the owner's editor, other agents or private tools.
 export async function publishedAgentChat(db: Database, req: Request, call: ModelCall, id: string) {
   const row = await ownedAgent(db, call.executor.organizationId, call.executor.userId, call.solutionId, id)
-  if (!row || row.status !== 1 || row.llmRouter || row.webSearch || row.sourceSearch || row.useDocuments ||
+  if (!row || row.status !== 1 || row.llmRouter || row.webSearchOptions || row.sourceSearch || row.useDocuments ||
       ['contextIds','instructionContextIds','capabilityIds','agentIds','memories','fileIds','sourceIds','enabledToolNames']
         .some(key => Array.isArray(row[key]) && row[key].length)) return missing()
   if (req.method === 'GET') return json({ available: 1 })
