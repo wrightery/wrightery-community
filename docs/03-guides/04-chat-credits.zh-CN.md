@@ -4,8 +4,6 @@
 
 本指南适用于已登录、支持个人 OpenAI 和 Claude Key 的单个 Agent 对话。部分团队对话和带工具的 Agent 有不同设置。如果你想在零积分时使用，请先确认当前对话支持个人 Key。
 
-[下载本指南的 PDF 版](_files/Wrightery-Chat-Credits.zh-CN.pdf)
-
 ## Agent 会用谁的 Key？
 
 对于支持直连的 GPT 模型，Wrightery 优先使用你的个人 OpenAI Key；对于 Claude 模型，优先使用你的个人 Claude（Anthropic）Key。你没有配置个人 Key 时，应用方可以用自己的 Key。Wrightery 根据你的登录身份在服务端读取 Key，你无需把它发给 Agent 或其所有者。
