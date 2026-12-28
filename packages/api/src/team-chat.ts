@@ -5,7 +5,7 @@ import { memberModelFor, modelFor, readChoices, readMemberChoices } from './sett
 import { allowed, badBody, conversationHeaders, json, missing, objectWith } from './responses.js'
 import { findModel } from '@wrightery/models'
 import { creditsFor, type Organization } from './credits.js'
-import { openAIKey, uuidPattern } from './credentials.js'
+import { openAIKey, providerKey, uuidPattern } from './credentials.js'
 import { searchWeb } from './native-search.js'
 import { chatSources } from './sources.js'
 import type { Database } from './store.js'
@@ -126,16 +126,17 @@ export async function teamChat(db:Database,request:Request,call:ModelCall,teamId
   }
   const maxTokens=input.replyLength==='quick'?4000:16000
   // Admit replies in match order. The first can always try its real hold. A personal
-  // OpenAI key does not need a model reservation. Paid fallbacks still take a hold.
+  // OpenAI key (GPT) or Anthropic key (Claude) does not need a model reservation. Paid fallbacks still take a hold.
   let selected=ranked
   if(ranked.length>1 && prefs){
-    const [{resource},personalKey]=await Promise.all([db.data.item(org,org).read<Organization>(),openAIKey(db,call.payer)])
+    const [{resource},personalKey,claudeKey]=await Promise.all([db.data.item(org,org).read<Organization>(),openAIKey(db,call.payer),
+      providerKey(db,call.payer,'anthropic')])
     let left=resource?.creditBalance??0
     const bytes=Buffer.byteLength(JSON.stringify(history))
     selected=ranked.filter(({member},index)=>{
       if(member.tools)return true
       const spec=findModel(models(member).model.replace(/:[\w-]+$/,''))
-      if(!spec || personalKey && /^openai\/gpt-\d/.test(spec.id))return true
+      if(!spec || personalKey && /^openai\/gpt-\d/.test(spec.id) || claudeKey && /^anthropic\/claude-/.test(spec.id))return true
       const estimate=creditsFor(((bytes+Buffer.byteLength(member.instruction??'')+1200)*(spec.usdPerMillionInput??0)
         +maxTokens*(spec.usdPerMillionOutput??0))/1e6)
       if(index && estimate>left)return false

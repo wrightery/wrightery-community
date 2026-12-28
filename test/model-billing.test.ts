@@ -293,3 +293,79 @@ test('an empty improvement cannot trigger a paid replay or be applied',async()=>
   assert.deepEqual(calls.map(c=>c.url),[direct])
   assert.equal(account().creditBalance,1000)
 })
+
+// Claude on the member's own Anthropic key (Gary, 2026-12-27): the Messages API, streamed, zero credits.
+const anthropic = 'https://api.anthropic.com/v1/messages'
+const sse = (...events: { type: string }[]) => events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('')
+const claudeAgent = async (send: ReturnType<typeof client>, id: string, model = 'anthropic/claude-sonnet-5.5') =>
+  assert.equal((await send('/v1/agents/' + id, 'PUT', { defaultModel: model })).status, 200)
+
+test('a Claude agent streams on the member’s own Anthropic key at zero credits, before the stream ends', {timeout:3000}, async () => {
+  const { f, who, send, path, agent, calls, network, usage, account } = await setup()
+  f.saveAnthropicKey(who.userId, 'synthetic-claude')
+  await claudeAgent(send, agent.id)
+  let finish!: () => void
+  network(() => new Response(new ReadableStream({ start(out) {
+    const say = (text: string) => out.enqueue(new TextEncoder().encode(text))
+    say(sse({ type: 'message_start', message: { usage: { input_tokens: 20, cache_read_input_tokens: 5 } } } as never,
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } as never,
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello' } } as never))
+    finish = () => { say(sse({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: ' there' } } as never,
+      { type: 'content_block_stop', index: 0 } as never,
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } } as never,
+      { type: 'message_stop' })); out.close() }
+  } }), { headers: { 'content-type': 'text/event-stream' } }))
+  const reader = (await send(path, 'POST', input)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  let seen = ''
+  while (!/Hello/.test(seen)) seen += (await reader.read()).value
+  assert.doesNotMatch(seen, /there/, 'the first words show while the rest is still withheld')
+  finish()
+  let rest = ''
+  for (;;) { const chunk = await reader.read(); if (chunk.done) break; rest += chunk.value }
+  assert.match(seen + rest, /there/)
+  assert.deepEqual(calls.map(c => c.url), [anthropic])
+  const [call] = calls
+  assert.equal(call.headers.get('x-api-key'), 'synthetic-claude')
+  assert.equal(call.headers.get('authorization'), null)
+  assert.ok(call.headers.get('anthropic-version'))
+  assert.equal(call.redirect, 'error')
+  const body = await call.json()
+  assert.equal(body.model, 'claude-sonnet-5-5')
+  assert.equal(body.stream, true)
+  assert.ok(body.messages.every((m: { role: string }) => m.role === 'user' || m.role === 'assistant'))
+  assert.equal(account().creditReservations, undefined)
+  assert.equal(usage().length, 1)
+  assert.equal(usage()[0].credits, 0)
+  assert.deepEqual(usage()[0].breakdown, [{ model: 'anthropic/claude-sonnet-5.5', gateway: 1, service: 1, calls: 1,
+    usd: 0, credits: 0, inputTokens: 20, cachedInputTokens: 5, outputTokens: 4 }])
+  assert.doesNotMatch(JSON.stringify(usage()) + seen + rest, /synthetic-claude/)
+})
+
+test('a refused Claude key falls back once to the gateway on credits; the upgrade runs one tier up only on the key', async () => {
+  const { f, who, send, path, agent, calls, network, account } = await setup()
+  f.saveAnthropicKey(who.userId, 'synthetic-claude')
+  await claudeAgent(send, agent.id)
+  upgradeSetting(f, who.userId, 1)
+  account().creditBalance = 1000
+  network(req => req.url === anthropic ? new Response(null, { status: 401 }) : answer(0.003))
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.deepEqual(calls.map(c => c.url), [anthropic, router])
+  assert.equal((await calls[0].json()).model, 'claude-opus-5-5', 'Sonnet runs as Opus on the own key')
+  assert.equal((await calls[1].json()).model, 'anthropic/claude-sonnet-5.5', 'the gateway runs the chosen model')
+  assert.doesNotMatch(await calls[1].text().catch(() => ''), /synthetic-claude/)
+  assert.equal(account().creditBalance, 1000 - creditsFor(0.003))
+})
+
+test('an OpenAI key never pays for Claude, nor an Anthropic key for GPT', async () => {
+  for (const [save, model] of [['openai', 'anthropic/claude-sonnet-5.5'], ['anthropic', '@default:standard']] as const) {
+    const { f, who, send, path, agent, calls, network, account } = await setup()
+    if (save === 'openai') f.saveOpenAIKey(who.userId, 'synthetic-key')
+    else f.saveAnthropicKey(who.userId, 'synthetic-key')
+    await claudeAgent(send, agent.id, model)
+    account().creditBalance = 1000
+    network(() => answer(0.003))
+    assert.equal((await send(path, 'POST', input)).status, 200, model)
+    assert.deepEqual(calls.map(c => c.url), [router], model)
+    assert.equal(calls[0].headers.get('authorization'), 'Bearer gateway-only')
+  }
+})

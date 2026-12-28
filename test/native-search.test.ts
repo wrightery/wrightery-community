@@ -250,3 +250,34 @@ test('a personal search runs one tier up when the member turned the upgrade on',
   assert.equal(body.cost.credits, 0)
   assert.equal(body.cost.breakdown[0].model, 'openai/gpt-6.2-sol')
 })
+
+test('a Claude agent on its own Anthropic key asks for web_search by instruction, then answers from the tool result', async () => {
+  const { f, member, org, mock, calls, send } = setup()
+  org.creditBalance = 2000
+  f.saveAnthropicKey(member.userId, 'claude-own')
+  const { agent } = await (await send('/v1/agents','POST',{ name:'Research' })).json()
+  const url = '/v1/agents/' + agent.id
+  assert.equal((await send(url,'PUT',{ webSearch:2, status:1, defaultModel:'anthropic/claude-sonnet-5.5', instruction:'Act as a critic.' })).status,200)
+  const final = 'My analysis [source](' + citation.url + ')'
+  const claude = (content: object[], stop: string) => Response.json({ content, stop_reason: stop, usage: { input_tokens: 30, output_tokens: 6 } })
+  const anthropic = 'https://api.anthropic.com/v1/messages'
+  mock(req => req.url !== anthropic ? routed() : calls.filter(c => c.url === anthropic).length === 1
+    ? claude([{ type:'tool_use', id:'toolu_7', name:'web_search', input:{ query } }], 'tool_use')
+    : claude([{ type:'text', text: final }], 'end_turn'))
+  const result = await send(url+'/chat','POST',{ messages:[{ role:'user', content:'Look up independent reporting' }] })
+  assert.equal(result.status,200)
+  const raw = await result.text()
+  assert.ok(raw.includes(final))
+  assert.doesNotMatch(raw,/toolu_7|claude-own/)
+  const own = calls.filter(c => c.url === anthropic)
+  assert.equal(own.length, 2)
+  assert.ok(own.every(c => c.headers.get('x-api-key') === 'claude-own'))
+  const first = await own[0].json()
+  assert.equal(first.tool_choice.type, 'auto', 'a forced tool becomes an instruction')
+  assert.match(JSON.stringify(first.messages.at(-1)), /Call the web_search tool now/)
+  assert.equal(first.tools[0].name, 'web_search')
+  assert.match(first.system, /critic/)
+  const last = await own[1].json()
+  assert.deepEqual(last.messages.at(-2).content.map((b: { type: string }) => b.type), ['tool_use'])
+  assert.deepEqual(last.messages.at(-1).content.map((b: { type: string }) => b.type), ['tool_result'])
+})

@@ -1,7 +1,8 @@
 import { badBody, conversationHeaders, headers, json, objectWith } from './responses.js'
 import { randomUUID } from 'node:crypto'
 import { findModel, upgradeFor, type Model } from '@wrightery/models'
-import { openAIKey, type Credential } from './credentials.js'
+import { providerKey, type Credential } from './credentials.js'
+import { ANTHROPIC_MESSAGES, anthropicBody, anthropicCompletion, anthropicHeaders } from './anthropic.js'
 import { ACTION_CHAT, credits, creditsFor, FAILED, SUCCEEDED } from './credits.js'
 import { modelFor, readChoices, readOwnKeyUpgrade } from './settings.js'
 import type { Database } from './store.js'
@@ -129,12 +130,14 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
   try {
     const model = await agentModel(db, executor, requested)
     const spec = findModel(model)
-    const eligible = spec?.does.includes('chat') && /^openai\/gpt-\d/.test(model)
+    // A catalog GPT model can run on an OpenAI key, a Claude model on an Anthropic key.
+    const provider = /^openai\/gpt-\d/.test(model) ? 'openai' as const : /^anthropic\/claude-/.test(model) ? 'anthropic' as const : undefined
+    const eligible = spec?.does.includes('chat') && !!provider
     const pay = credits(db.data, payer.organizationId, payer.userId, solutionId, executor.organizationId)
     const id = randomUUID()
     const delegated = executor.userId !== payer.userId || executor.organizationId !== payer.organizationId
-    const personalKey = eligible ? await openAIKey(db, payer) : undefined
-    const appKey = eligible && delegated && !personalKey ? await openAIKey(db, executor) : undefined
+    const personalKey = eligible ? await providerKey(db, payer, provider!) : undefined
+    const appKey = eligible && delegated && !personalKey ? await providerKey(db, executor, provider!) : undefined
     // On the payer's own key, one tier up when they turned that on (the catalog's `upgrade`). Every fallback, the app's
     // key or the gateway, runs the model as chosen.
     const ownModel = personalKey && await readOwnKeyUpgrade(db.settings, payer.organizationId, payer.userId)
@@ -143,13 +146,16 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
     // A refused direct attempt can fall back. A completed answer, tool call or truncated reply cannot be replayed.
     const direct = async (key: string, use = model) => {
       signal.throwIfAborted()
-      const response = await post('https://api.openai.com/v1/chat/completions', 'Bearer ' + key,
-        { ...payload, model: use.slice(7), max_completion_tokens: maxTokens, ...(effort ? {reasoning_effort:effort} : {}) }).catch(() => undefined)
+      const response = await (provider === 'anthropic'
+        ? (db.fetch ?? fetch)(ANTHROPIC_MESSAGES, { method: 'POST', redirect: 'error', cache: 'no-store', signal,
+          headers: anthropicHeaders(key), body: JSON.stringify(anthropicBody(payload, use, maxTokens, effort)) })
+        : post('https://api.openai.com/v1/chat/completions', 'Bearer ' + key,
+          { ...payload, model: use.slice(7), max_completion_tokens: maxTokens, ...(effort ? {reasoning_effort:effort} : {}) })).catch(() => undefined)
       if (!response?.ok) {
         await response?.body?.cancel().catch(() => {})
         return
       }
-      const body = await completion(response, delta)
+      const body: Completion | null = provider === 'anthropic' ? await anthropicCompletion(response, delta) : await completion(response, delta)
       const choice = body?.choices?.[0]
       if (body && (call.improvement && choice?.message || choice?.message?.content || choice?.message?.tool_calls?.length || choice?.finish_reason === 'length'))
         return body
@@ -160,7 +166,7 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
       if (body) {
         const answer = reply(body, ownModel, call.improvement)
         await pay.personalChat(id, tokens(ownModel, body.usage), owner, answer instanceof Response ? FAILED : SUCCEEDED)
-        call.team?.charge({ service:'llm', provider:'openai', model: ownModel, callCount:1, usd:0, credits:0 })
+        call.team?.charge({ service:'llm', provider: provider!, model: ownModel, callCount:1, usd:0, credits:0 })
         return answer
       }
     }
@@ -189,13 +195,14 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
       const result = await post(gateway.url + '/chat/completions', 'Bearer ' + gateway.key, request,
         gateway.fetch ?? db.fetch ?? fetch)
       return { route: personalKey || appKey ? 3 : 2, body: await completion(result, result.ok ? delta : undefined), ok: result.ok }
-    })
+    }, provider)
   } catch { return unavailable() }
 }
 
 // The hold, any refund, and the invoice all use the same authenticated payer.
 async function paidCompletion(pay: ReturnType<typeof credits>, id: string, call: ModelCall, spec: Model,
-  request: { max_tokens: number }, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>) {
+  request: { max_tokens: number }, send: () => Promise<{ route: 1 | 2 | 3; body: Completion | null; ok: boolean }>,
+  provider: string = 'openai') {
   const input = spec.usdPerMillionInput, output = spec.usdPerMillionOutput
   if (input === undefined || output === undefined) return unavailable()
   const model = spec.id
@@ -212,7 +219,7 @@ async function paidCompletion(pay: ReturnType<typeof credits>, id: string, call:
   const { body, ok, route } = result
   const used = tokens(model, body?.usage)
   const answer = ok ? reply(body, model, call.improvement) : unavailable()
-  // Subscription grants affect our upstream bill only. Price app-funded OpenAI tokens at the catalog rate.
+  // Subscription grants affect our upstream bill only. Price app-funded OpenAI or Anthropic tokens at the catalog rate.
   const reported = route === 1 ? undefined : body?.usage?.cost
   const tokenUsd = (used.inputTokens * input + used.cachedInputTokens * (spec.usdPerMillionCachedInput ?? input) +
     used.outputTokens * output) / 1e6
@@ -226,7 +233,7 @@ async function paidCompletion(pay: ReturnType<typeof credits>, id: string, call:
   const settlement = await pay.settle(id, [{ ...used, gateway: route, usd }],
     answer instanceof Response ? FAILED : SUCCEEDED)
   if ('status' in settlement) return unavailable()
-  call.team?.charge({ service:'llm', provider:route === 1 ? 'openai' : 'openrouter', model, callCount:1, usd, credits:settlement.credits })
+  call.team?.charge({ service:'llm', provider:route === 1 ? provider : 'openrouter', model, callCount:1, usd, credits:settlement.credits })
   return answer
 }
 
