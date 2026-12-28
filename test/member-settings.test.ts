@@ -93,6 +93,26 @@ test('a change names only personal use cases and their options; anything else is
   assert.equal(text.resources.length, 0)
 })
 
+test('a member turns the own-key upgrade on and off (1 / -1) for themselves only, keeping their model choices', async () => {
+  const { f, first, second } = setup()
+  const [alice, bob] = f.members
+  const on = await first('/settings', 'PATCH', { upgradeOnOwnKey: 1 })
+  assert.equal(on.status, 200)
+  assert.equal((await on.json()).settings.upgradeOnOwnKey, 1)
+  const row = f.rows.get(own(alice.userId))!
+  assert.deepEqual([row.upgradeOnOwnKey, row.models, row.ownedBy, row.modifiedBy], [1, {}, alice.userId, alice.userId])
+  assert.equal((await (await second('/settings')).json()).settings.upgradeOnOwnKey, undefined, "another member's is never read")
+  await first('/settings', 'PATCH', { models: { dictation: 'qwen/qwen-audio-3.1-asr-flash' } })
+  assert.equal(f.rows.get(own(alice.userId))!.upgradeOnOwnKey, 1, 'a model choice keeps the setting')
+  const off: View & { settings: { upgradeOnOwnKey?: number } } = await (await first('/settings', 'PATCH', { upgradeOnOwnKey: -1 })).json()
+  assert.deepEqual(off.settings, { models: { dictation: 'qwen/qwen-audio-3.1-asr-flash' }, upgradeOnOwnKey: -1 })
+  for (const body of [{ upgradeOnOwnKey: 0 }, { upgradeOnOwnKey: true }, { upgradeOnOwnKey: '1' }, { upgradeOnOwnKey: null },
+    { upgradeOnOwnKey: 1, userId: bob.userId }, {}])
+    assert.equal((await first('/settings', 'PATCH', body)).status, 400, JSON.stringify(body))
+  assert.equal(f.rows.get(own(alice.userId))!.upgradeOnOwnKey, -1)
+  assert.equal(f.rows.has(own(bob.userId)), false)
+})
+
 test("a record that is not exactly the caller's own is never read", async () => {
   const { f, first } = setup()
   const [alice, bob] = f.members

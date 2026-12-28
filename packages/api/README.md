@@ -1,5 +1,11 @@
 # @wrightery/api
 
+In 0.39.0, a member can run their own-key calls one tier up. `PATCH /api/v1/me/settings` with
+`{ "upgradeOnOwnKey": 1 }` turns it on and `-1` turns it off; `GET` returns it in `settings` once set. With it on,
+a GPT call that runs directly on the member's own OpenAI key (agent and team chats, editor chats, web search) uses
+the catalog's `upgrade` for its model, so GPT-6.1 Terra runs as GPT-6.2 Sol and Sol as GPT-6.3 Astra. A fallback to
+the app's key or to OpenRouter runs the model as chosen and is charged as before.
+
 In 0.38.0, `GET /api/v1/teams/{id}/chat` reads the available conversation roster. Use a member key to
 `POST` a turn to the same path. Send `messages` ending with a user question. Optionally restrict the
 roster with `memberIds`, or set `answerAll` with those IDs for named replies. The decision model scores

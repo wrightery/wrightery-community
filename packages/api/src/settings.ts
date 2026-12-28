@@ -27,8 +27,10 @@ export const PERSONAL = useCases.filter(useCase => useCase.personal === 1).map(u
 const personal = new Set(PERSONAL)
 
 type Choices = Record<string, string>
+// `upgradeOnOwnKey` (a person's row only) is on/off: `1` runs a call on their own provider key one tier up (the
+// catalog's `upgrade`), `-1` or absent runs the chosen model.
 type Row = { id: string; partitionKey: string; entityName: string; entityType: string; models: Choices; _etag: string
-  createdAt: string; createdBy: string; updatedAt?: string; updatedBy?: string; userId?: string }
+  createdAt: string; createdBy: string; updatedAt?: string; updatedBy?: string; userId?: string; upgradeOnOwnKey?: 1 | -1 }
 
 const option = ({ id, does: _, ...model }: Model): ModelOption => ({ model: id, ...model })
 const serves = (id: string | undefined, useCase: UseCase) => !!id && !!byId.get(id)?.does.includes(useCase.needs)
@@ -140,8 +142,8 @@ export function searchService(own: Choices, organization: Choices) {
  * What a person sees: their own choices, and each personal use case with what runs when they choose nothing (the
  * organization's model) and the options the organization's settings give it.
  */
-export function memberView(own: Choices, organization: Choices) {
-  return { settings: { models: own }, useCases: PERSONAL.map(key =>
+export function memberView(own: Choices, organization: Choices, upgradeOnOwnKey?: 1 | -1) {
+  return { settings: { models: own, ...(upgradeOnOwnKey ? { upgradeOnOwnKey } : {}) }, useCases: PERSONAL.map(key =>
     ({ key, defaultModel: modelFor(key, organization), options: offers(key, organization) })), creditsPerUsd: catalog.creditsPerUsd }
 }
 
@@ -159,6 +161,25 @@ const ownChoices = (row: Row | undefined): Choices =>
 /** One person's own choices in their organization, only those they made. */
 export const readMemberChoices = async (settings: Container, organizationId: string, userId: string): Promise<Choices> =>
   ownChoices(await readMemberRow(settings, organizationId, userId))
+
+const upgradeOf = (row: Row | undefined) => row?.upgradeOnOwnKey === 1 || row?.upgradeOnOwnKey === -1 ? row.upgradeOnOwnKey : undefined
+
+/** Whether a person runs calls on their own provider key one tier up (their `upgradeOnOwnKey` is `1`). */
+export const readOwnKeyUpgrade = async (settings: Container, organizationId: string, userId: string): Promise<boolean> =>
+  upgradeOf(await readMemberRow(settings, organizationId, userId)) === 1
+
+// A person's change: `{ models?, upgradeOnOwnKey? }`, at least one and nothing else. `models` as applyMemberChange
+// takes it; `upgradeOnOwnKey` on/off, `1` or `-1`. The row's values after the change, or nothing when refused.
+function memberChange(row: Row | undefined, body: unknown, organization: Choices) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return
+  const { models, upgradeOnOwnKey, ...rest } = body as Record<string, unknown>
+  if (Object.keys(rest).length || (models === undefined && upgradeOnOwnKey === undefined)) return
+  if (upgradeOnOwnKey !== undefined && upgradeOnOwnKey !== 1 && upgradeOnOwnKey !== -1) return
+  const next = models === undefined ? ownChoices(row) : applyMemberChange(ownChoices(row), { models }, organization)
+  if (!next) return
+  const upgrade = upgradeOnOwnKey === undefined ? upgradeOf(row) : upgradeOnOwnKey
+  return { models: next, ...(upgrade ? { upgradeOnOwnKey: upgrade } : {}) }
+}
 
 export function modelSettings(settings: Container, organizationId: string, userId: string) {
   const item = settings.item(SETTING, organizationId)
@@ -199,22 +220,22 @@ export function memberModelSettings(settings: Container, organizationId: string,
     if (request.method !== 'GET' && request.method !== 'PATCH') return allowed('GET, PATCH')
     const [row, organization] = await Promise.all([readMemberRow(settings, organizationId, userId),
       readChoices(settings, organizationId)])
-    if (request.method === 'GET') return json(memberView(ownChoices(row), organization))
-    const next = applyMemberChange(ownChoices(row), await request.json().catch(() => null), organization)
+    if (request.method === 'GET') return json(memberView(ownChoices(row), organization, upgradeOf(row)))
+    const next = memberChange(row, await request.json().catch(() => null), organization)
     if (!next) return badBody()
     const now = new Date().toISOString()
     if (row) {
-      await item.replace({ ...row, models: next, updatedAt: now, updatedBy: userId, modifiedBy: userId }, condition(row))
+      await item.replace({ ...row, ...next, updatedAt: now, updatedBy: userId, modifiedBy: userId }, condition(row))
     } else {
       try {
         await settings.items.create({ id, partitionKey: organizationId, entityName: 'Setting', entityType: 'MemberModelSettings',
-          userId, models: next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId,
+          userId, ...next, createdAt: now, createdBy: userId, updatedAt: now, updatedBy: userId,
           ownedBy: userId, modifiedBy: userId })
       } catch (error) {
         if ((error as { code?: number }).code === 409) return json({ error: 'conflict' }, 409)
         throw error
       }
     }
-    return json(memberView(next, organization))
+    return json(memberView(next.models, organization, next.upgradeOnOwnKey))
   }
 }

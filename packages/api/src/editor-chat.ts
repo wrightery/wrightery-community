@@ -1,9 +1,9 @@
 import { badBody, headers, json, objectWith } from './responses.js'
 import { randomUUID } from 'node:crypto'
-import { findModel, type Model } from '@wrightery/models'
+import { findModel, upgradeFor, type Model } from '@wrightery/models'
 import { openAIKey, type Credential } from './credentials.js'
 import { ACTION_CHAT, credits, creditsFor, FAILED, SUCCEEDED } from './credits.js'
-import { modelFor, readChoices } from './settings.js'
+import { modelFor, readChoices, readOwnKeyUpgrade } from './settings.js'
 import type { Database } from './store.js'
 import { searchWeb } from './native-search.js'
 
@@ -116,12 +116,16 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
     const delegated = executor.userId !== payer.userId || executor.organizationId !== payer.organizationId
     const personalKey = eligible ? await openAIKey(db, payer) : undefined
     const appKey = eligible && delegated && !personalKey ? await openAIKey(db, executor) : undefined
+    // On the payer's own key, one tier up when they turned that on (the catalog's `upgrade`). Every fallback, the app's
+    // key or the gateway, runs the model as chosen.
+    const ownModel = personalKey && await readOwnKeyUpgrade(db.settings, payer.organizationId, payer.userId)
+      ? upgradeFor(model, 'chat') ?? model : model
 
     // A refused direct attempt can fall back. A completed answer, tool call or truncated reply cannot be replayed.
-    const direct = async (key: string) => {
+    const direct = async (key: string, use = model) => {
       signal.throwIfAborted()
       const response = await post('https://api.openai.com/v1/chat/completions', 'Bearer ' + key,
-        { ...payload, model: model.slice(7), max_completion_tokens: maxTokens }).catch(() => undefined)
+        { ...payload, model: use.slice(7), max_completion_tokens: maxTokens }).catch(() => undefined)
       if (!response?.ok) {
         await response?.body?.cancel().catch(() => {})
         return
@@ -133,11 +137,11 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
     }
     // Only a requester supplying their own key is exempt from Wrightery model charges.
     if (personalKey) {
-      const body = await direct(personalKey)
+      const body = await direct(personalKey, ownModel)
       if (body) {
         const answer = reply(body)
-        await pay.personalChat(id, tokens(model, body.usage), owner, answer instanceof Response ? FAILED : SUCCEEDED)
-        call.team?.charge({ service:'llm', provider:'openai', model, callCount:1, usd:0, credits:0 })
+        await pay.personalChat(id, tokens(ownModel, body.usage), owner, answer instanceof Response ? FAILED : SUCCEEDED)
+        call.team?.charge({ service:'llm', provider:'openai', model: ownModel, callCount:1, usd:0, credits:0 })
         return answer
       }
     }

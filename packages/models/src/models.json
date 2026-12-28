@@ -278,6 +278,7 @@
       "id": "openai/gpt-6.2-sol",
       "name": "GPT-6.2 Sol",
       "maker": "OpenAI",
+      "upgrade": "openai/gpt-6.3-astra",
       "summary": "An efficient, versatile OpenAI model for everyday work, one step below Astra.",
       "points": [
         "A newer version of GPT-6.1 Sol.",
@@ -302,6 +303,7 @@
       "id": "openai/gpt-6.1-terra",
       "name": "GPT-6.1 Terra",
       "maker": "OpenAI",
+      "upgrade": "openai/gpt-6.2-sol",
       "summary": "OpenAI's mid-priced model for everyday writing, coding and agent work.",
       "points": [
         "Particularly good at understanding screenshots.",
@@ -325,6 +327,7 @@
       "id": "openai/gpt-6-luna",
       "name": "GPT-6 Luna",
       "maker": "OpenAI",
+      "upgrade": "openai/gpt-6.1-terra",
       "summary": "OpenAI's fast, low-cost model for high-volume work.",
       "points": [
         "Good for chat, sorting and other quick, light steps.",
@@ -376,6 +379,7 @@
       "id": "anthropic/claude-opus-5.5",
       "name": "Claude Opus 5.5",
       "maker": "Anthropic",
+      "upgrade": "anthropic/claude-fable-5.2",
       "summary": "Anthropic's flagship for demanding reasoning, coding and long, multi-step agent work.",
       "points": [
         "Particularly good at large, multi-step changes in big codebases.",
@@ -401,6 +405,7 @@
       "name": "Claude Sonnet 5.5",
       "usdPerCall": 0.01,
       "maker": "Anthropic",
+      "upgrade": "anthropic/claude-opus-5.5",
       "summary": "Anthropic's model for well-scoped everyday work.",
       "points": [
         "Especially good at building features and fixing bugs.",
@@ -424,6 +429,7 @@
       "id": "anthropic/claude-haiku-5.5",
       "name": "Claude Haiku 5.5",
       "maker": "Anthropic",
+      "upgrade": "anthropic/claude-sonnet-5.5",
       "summary": "Anthropic's small, fast model for high-volume, low-cost work.",
       "points": [
         "Good for summaries, helper agents and browsing.",
@@ -1114,6 +1120,7 @@
       "id": "anthropic/claude-opus-5.6",
       "name": "Claude Opus 5.6",
       "maker": "Anthropic",
+      "upgrade": "anthropic/claude-fable-5.2",
       "summary": "Works through complex reasoning, code changes and long writing projects.",
       "does": [
         "artifact.generate",
@@ -1135,6 +1142,7 @@
       "id": "anthropic/claude-sonnet-5.6",
       "name": "Claude Sonnet 5.6",
       "maker": "Anthropic",
+      "upgrade": "anthropic/claude-opus-5.6",
       "summary": "Handles everyday writing, coding and repeated tasks that use tools.",
       "does": [
         "artifact.generate",
