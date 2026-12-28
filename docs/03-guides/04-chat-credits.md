@@ -1,22 +1,22 @@
 # Who pays for an agent chat?
 
-**Your organization pays any Wrightery credits your message uses**, even when the app owns the agent. If you belong to several organizations, the charge goes to the one you’re using for the chat. A direct reply using your own OpenAI API key costs **zero Wrightery model credits**.
+**Your organization pays any Wrightery credits your message uses**, even when the app owns the agent. If you belong to several organizations, the charge goes to the one you’re using for the chat. A direct reply using your own OpenAI or Claude API key costs **zero Wrightery model credits**.
 
-These rules cover signed-in chats with one agent in apps that support personal OpenAI keys. Some team chats and agents with tools use different settings. Check whether your chat supports personal keys before relying on a zero-credit reply.
+These rules cover signed-in chats with one agent in apps that support personal OpenAI and Claude keys. Some team chats and agents with tools use different settings. Check whether your chat supports personal keys before relying on a zero-credit reply.
 
 [Download this guide as a PDF](_files/Wrightery-Chat-Credits.pdf)
 
 ## Which key does the agent use?
 
-For a supported GPT model, Wrightery tries your personal OpenAI key first. The app can use its own key when you haven’t saved one. Wrightery looks up your key using your signed-in account. You don’t need to send it to the agent or its owner.
+For a supported GPT model, Wrightery tries your personal OpenAI key first, and for a Claude model your personal Claude (Anthropic) key. The app can use its own key when you haven’t saved one. Wrightery looks up your key using your signed-in account. You don’t need to send it to the agent or its owner.
 
-| What happens | Whose OpenAI key is used? | Wrightery model credits |
+| What happens | Whose key is used? | Wrightery model credits |
 | --- | --- | --- |
 | Your own agent replies using your key | Yours | 0 |
 | The app’s agent replies using your key, even if the app has one too | Yours | 0 |
 | You have no key and the app’s key works | The app’s | Charged to your organization |
 | Neither key is available and OpenRouter handles the reply | Neither | Charged to your organization |
-| OpenAI declines a request and OpenRouter handles the reply | Yours or the app’s for the first attempt | Charged once to your organization |
+| OpenAI or Anthropic declines a request and OpenRouter handles the reply | Yours or the app’s for the first attempt | Charged once to your organization |
 
 **If you own the app**, the same rules apply when you sign in for your own work. A direct reply on your key costs zero model credits. If OpenRouter handles it, your organization pays. When a customer uses your agent through their own account, their organization covers any Wrightery charges.
 
@@ -33,8 +33,7 @@ Yes. In your profile, under your OpenAI and Claude keys, turn on **Upgrade one t
 | Claude Sonnet 5.5 or 5.6 | Claude Opus 5.5 or 5.6 |
 | Claude Opus 5.5 or 5.6 | Claude Fable 5.2 |
 
-GPT-6.3 Astra and Claude Fable 5.2 are the top models and stay as they are. The upgrade costs zero Wrightery credits, but the better model uses more of your OpenAI or Anthropic allowance. When your key fails and the app's key or OpenRouter handles the reply, it runs the model you chose and is charged as usual. Today the upgrade applies to GPT calls; Claude calls follow the same table once they run on your own Claude key.
-
+GPT-6.3 Astra and Claude Fable 5.2 are the top models and stay as they are. The upgrade costs zero Wrightery credits, but the better model uses more of your OpenAI or Anthropic allowance. When your key fails and the app’s key or OpenRouter handles the reply, it runs the model you chose and is charged as usual. 
 ## Why did the same agent cost credits this time?
 
 Suppose you ask the app’s writing agent to edit a paragraph. Today your key works, so the edit costs zero model credits. Tomorrow OpenAI declines your key because you’ve reached a limit. Before a reply starts, Wrightery can try once through OpenRouter, a separate service that can provide the same model. If it succeeds, your organization pays for that reply.
@@ -45,7 +44,7 @@ When your key fails, Wrightery goes straight to OpenRouter without trying the ap
 
 ### I saved a key. Does that cover everything?
 
-Your OpenAI key only covers supported GPT calls that succeed directly. Other models can use credits. Tools such as web search can also cost credits. For example, if the reply costs 0 model credits and a search costs 2 credits, your organization pays 2 credits in total.
+Your OpenAI key only covers supported GPT calls, and your Claude key only Claude calls, that succeed directly. Other models can use credits. Tools such as web search can also cost credits. For example, if the reply costs 0 model credits and a search costs 2 credits, your organization pays 2 credits in total.
 
 ### My OpenAI account shows no usage. Why did my balance drop?
 
@@ -61,7 +60,7 @@ Wrightery reserves credits before a paid request. The final cost depends on the 
 
 ## How to check a charge
 
-1. In your profile, check that your OpenAI key is saved for the account and organization you used for the chat.
+1. In your profile, check that your OpenAI or Claude key is saved for the account and organization you used for the chat.
 2. In **Activity**, if available, find the message by time. Check the model, any tools and the credits charged. The organization’s balance can also change when other members use credits.
 3. If the charge is still unclear, give support the organization, agent name, approximate time with time zone, and credit amount. **Never include your API key.**
 

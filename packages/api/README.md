@@ -1,5 +1,11 @@
 # @wrightery/api
 
+In 0.42.0, a catalog Claude model runs on the member's own Anthropic key the way a GPT model runs on their OpenAI
+key: agent and team chats, a work's conversation and improvements call Anthropic's Messages API directly, streamed,
+at zero Wrightery credits. The key is the member's `setting-user-anthropic-{userId}` setting (`UserAnthropic`). A
+forced tool becomes an instruction with `tool_choice: auto`, since the top Claude models refuse a forced one. A refusal
+before output falls back once to the gateway on credits, and `upgradeOnOwnKey` applies to Claude as to GPT.
+
 In 0.41.0, send `POST /api/v1/improvements` with a member key and `{text, prompt, model?, reasoningEffort?}`.
 The response contains the actual `model` and the rewritten `text`. The default role is `@default:assistant`
 (Improve with AI). A direct OpenAI call follows the payer’s own-key upgrade setting and uses zero model credits.

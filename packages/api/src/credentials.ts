@@ -124,7 +124,8 @@ export function memberKeys(db: Database, organizationId: string, userId: string)
 }
 
 // Only registered settings are visible. Never pass a client-supplied database path to Cosmos.
-const connections = new Map([['openai', { prefix: 'setting-user-openai-', type: 'UserOpenAI' }]])
+const connections = new Map([['openai', { prefix: 'setting-user-openai-', type: 'UserOpenAI' }],
+  ['anthropic', { prefix: 'setting-user-anthropic-', type: 'UserAnthropic' }]])
 async function connection(db: Database, org: string, userId: string, kind: string) {
   const spec = connections.get(kind)
   if (!spec) return
@@ -144,6 +145,11 @@ export function connectionStatus(db: Database, org: string, userId: string) {
 
 // Server transport only. The status endpoint never decrypts the key.
 export async function openAIKey(db: Database, owner: { organizationId: string; userId: string }) {
-  const field = (await connection(db, owner.organizationId, owner.userId, 'openai'))?.encrypted
+  return providerKey(db, owner, 'openai')
+}
+
+// A person's own key for a model provider: OpenAI for the catalog's GPT models, Anthropic for its Claude models.
+export async function providerKey(db: Database, owner: { organizationId: string; userId: string }, provider: 'openai' | 'anthropic') {
+  const field = (await connection(db, owner.organizationId, owner.userId, provider))?.encrypted
   return field && unseal(field, db.encryptionKey)
 }

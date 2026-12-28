@@ -123,7 +123,9 @@ export function fixture(organizationId = randomUUID(), firstId = randomUUID(), e
   const db = { encryptionKey, data: { item, items }, settings: { item, items } } as unknown as Database
   const saveOpenAIKey = (userId: string, value: string) => put('setting-user-openai-' + userId, 'Setting',
     { entityType: 'UserOpenAI', ownedBy: userId, apiKeyEncrypted: seal(value, encryptionKey) })
-  return { organizationId, ownerId, members, orgKey, rows, issue, db, saveOpenAIKey }
+  const saveAnthropicKey = (userId: string, value: string) => put('setting-user-anthropic-' + userId, 'Setting',
+    { entityType: 'UserAnthropic', ownedBy: userId, apiKeyEncrypted: seal(value, encryptionKey) })
+  return { organizationId, ownerId, members, orgKey, rows, issue, db, saveOpenAIKey, saveAnthropicKey }
 }
 
 type Member = { userId: string; token: string }
