@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { findModel } from '@wrightery/models'
+import { findModel, upgradeFor } from '@wrightery/models'
 import { openAIKey } from './credentials.js'
 import { ACTION_CHAT, credits, creditsFor, FAILED, SUCCEEDED } from './credits.js'
 import { badBody, json, objectWith } from './responses.js'
-import { readChoices, readMemberChoices, searchService } from './settings.js'
+import { readChoices, readMemberChoices, readOwnKeyUpgrade, searchService } from './settings.js'
 import type { Database } from './store.js'
 
 const instructions = 'Use the web search tool once to research the supplied public search terms. ' +
@@ -78,7 +78,9 @@ export async function searchWeb(db: Database, request: Request, payer: { organiz
   try {
     const key = await openAIKey(db, payer)
     if (key) {
-      const model = directModel
+      // One tier up when the payer turned that on (the catalog's `upgrade`); the paid route below keeps its models.
+      const model = await readOwnKeyUpgrade(db.settings, payer.organizationId, payer.userId)
+        ? upgradeFor(directModel, 'web-search') ?? directModel : directModel
       const response = await post('https://api.openai.com/v1/responses', key, {
         model: model.slice(7), instructions, input, store: false, max_output_tokens: maxTokens,
         tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'required', max_tool_calls: 1,

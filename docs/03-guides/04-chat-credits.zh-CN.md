@@ -20,6 +20,21 @@
 
 **如果你是应用所有者（App User）**，本人登录后为自己使用 Agent，也适用同一规则。自己的 Key 直连成功，模型积分为 0。改由 OpenRouter 回复，就扣你所在组织的积分。客户用自己的账号调用你的 Agent 时，产生的 Wrightery 费用由客户所在的组织承担。
 
+## 用自己的 Key 时能换更好的模型吗？
+
+可以。在个人资料的 OpenAI 和 Claude Key 下面，打开 **Upgrade one tier on my own key**（用自己的 Key 时升一档）。之后每次用你自己的 Key 完成的调用，都会换成同一厂商高一档的模型：
+
+| 选定的模型 | 用你自己的 Key 时实际使用 |
+| --- | --- |
+| GPT-6 Luna | GPT-6.1 Terra |
+| GPT-6.1 Terra | GPT-6.2 Sol |
+| GPT-6.2 Sol | GPT-6.3 Astra |
+| Claude Haiku 5.5 | Claude Sonnet 5.5 |
+| Claude Sonnet 5.5 或 5.6 | Claude Opus 5.5 或 5.6 |
+| Claude Opus 5.5 或 5.6 | Claude Fable 5.2 |
+
+GPT-6.3 Astra 和 Claude Fable 5.2 已经是最高档，保持不变。升级不扣 Wrightery 积分，但更好的模型会用掉更多你在 OpenAI 或 Anthropic 的额度。如果你的 Key 失败，改由应用方的 Key 或 OpenRouter 回复，就按你选定的模型运行，照常计费。目前升级适用于 GPT 调用；Claude 调用开始使用你自己的 Claude Key 后，也按同一张表升级。
+
 ## 为什么同一个 Agent 今天没扣分，明天却扣了？
 
 假设你请应用里的写作 Agent 润色一段文字。今天你的 Key 直连成功，模型积分为 0。明天你的 Key 达到使用上限，OpenAI 拒绝了请求。如果还没开始回复，Wrightery 可以自动通过 OpenRouter 再试一次。OpenRouter 是另一个能提供相同模型的服务。它成功回复后，就会扣你所在组织的积分。

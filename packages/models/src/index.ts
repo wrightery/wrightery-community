@@ -8,10 +8,12 @@ export type PriceField = (typeof PRICE_FIELDS)[number]
 /**
  * One model: its gateway ID, the work it can do (`does`), what it is good at in plain words (`summary`, `points`) and
  * its price. `live` names the model's live variant, which writes the words while the person speaks: its own catalog
- * entry, with its own price, that does `audio.transcribe.live` and so is offered by no use case.
+ * entry, with its own price, that does `audio.transcribe.live` and so is offered by no use case. `upgrade` names the
+ * same maker's model one tier up, which a call on the payer's own provider key runs instead when the payer turned
+ * that on (their settings' `upgradeOnOwnKey`); the top model of a maker has none.
  */
 export type Model = { id: string; name: string; maker: string; summary: string; points?: string[]; does: string[]
-  live?: string } & Partial<Record<PriceField, number>>
+  live?: string; upgrade?: string } & Partial<Record<PriceField, number>>
 
 /**
  * One use case: what a settings page calls it (`title`, `label`, `help`), the work its models must do (`needs`) and
@@ -34,3 +36,13 @@ const models = new Map(catalog.models.map(model => [model.id, model]))
 const useCases = new Map(catalog.useCases.map(useCase => [useCase.key, useCase]))
 export const findModel = (id: string): Model | undefined => models.get(id)
 export const findUseCase = (key: string): UseCase | undefined => useCases.get(key)
+
+/**
+ * The model one tier up from `id` (its `upgrade`) when that model is the same maker's (its ID's provider prefix) and
+ * does `work`, else nothing: what a call on the payer's own key runs when they turned the upgrade on.
+ */
+export function upgradeFor(id: string, work: string): string | undefined {
+  const target = models.get(id)?.upgrade
+  const spec = target ? models.get(target) : undefined
+  return spec && spec.id.split('/')[0] === id.split('/')[0] && spec.does.includes(work) ? spec.id : undefined
+}

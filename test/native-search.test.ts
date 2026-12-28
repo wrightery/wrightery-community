@@ -235,3 +235,18 @@ test('auto only searches on a tool call, and a failed final pass never returns t
     assert.equal(calls.length,before+3)
   }
 })
+
+test('a personal search runs one tier up when the member turned the upgrade on', async () => {
+  const { f, member, mock, run, calls } = setup()
+  f.saveOpenAIKey(member.userId, 'personal')
+  f.rows.set('member-model-settings-' + member.userId, { id: 'member-model-settings-' + member.userId,
+    partitionKey: f.organizationId, entityName: 'Setting', entityType: 'MemberModelSettings', userId: member.userId,
+    models: {}, upgradeOnOwnKey: 1, _etag: 'v0' })
+  mock(() => Response.json({ status: 'completed', output: [{ type: 'web_search_call', status: 'completed' },
+    { type: 'message', content: [{ type: 'output_text', text: 'Found', annotations: [citation] }] }],
+    usage: { input_tokens: 50, output_tokens: 5 } }))
+  const body = await (await run()).json()
+  assert.equal((await calls[0].json()).model, 'gpt-6.2-sol')
+  assert.equal(body.cost.credits, 0)
+  assert.equal(body.cost.breakdown[0].model, 'openai/gpt-6.2-sol')
+})

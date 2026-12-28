@@ -150,3 +150,36 @@ test('members sharing one organization pay for app-provided tokens while the sig
   assert.equal(account().creditBalance, 1000 - charge)
   assert.deepEqual(calls.map(req => req.url), [direct, direct])
 })
+
+// A person's upgrade setting (their member model settings row's `upgradeOnOwnKey`).
+const upgradeSetting = (f: ReturnType<typeof fixture>, userId: string, upgradeOnOwnKey: 1 | -1) =>
+  f.rows.set('member-model-settings-' + userId, { id: 'member-model-settings-' + userId, partitionKey: f.organizationId,
+    entityName: 'Setting', entityType: 'MemberModelSettings', userId, models: {}, upgradeOnOwnKey, _etag: 'v0' })
+
+test('on their own key a payer who turned the upgrade on runs one tier up; every fallback runs the chosen model', async () => {
+  const { f, who, send, path, calls, network, usage, account } = await setup()
+  f.saveOpenAIKey(who.userId, 'synthetic-personal')
+  upgradeSetting(f, who.userId, 1)
+  network(() => answer(1))
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.equal((await calls[0].json()).model, 'gpt-6.2-sol', 'Terra runs as Sol on the own key')
+  assert.equal((usage()[0].breakdown as { model: string }[])[0].model, 'openai/gpt-6.2-sol')
+  assert.equal(usage()[0].credits, 0)
+  account().creditBalance = 1000
+  network(req => req.url === direct ? new Response(null, { status: 401 }) : answer(0.003))
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.deepEqual(calls.slice(1).map(c => c.url), [direct, router])
+  assert.equal((await calls[1].json()).model, 'gpt-6.2-sol')
+  assert.equal((await calls[2].json()).model, 'openai/gpt-6.1-terra', 'the gateway runs the chosen model on credits')
+  assert.equal(account().creditBalance, 1000 - creditsFor(0.003))
+})
+
+test('the upgrade turned off, or another member’s, leaves the chosen model on the own key', async () => {
+  const { f, who, send, path, calls, network } = await setup()
+  f.saveOpenAIKey(who.userId, 'synthetic-personal')
+  upgradeSetting(f, who.userId, -1)
+  upgradeSetting(f, f.members[1].userId, 1)
+  network(() => answer(1))
+  assert.equal((await send(path, 'POST', input)).status, 200)
+  assert.equal((await calls[0].json()).model, 'gpt-6.1-terra')
+})

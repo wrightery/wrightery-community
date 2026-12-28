@@ -20,6 +20,21 @@ For a supported GPT model, Wrightery tries your personal OpenAI key first. The a
 
 **If you own the app**, the same rules apply when you sign in for your own work. A direct reply on your key costs zero model credits. If OpenRouter handles it, your organization pays. When a customer uses your agent through their own account, their organization covers any Wrightery charges.
 
+## Can my own key use a better model?
+
+Yes. In your profile, under your OpenAI and Claude keys, turn on **Upgrade one tier on my own key**. Each call that runs on your own key then uses the next model up from the same maker:
+
+| Chosen model | Runs on your own key as |
+| --- | --- |
+| GPT-6 Luna | GPT-6.1 Terra |
+| GPT-6.1 Terra | GPT-6.2 Sol |
+| GPT-6.2 Sol | GPT-6.3 Astra |
+| Claude Haiku 5.5 | Claude Sonnet 5.5 |
+| Claude Sonnet 5.5 or 5.6 | Claude Opus 5.5 or 5.6 |
+| Claude Opus 5.5 or 5.6 | Claude Fable 5.2 |
+
+GPT-6.3 Astra and Claude Fable 5.2 are the top models and stay as they are. The upgrade costs zero Wrightery credits, but the better model uses more of your OpenAI or Anthropic allowance. When your key fails and the app's key or OpenRouter handles the reply, it runs the model you chose and is charged as usual. Today the upgrade applies to GPT calls; Claude calls follow the same table once they run on your own Claude key.
+
 ## Why did the same agent cost credits this time?
 
 Suppose you ask the app’s writing agent to edit a paragraph. Today your key works, so the edit costs zero model credits. Tomorrow OpenAI declines your key because you’ve reached a limit. Before a reply starts, Wrightery can try once through OpenRouter, a separate service that can provide the same model. If it succeeds, your organization pays for that reply.
