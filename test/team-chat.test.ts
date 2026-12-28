@@ -137,3 +137,63 @@ test('a low balance limits the responder list and a profile time zone wins over 
   await events({memberIds:[ids[0]],timeZone:'America/Vancouver'})
   assert.match(calls[0].messages[0].content,/Asia\/Tokyo/)
 })
+
+test('a model offered search streams visible text before the provider finishes', {timeout:3000}, async()=>{
+  const {run,ids,mock,f,usage}=await setup()
+  f.rows.get(ids[1])!.webSearch=1
+  let finish!:()=>void
+  mock(req=>{
+    assert.equal(req.stream,true)
+    assert.equal(req.tools[0].function.name,'web_search')
+    return new Response(new ReadableStream({start(out){
+      const send=(data:object)=>out.enqueue(new TextEncoder().encode('data: '+JSON.stringify(data)+'\n\n'))
+      send({choices:[{delta:{content:'First paragraph'}}]})
+      finish=()=>{
+        send({choices:[{delta:{content:' and last.'},finish_reason:'stop'}]})
+        send({usage:{cost:0.001}})
+        out.close()
+      }
+    }}),{headers:{'content-type':'text/event-stream'}})
+  })
+  const reader=(await run({memberIds:[ids[1]]})).body!.pipeThrough(new TextDecoderStream()).getReader()
+  let raw=''
+  while(!raw.includes('First paragraph')){
+    const chunk=await reader.read()
+    assert.ok(!chunk.done)
+    raw+=chunk.value
+  }
+  assert.doesNotMatch(raw,/"type":"reply"/)
+  finish()
+  for(;;){const chunk=await reader.read();if(chunk.done)break;raw+=chunk.value}
+  const events=raw.trim().split('\n').map(v=>JSON.parse(v))
+  assert.equal(events.filter(e=>e.type==='reply').length,1)
+  assert.equal(events.find(e=>e.type==='reply').text,'First paragraph and last.')
+  assert.equal(usage().length,1)
+})
+
+test('fragmented tool calls stay private, remove tentative prose and run once before the streamed answer',async()=>{
+  const {events,ids,mock,f,usage}=await setup()
+  f.rows.get(ids[1])!.webSearch=1
+  let lookups=0
+  mock(req=>{
+    const sse=(chunks:object[])=>new Response([...chunks,{usage:{cost:0.001}}].map(v=>'data: '+JSON.stringify(v)+'\n\n').join(''),
+      {headers:{'content-type':'text/event-stream'}})
+    if(req.tools?.[0]?.function?.name==='web_search')return sse([
+      {choices:[{delta:{content:'Wait'}}]},
+      {choices:[{delta:{tool_calls:[{index:0,id:'lookup',function:{name:'web_search',arguments:'{"query":"pub'}}]}}]},
+      {choices:[{delta:{tool_calls:[{index:0,function:{arguments:'lic fact"}'}}]},finish_reason:'tool_calls'}]},
+    ])
+    if(req.messages.at(-1).role==='tool')return sse([
+      {choices:[{delta:{content:'Verified '}}]},
+      {choices:[{delta:{content:'fact'},finish_reason:'stop'}]},
+    ])
+    lookups++
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'Evidence',annotations:[{type:'url_citation',
+      url_citation:{url:'https://example.org/source'}}]}}],usage:{server_tool_use:{web_search_requests:1},prompt_tokens:23,completion_tokens:4,cost:0.018}})
+  })
+  const turn=await events({memberIds:[ids[1]],costs:true})
+  assert.equal(lookups,1)
+  assert.deepEqual(turn.filter(e=>e.type==='delta').map(e=>e.reset?'reset':e.delta),['Wait','reset','Verified ','fact'])
+  assert.equal(turn.find(e=>e.type==='reply').text,'Verified fact')
+  assert.equal(usage().length,3)
+})

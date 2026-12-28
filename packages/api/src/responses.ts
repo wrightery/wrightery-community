@@ -4,6 +4,11 @@ export function objectWith(value: unknown, keys: string[]): value is Record<stri
 }
 
 export const headers = { 'Cache-Control': 'private, no-store' }
+export const conversationHeaders = {
+  'Cache-Control': 'private, no-store, no-transform',
+  'Content-Type': 'application/x-ndjson; charset=utf-8',
+  'X-Accel-Buffering': 'no',
+}
 export const json = (body: unknown, status = 200) => Response.json(body, { status, headers })
 export const invalid = () => json({ error: 'invalid-request' }, 400)
 export const missing = () => json({ error: 'not-found' }, 404)

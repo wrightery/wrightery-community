@@ -1,4 +1,4 @@
-import { badBody, headers, json, objectWith } from './responses.js'
+import { badBody, conversationHeaders, headers, json, objectWith } from './responses.js'
 import { randomUUID } from 'node:crypto'
 import { findModel, upgradeFor, type Model } from '@wrightery/models'
 import { openAIKey, type Credential } from './credentials.js'
@@ -29,9 +29,11 @@ const unavailable = () => json({ error: 'model-unavailable' }, 503)
 // These identities come from openOrganization and the authorized team lookup, never from the message body.
 type Account = { organizationId: string; userId: string }
 export type ChatCharge = { service: string; provider: string; model: string; callCount: number; usd: number; credits: number }
+type Delta = (text:string, reset?:boolean) => void
 export type ModelCall = { payer: Account; executor: Account; solutionId?: string; credential: Credential
   storyboard?: 1
-  team?: { maxTokens: number; delta?: (text:string) => void; charge: (line: ChatCharge) => void; activity: (text:string) => void
+  delta?: Delta
+  team?: { maxTokens: number; delta?: Delta; charge: (line: ChatCharge) => void; activity: (text:string) => void
     lookup: (query: string) => Promise<Response> }
   owner?: { entityName: string; id: string } }
 type Completion = { choices?: { message?: Reply; finish_reason?: string }[]
@@ -57,15 +59,17 @@ async function agentModel(db: Database, executor: Account, requested?: string) {
     .replace(/:[\w-]+$/, '')
 }
 
-// Tool planning is buffered. Only an answer with no pending actions can send visible text.
+// Stream visible prose, including a model's decision to answer without using an available tool.
+// Tool arguments arrive as indexed fragments. Keep them private until a complete call can be validated.
 // Read through the final usage event (which may arrive after the stop reason) before settlement.
-async function completion(response: Response, delta?: (text:string) => void): Promise<Completion | null> {
+async function completion(response: Response, delta?: Delta): Promise<Completion | null> {
   if (!delta || !response.headers.get('content-type')?.includes('text/event-stream'))
     return response.json().catch(() => null)
   if (!response.body) return null
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = '', content = '', stop = '', done = false
   let usage: Completion['usage']
+  const tools: NonNullable<Reply['tool_calls']> = []
   const parse = (line:string) => {
     if (!line.startsWith('data:')) return
     const data = line.slice(5).trim()
@@ -75,6 +79,16 @@ async function completion(response: Response, delta?: (text:string) => void): Pr
     if (chunk.usage) usage = chunk.usage
     const choice = chunk.choices?.[0]
     if (choice?.finish_reason) stop = choice.finish_reason
+    for (const fragment of choice?.delta?.tool_calls ?? []) {
+      const index = fragment.index
+      if (!Number.isInteger(index) || index < 0 || index > 31) throw Error('Invalid tool index')
+      if (!tools.length && content) { delta('', true); content = '' }
+      const tool = tools[index] ??= { id:'', type:'function', function:{ name:'', arguments:'' } }
+      if (fragment.id) tool.id = fragment.id
+      if (fragment.function?.name) tool.function!.name += fragment.function.name
+      if (fragment.function?.arguments) tool.function!.arguments += fragment.function.arguments
+    }
+    if (tools.length) return
     const part = choice?.delta?.content
     if (typeof part === 'string' && part) {
       content += part
@@ -92,14 +106,15 @@ async function completion(response: Response, delta?: (text:string) => void): Pr
     }
   } finally { await reader.cancel().catch(() => {}) }
   if (!stop && !done) throw Error('Incomplete model stream')
-  return {choices:[{message:{content},finish_reason:stop || 'stop'}],usage}
+  if (tools.length && stop !== 'tool_calls' && stop !== 'stop') throw Error('Incomplete tool call')
+  return {choices:[{message:tools.length ? {tool_calls:tools} : {content},finish_reason:stop || 'stop'}],usage}
 }
 
 async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
   const { payer, executor, credential, solutionId, owner } = call
   const maxTokens = call.team?.maxTokens ?? (call.storyboard === 1 ? 4096 : 2048)
   if (credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
-  const delta = actions.length ? undefined : call.team?.delta
+  const delta = requireSearch ? undefined : call.team?.delta ?? call.delta
   const payload = { messages, stream: !!delta, ...(delta ? {stream_options:{include_usage:true}} : {}), tools: actions.length ? actions.map(({ name, description, parameters }) =>
     ({ type: 'function', function: { name, description, parameters } })) : undefined,
     ...(requireSearch ? { tool_choice: { type: 'function', function: { name: 'web_search' } } } : {}) }
@@ -154,7 +169,7 @@ async function complete(db: Database, req: Request, call: ModelCall, messages: M
       const result = await post(db.memberChatOrigin + '/api/v1/chat/completions', authorization,
         { ...payload, model: requested, max_tokens: maxTokens })
       if (result.status === 402) return json({ error: 'insufficient-credits' }, 402)
-      return result.ok ? reply(await result.json()) : unavailable()
+      return result.ok ? reply(await completion(result, delta)) : unavailable()
     }
 
     const request = { ...payload, model, max_tokens: maxTokens }
@@ -254,11 +269,46 @@ export async function editorChat(db: Database, req: Request, call: ModelCall, me
   if (!Array.isArray(history) || history.length > 30 || history.at(-1)?.role !== 'user' ||
       history.some(t => !t || !['user', 'assistant'].includes(t.role) || typeof t.content !== 'string' ||
         !t.content.trim() || t.content.length > 8000) || history.reduce((n,t) => n + t.content.length, 0) > 32000) return badBody()
-  const text = await agentReply(db, req, call, history, system, actions, model, body.webSearch === 'off' ? 0 : webSearch)
-  if (text instanceof Response) return text
+  // Preserve an HTTP refusal until there is visible text. A later failure retracts
+  // the preview and cannot turn a partial answer into a saved reply.
   const memberId = member.id
-  return frames({ type: 'responders', responders: [{ ...member, match: 1 }] }, { type: 'delta', memberId, delta: text },
-    { type: 'reply', memberId, text, at: new Date().toISOString() }, { type: 'done' })
+  const start = { type: 'responders', responders: [{ ...member, match: 1 }] }
+  const done = { type: 'done' }
+  const encoder = new TextEncoder()
+  let respond!: (response: Response) => void
+  const ready = new Promise<Response>(resolve => { respond = resolve })
+  const stop = new AbortController()
+  const turn = new Request(req.url, {headers:req.headers, signal:AbortSignal.any([req.signal,stop.signal])})
+  let output: ReadableStreamDefaultController<Uint8Array> | undefined
+  const emit = (event:object) => {
+    if (!stop.signal.aborted) output?.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
+  }
+  let hasText = false
+  const delta: Delta = (text, reset) => {
+    hasText = reset ? !!text : hasText || !!text
+    if (!output) {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { output = controller; emit(start) },
+        cancel() { stop.abort() },
+      })
+      respond(new Response(stream, {headers:conversationHeaders}))
+    }
+    emit({ type:'delta', memberId, delta:text, ...(reset ? {reset:true} : {}) })
+  }
+  void agentReply(db, turn, {...call,delta}, history, system, actions, model, body.webSearch === 'off' ? 0 : webSearch)
+    .catch(unavailable).then(text => {
+      if (text instanceof Response) {
+        if (!output) { respond(text); return }
+        delta('', true)
+        emit({type:'memberError',memberId,message:'This member could not finish.'})
+      } else {
+        if (!hasText) delta(text)
+        emit({type:'reply',memberId,text,at:new Date().toISOString()})
+      }
+      emit(done)
+      if (!stop.signal.aborted) output?.close()
+    })
+  return ready
 }
 
 // All chat surfaces use the same agent tool loop and payer. Team selection never generates a member's answer.
