@@ -1,3 +1,4 @@
+import { capped } from './capped.js'
 import { randomUUID } from 'node:crypto'
 import { findModel } from '@wrightery/models'
 import { ACTION_DICTATION, FAILED, SERVICE_TRANSCRIPTION, credits, creditsFor } from './credits.js'
@@ -40,25 +41,6 @@ export function withoutSoundNotes(text: string) {
       const previous = whole[at - 1], next = whole[at + gap.length]
       return !previous || !next || PUNCTUATION.test(next) || WIDE.test(previous) && WIDE.test(next) ? '' : ' '
     }).trim()
-}
-
-/** The body, or undefined when it is larger than `max` bytes (read no further than that). */
-async function capped(request: Request, max: number) {
-  if (!request.body) return new Uint8Array()
-  const reader = request.body.getReader()
-  const parts: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > max) { await reader.cancel(); return }
-    parts.push(value)
-  }
-  const audio = new Uint8Array(size)
-  let at = 0
-  for (const part of parts) { audio.set(part, at); at += part.byteLength }
-  return audio
 }
 
 export function dictation(db: Database, organizationId: string, userId: string, solutionId?: string) {

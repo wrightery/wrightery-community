@@ -235,6 +235,11 @@ export function createApi(resolve: Resolve) {
       const result = id ? await members.profile(org, id, application) : await members.credits(org, application)
       return result ? json(result) : missing()
     }
+    const audio = /^\/api\/v1\/me\/members\/([^/]+)\/audio-sample$/.exec(path)
+    if (audio) {
+      if (params.size) return invalid()
+      return principal.memberAudio(request, audio[1])
+    }
     if (path === '/api/v1/me/members') {
       if (method !== 'GET') return allowed('GET')
       const filters = parseFilters(params)
