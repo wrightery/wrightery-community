@@ -2,7 +2,7 @@ import { agentReply, type Action, type ChatCharge, type ModelCall } from './edit
 import { cost, decide, type Command, type History, type Target } from './team-decision.js'
 import { chatRoster, personalSeat, type Seat } from './team-roster.js'
 import { memberModelFor, modelFor, readChoices, readMemberChoices } from './settings.js'
-import { allowed, badBody, headers, json, missing, objectWith } from './responses.js'
+import { allowed, badBody, conversationHeaders, json, missing, objectWith } from './responses.js'
 import { findModel } from '@wrightery/models'
 import { creditsFor, type Organization } from './credits.js'
 import { openAIKey, uuidPattern } from './credentials.js'
@@ -175,12 +175,16 @@ export async function teamChat(db:Database,request:Request,call:ModelCall,teamId
             parameters:{type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false},
             run:async args=>text(args.query,500)?chatSources(db,{organizationId:org,createdBy:userId,solutionId:call.solutionId},input.sources!,args.query):badBody()}]:[]
           let streamed=false
-          const delta=(text:string)=>{streamed=true;emit({type:'delta',memberId,delta:text})}
+          const delta=(text:string,reset?:boolean)=>{
+            streamed=!reset
+            emit({type:'delta',memberId,delta:text,...(reset?{reset:true}:{})})
+          }
           const agent={...call,executor:member.executor,owner:{entityName:'Agent',id:memberId}}
           const result=await agentReply(db,req,{...agent,
             team:{lookup,activity,delta,charge:line=>lines.push(line),maxTokens}},messages,prompt,actions,model,
             input.webSearch==='off'?0:member.webSearch)
           if(result instanceof Response){
+            if(streamed)delta('',true)
             emit({type:'memberError',memberId,message:result.status===402?'Not enough credits for this answer.':'This member could not finish.',...bill()})
             return
           }
@@ -202,5 +206,5 @@ export async function teamChat(db:Database,request:Request,call:ModelCall,teamId
     },
     cancel(){stop.abort()},
   })
-  return new Response(bodyStream,{headers:{...headers,'content-type':'application/x-ndjson; charset=utf-8','x-accel-buffering':'no'}})
+  return new Response(bodyStream,{headers:conversationHeaders})
 }

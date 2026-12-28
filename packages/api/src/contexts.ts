@@ -709,6 +709,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
         row.defaultModel as string | undefined)
       if (!answer.ok) return answer
       const reply = (await answer.text()).trim().split('\n').map(line => JSON.parse(line)).find(e => e.type === 'reply')
+      if (!reply) return json({error:'model-unavailable'},503)
       return json({ ok: 1, body: reply.text })
     }
     // Reuse the checked HTTP and database transports. Never reinterpret a caller credential

@@ -1,5 +1,11 @@
 # @wrightery/api
 
+In 0.40.0, conversation clients receive live member text through the NDJSON stream, including when tools
+are available. Append each `delta` to that member's preview. Clear it first when `reset` is true. A
+`reply` replaces the preview and supplies the complete answer. Keep only complete replies in history.
+Discard unfinished previews on `memberError` or disconnect. Video edits become actionable only with a
+validated proposal in the final reply. A provider returning a complete response can send all text at once.
+
 In 0.39.0, a member can run their own-key calls one tier up. `PATCH /api/v1/me/settings` with
 `{ "upgradeOnOwnKey": 1 }` turns it on and `-1` turns it off; `GET` returns it in `settings` once set. With it on,
 a GPT call that runs directly on the member's own OpenAI key (agent and team chats, editor chats, web search) uses

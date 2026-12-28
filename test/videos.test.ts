@@ -373,3 +373,28 @@ test('ten one-minute sections produce one synchronized movie without another pro
  const boundaries=[...stderr.matchAll(/silence_(?:start|end): ([\d.]+)/g)].map(m=>Math.round(Number(m[1])))
  assert.deepEqual(boundaries,Array.from({length:10},(_,i)=>60*i))
 })
+
+test('a video edit shows readable fields before the complete proposal and never offers the raw JSON', {timeout:3000},async()=>{
+ const {streamVideoReply}=await import('../packages/api/dist/video-chat.js')
+ let send!:(event:object)=>void, close!:()=>void
+ let saved=0
+ const response=streamVideoReply(new Response(new ReadableStream({start(out){
+   send=event=>out.enqueue(new TextEncoder().encode(JSON.stringify(event)+'\n'))
+   close=()=>out.close()
+ }})),async reply=>{saved++;reply.text=JSON.parse(reply.text).summary+'\n\nEdit #test'})
+ const reader=response.body!.pipeThrough(new TextDecoderStream()).getReader()
+ const first='{"summary":"Trim the'
+ send({type:'delta',delta:first})
+ const part=JSON.parse((await reader.read()).value!)
+ assert.equal(part.delta,'Trim the')
+ assert.equal(saved,0)
+ const second=' opening","remove":[0]}'
+ send({type:'delta',delta:second})
+ send({type:'reply',text:first+second})
+ send({type:'done'})
+ close()
+ assert.equal(JSON.parse((await reader.read()).value!).delta,' opening')
+ assert.equal(JSON.parse((await reader.read()).value!).text,'Trim the opening\n\nEdit #test')
+ assert.equal(saved,1)
+ assert.equal(JSON.parse((await reader.read()).value!).type,'done')
+})

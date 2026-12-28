@@ -183,3 +183,22 @@ test('the upgrade turned off, or another member’s, leaves the chosen model on 
   assert.equal((await send(path, 'POST', input)).status, 200)
   assert.equal((await calls[0].json()).model, 'gpt-6.1-terra')
 })
+
+test('agent chat streams immediately and retracts an interrupted reply', {timeout:3000}, async()=>{
+  const {send,path,network,account}=await setup()
+  account().creditBalance=2000
+  let disconnect!:()=>void
+  network(()=>new Response(new ReadableStream({start(out){
+    out.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Partial"}}]}\n\n'))
+    disconnect=()=>out.close()
+  }}),{headers:{'content-type':'text/event-stream'}}))
+  const reader=(await send(path,'POST',input)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  assert.match((await reader.read()).value!,/responders/)
+  assert.match((await reader.read()).value!,/Partial/)
+  disconnect()
+  let rest=''
+  for(;;){const chunk=await reader.read();if(chunk.done)break;rest+=chunk.value}
+  assert.match(rest,/"reset":true/)
+  assert.match(rest,/memberError/)
+  assert.doesNotMatch(rest,/"type":"reply"/)
+})

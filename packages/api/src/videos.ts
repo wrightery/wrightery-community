@@ -1,3 +1,4 @@
+import {streamVideoReply} from './video-chat.js'
 import {recordingRoute,recordingChat} from './recordings.js'
 import {createHash, randomUUID} from 'node:crypto'
 import {findModel} from '@wrightery/models'
@@ -7,7 +8,7 @@ import {credits, creditsFor, ACTION_OTHER} from './credits.js'
 import {clipRequest, directionText, profileFor, reference, renderIssue, targetSeconds, reviewCut, validCamera, validDirection, videoOptions, type Direction} from './video-direction.js'
 import {clock,editingGuide,openParts,partNotes,proposedParts,sections,secondsOf,timeline,totalSeconds,validParts,type Part} from './video-sections.js'
 import {lookup} from './sources.js'
-import {allowed, badBody, condition, headers, json, missing, objectWith} from './responses.js'
+import {allowed, badBody, condition, json, missing, objectWith} from './responses.js'
 import type {Database} from './store.js'
 
 export type Shot = { id:string; visual:string; seconds:number; caption:string; voice:string; framing?:number; camera?:number }
@@ -134,46 +135,38 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const history=body.messages.slice(-Math.floor(historyLimit/1400)).map((m:{role:string;content:string})=>({role:m?.role,content:String(m?.content??'').slice(-1400)}))
       const result=await ask(new Request(req.url,{method:'POST',signal:req.signal,headers:{authorization:req.headers.get('authorization')??''},body:JSON.stringify({messages:[...contextMessages,...history]})}),body.agentId)
       if(!result.ok)return result
-      const events=(await result.text()).trim().split('\n').map(l=>JSON.parse(l))
-      const reply=events.find(e=>e.type==='reply')
-      let proposal
-      try{proposal=JSON.parse(reply?.text.trim().replace(/^\x60{3}(json)?|\x60{3}$/gi,''))}catch{}
-      const parts=proposal?.parts===undefined?cut.parts??[]:proposedParts(proposal.parts,cut)
-      const shots=shotsOf(partEditOnly(proposal)?cut.shots:proposal?.shots)
-      const chapter=typeof proposal?.chapter==='string'?proposal.chapter.trim().slice(0,100):cut.chapter
-      const seconds=shots?.reduce((n,s)=>n+s.seconds,0)??0
-      const partEdit=proposal?.parts!==undefined
-      if(shots && parts && validParts(parts,seconds) && (shots.length || parts.length) && typeof proposal?.summary==='string'){
-        // Preserve manually chosen camera settings when a revision omits those optional fields.
-        for (const shot of shots) {
-          const old=cut.shots.find(s=>s.id===shot.id)
-          if(old?.framing!==undefined && shot.framing===undefined)shot.framing=old.framing
-          if(old?.camera!==undefined && shot.camera===undefined)shot.camera=old.camera
+      return streamVideoReply(result,async reply=>{
+        let proposal
+        try{proposal=JSON.parse(reply?.text.trim().replace(/^\x60{3}(json)?|\x60{3}$/gi,''))}catch{}
+        const parts=proposal?.parts===undefined?cut.parts??[]:proposedParts(proposal.parts,cut)
+        const shots=shotsOf(partEditOnly(proposal)?cut.shots:proposal?.shots)
+        const chapter=typeof proposal?.chapter==='string'?proposal.chapter.trim().slice(0,100):cut.chapter
+        const seconds=shots?.reduce((n,s)=>n+s.seconds,0)??0
+        const partEdit=proposal?.parts!==undefined
+        if(shots && parts && validParts(parts,seconds) && (shots.length || parts.length) && typeof proposal?.summary==='string'){
+          // Preserve manually chosen camera settings when a revision omits those optional fields.
+          for (const shot of shots) {
+            const old=cut.shots.find(s=>s.id===shot.id)
+            if(old?.framing!==undefined && shot.framing===undefined)shot.framing=old.framing
+            if(old?.camera!==undefined && shot.camera===undefined)shot.camera=old.camera
+          }
+          const proposalId=randomUUID()
+          const continuity=cut.direction?.continuity?.trim() || (proposal.shots && typeof proposal.continuity==='string'?proposal.continuity.trim().slice(0,360):'')
+          await db.data.items.create({...scope,id:proposalId,partitionKey:org,entityName:'VideoProposal',workId:id,ownedBy:member,
+            createdAt:now,...audit,revision:rev,shots,parts,...(chapter?{chapter}:{}),...(continuity?{continuity}:{})})
+          const plan=timeline({...cut,parts,shots})
+          const rows=[
+            proposal.summary.slice(0,600),clock(totalSeconds(cut))+' → '+clock(secondsOf(parts)+seconds),
+            ...partEdit?plan.parts!.map(p=>[p.time,p.label,clock(p.start)+'–'+clock(p.end),p.sound===-1?'Muted':'',p.fade===1?'Fade':''].filter(Boolean).join(' · ')):[],
+            ...(proposal.shots?[chapter,continuity,...plan.shots.map(s=>[s.time,s.visual,s.voice,s.caption].filter(Boolean).join(' · '))]:[])
+          ]
+          reply.text=rows.filter(Boolean).join('\n')+'\n\nEdit #'+proposalId
+        }else if(reply && (proposal || /^\s*(?:\x60{3}(?:json)?\s*)?\{/.test(reply.text))){
+          reply.text=/[\u4e00-\u9fff]/.test(history.at(-1)?.content+cut.brief)
+            ? '这次修改超出了可用片段或时间范围，原版已保留。可以只说一处想改的地方，比如“删掉开头两秒”。'
+            : 'This edit did not fit the available sections or timing. Your version is intact. Try one change, such as “Cut the first two seconds.”'
         }
-        const proposalId=randomUUID()
-        const continuity=cut.direction?.continuity?.trim() || (proposal.shots && typeof proposal.continuity==='string'?proposal.continuity.trim().slice(0,360):'')
-        await db.data.items.create({...scope,id:proposalId,partitionKey:org,entityName:'VideoProposal',workId:id,ownedBy:member,
-          createdAt:now,...audit,revision:rev,shots,parts,...(chapter?{chapter}:{}),...(continuity?{continuity}:{})})
-        const plan=timeline({...cut,parts,shots})
-        const rows=[
-          proposal.summary.slice(0,600),clock(totalSeconds(cut))+' → '+clock(secondsOf(parts)+seconds),
-          ...partEdit?plan.parts!.map(p=>[p.time,p.label,clock(p.start)+'–'+clock(p.end),p.sound===-1?'Muted':'',p.fade===1?'Fade':''].filter(Boolean).join(' · ')):[],
-          ...(proposal.shots?[chapter,continuity,...plan.shots.map(s=>[s.time,s.visual,s.voice,s.caption].filter(Boolean).join(' · '))]:[])
-        ]
-        reply.text=rows.filter(Boolean).join('\n')+'\n\nEdit #'+proposalId
-      }else if(reply && (proposal || /^\s*(?:\x60{3}(?:json)?\s*)?\{/.test(reply.text))){
-        reply.text=/[\u4e00-\u9fff]/.test(history.at(-1)?.content+cut.brief)
-          ? '这次修改超出了可用片段或时间范围，原版已保留。可以只说一处想改的地方，比如“删掉开头两秒”。'
-          : 'This edit did not fit the available sections or timing. Your version is intact. Try one change, such as “Cut the first two seconds.”'
-      }
-      if(reply){
-        let sent=false
-        for(const e of events)if(e.type==='delta'){
-          e.delta=sent?'':reply.text
-          sent=true
-        }
-      }
-      return new Response(events.map(e=>JSON.stringify(e)).join('\n')+'\n',{headers:{...headers,'Content-Type':'application/x-ndjson'}})
+      })
     }
     if(action && uuidPattern.test(action) && req.method==='GET'){
       const {resource:p}=await db.data.item(action,org).read()
