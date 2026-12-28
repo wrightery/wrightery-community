@@ -4,8 +4,6 @@
 
 These rules cover signed-in chats with one agent in apps that support personal OpenAI and Claude keys. Some team chats and agents with tools use different settings. Check whether your chat supports personal keys before relying on a zero-credit reply.
 
-[Download this guide as a PDF](_files/Wrightery-Chat-Credits.pdf)
-
 ## Which key does the agent use?
 
 For a supported GPT model, Wrightery tries your personal OpenAI key first, and for a Claude model your personal Claude (Anthropic) key. The app can use its own key when you haven’t saved one. Wrightery looks up your key using your signed-in account. You don’t need to send it to the agent or its owner.
