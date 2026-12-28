@@ -9,23 +9,23 @@ import { pageByChange, parsePage } from './paging.js'
 
 const contexts = ['Article', 'Book', 'Post', 'Audio', 'Video']
 const kinds = [...contexts, 'Document']
-const fields = ['id', 'entityType', 'name', 'instruction', 'tagline', 'description', 'coverImageLight',
+const fields = ['id', 'entityName', 'entityType', 'name', 'instruction', 'tagline', 'description', 'coverImageLight',
   'coverImageDark', 'visibility', 'publishAudience', 'createdAt', 'updatedAt']
-type Row = { id: string; updatedAt: string; createdAt: string; entityType: string; name?: string
+type Row = { id: string; updatedAt: string; createdAt: string; entityName: string; entityType: string; name?: string
   instruction?: string; tagline?: string; description?: string; coverImageLight?: string
   coverImageDark?: string; visibility?: number; publishAudience?: number }
 
 function summary(row: Row) {
-  const { id, entityType: kind, name, instruction, tagline, description, createdAt, updatedAt } = row
+  const { id, entityName, entityType, name, instruction, tagline, description, createdAt, updatedAt } = row
   const light = row.coverImageLight
-  return { id, kind, title: name ?? '', idea: instruction ?? '', tagline, description,
+  return { id, entityName, entityType, title: name ?? '', idea: instruction ?? '', tagline, description,
     cover: light ? { light, dark: row.coverImageDark ?? light } : null,
     audience: row.visibility === 1 ? (row.publishAudience === 1 ? 1 : -1) : null, createdAt, updatedAt }
 }
 
 export function works(db: Database, org: string, owner: string, solutionId?: string) {
   return async (params: URLSearchParams) => {
-    const requested = params.get('kinds')?.split(',').map(k => k.trim()).filter(Boolean) ?? kinds
+    const requested = (params.get('entityTypes') ?? params.get('kinds'))?.split(',').map(k => k.trim()).filter(Boolean) ?? kinds
     if (requested.some(k => !kinds.includes(k))) return 'invalid-kinds'
     const page = parsePage(params, 200)
     if (typeof page === 'string') return page
@@ -78,23 +78,24 @@ const display = new Intl.DisplayNames(['en'], { type: 'language' })
 type Draft = Row & BookOutline & {
   mainLanguage?: string; slug?: string; coverImageThemed?: number; visibility?: number; publishAudience?: number
   webSites?: string[]; ownedBy: string; translationModel?: string
-  partitionKey: string; organizationId: string; createdBy: string; entityName: string; _etag: string
+  partitionKey: string; organizationId: string; createdBy: string; _etag: string
   sourceIds?: string[]; draftVersion: number; solutionId?: string; writerId?: string; markdown?: string; citations?: unknown
   recordingId?: string; renderId?: string; memory?: { id: string; brief: Slot[]; notes: never[] }
 }
 
 function inputOf(value: unknown) {
-  if (!objectWith(value,['kind','title','idea','body','citations','tagline','description','writerId'])) return
-  const { kind, title, idea, body, citations, tagline, description, writerId } = value
-  if (typeof kind !== 'string' || !kinds.includes(kind) || typeof title !== 'string' ||
+  if (!objectWith(value,['entityName','entityType','title','idea','body','citations','tagline','description','writerId'])) return
+  const { entityName, entityType, title, idea, body, citations, tagline, description, writerId } = value
+  if (entityName !== (entityType === 'Document' ? 'Artifact' : 'Context') ||
+      typeof entityType !== 'string' || !kinds.includes(entityType) || typeof title !== 'string' ||
       title.trim().length < 3 || title.trim().length > 160 ||
       idea !== undefined && (typeof idea !== 'string' || idea.trim().length > 10000) ||
-      body !== undefined && (typeof body !== 'string' || body.length > 400000 || ['Book','Video'].includes(kind)) ||
+      body !== undefined && (typeof body !== 'string' || body.length > 400000 || ['Book','Video'].includes(entityType)) ||
       citations !== undefined && !validCitations(citations) ||
-      tagline !== undefined && (typeof tagline !== 'string' || tagline.trim().length > 200 || kind !== 'Book') ||
+      tagline !== undefined && (typeof tagline !== 'string' || tagline.trim().length > 200 || entityType !== 'Book') ||
       description !== undefined && (typeof description !== 'string' || description.trim().length > 2000) ||
-      writerId != null && (kind === 'Document' || typeof writerId !== 'string' || !uuidPattern.test(writerId))) return
-  return { kind, title: title.trim(), idea: idea?.trim(), body, citations, tagline: tagline?.trim(),
+      writerId != null && (entityType === 'Document' || typeof writerId !== 'string' || !uuidPattern.test(writerId))) return
+  return { entityName, entityType, title: title.trim(), idea: idea?.trim(), body, citations, tagline: tagline?.trim(),
     description: description?.trim(), writerId }
 }
 
@@ -207,12 +208,12 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
     if (!saving) return allowed('GET, PUT, DELETE')
     const input = inputOf(await req.json().catch(() => null))
     if (!input) return badBody()
-    if (row && input.kind !== row.entityType) return json({ error: 'kind-mismatch' },409)
+    if (row && input.entityType !== row.entityType) return json({ error: 'entity-type-mismatch' },409)
     const description = input.description ?? row?.description
     const record = {
       ...(row ?? { id, partitionKey: org, organizationId: org, ownedBy: owner, createdBy: owner,
-        createdAt: now, entityName: input.kind === 'Document' ? 'Artifact' : 'Context',
-        entityType: input.kind, solutionId, draftVersion: 1, memory: newMemory() }),
+        createdAt: now, entityName: input.entityName,
+        entityType: input.entityType, solutionId, draftVersion: 1, memory: newMemory() }),
       name: input.title, instruction: input.idea ?? row?.instruction ?? '', updatedAt: now, updatedBy: owner,
       description, tagline: input.tagline ?? row?.tagline, searchTitle: input.title, searchContent: description ?? '',
       writerId: input.writerId === undefined ? row?.writerId : input.writerId ?? undefined,

@@ -40,7 +40,7 @@ const partEditOnly=(proposal?:{parts?:unknown;shots?:unknown})=>proposal?.parts!
 type Ask=(req:Request,agentId:string)=>Promise<Response>
 export function videos(db:Database,org:string,member:string,solutionId:string|undefined,ask:Ask){
   return async(req:Request,id:string,action?:string)=>{
-    if(!uuidPattern.test(id)||!id.startsWith('706b0006-'))return missing()
+    if(!uuidPattern.test(id))return missing()
     const item=db.data.item(id,org)
     const {resource:row}=await item.read<Work>()
     if(row && (row.entityName!=='Context'||row.entityType!=='Video'||row.draftVersion!==1||row.partitionKey!==org||

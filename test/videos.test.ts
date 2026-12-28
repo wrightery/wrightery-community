@@ -7,7 +7,7 @@ import {runVideo,makeClip,subtitles} from '@wrightery/api/video-worker'
 
 const shot={id:'one',seconds:5,visual:'Daylight on a quiet lake',voice:'',caption:'First light'}
 const start={revision:0,title:'A day by the lake',brief:'Vertical, quiet.',shots:[shot]}
-function setup(){
+function setup(id:string=randomUUID()){
  const f=fixture()
  const org=f.organizationId, member=f.members[0].userId
  const balance=f.rows.get(org)!
@@ -15,7 +15,7 @@ function setup(){
  const queue:string[]=[], files=new Map<string,Buffer>()
  const api=createApi(openOrganization(org,f.db))
  const [alice,bob]=f.members.map(m=>client(api,m.token))
- const id='706b0006'+randomUUID().slice(8), path='/v1/works/'+id+'/video'
+ const path='/v1/works/'+id+'/video'
  f.db.sourceFiles={render:async (id:string)=>{queue.push(id)},read:async(k:string)=>files.get(k),
    put:async(k:string,b:Buffer)=>{files.set(k,b)},readUrl:async(k:string)=>'preview:'+k} as unknown as typeof f.db.sourceFiles
  Object.assign(f.db.data.items,{batch:async ([create,replace]:any[])=>{
@@ -34,6 +34,13 @@ function setup(){
    assert.equal((await load(0)).toString(),'media');return Buffer.from('assembled')})
  return {f,org,id,member,alice,bob,path,balance,queue,files,render,run,count:()=>paid}
 }
+
+test('existing video GUIDs still open for their owner only',async()=>{
+ const {alice,bob,path}=setup('706b0006-1234-8abc-8000-123456789abc')
+ assert.ok((await alice(path,'PUT',start)).ok)
+ assert.equal((await alice(path)).status,200)
+ assert.equal((await bob(path)).status,404)
+})
 
 test('changing the time allowed for speech requires a new voiced clip',async()=>{
  const {alice,path,render,run}=setup()
@@ -247,7 +254,7 @@ test('long captions are paged, bounded by the actual trim and treated as text',(
 })
 
 function savedSection(ctx:ReturnType<typeof setup>,owner=ctx.member){
- const {f,org}=ctx, workId='706b0006'+randomUUID().slice(8), renderId=randomUUID()
+ const {f,org}=ctx, workId=randomUUID(), renderId=randomUUID()
  const scope={partitionKey:org,organizationId:org,createdBy:owner,ownedBy:owner}
  f.rows.set(workId,{...scope,id:workId,entityName:'Context',entityType:'Video',draftVersion:1,renderId,updatedAt:'2026-12-27'})
  const shots=Array.from({length:12},(_,i)=>({...shot,id:'s'+i,visual:'Walk to the red door '+i}))

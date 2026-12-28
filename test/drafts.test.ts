@@ -15,9 +15,9 @@ test('reject invalid drafts, reserved ids, request-supplied scope and malformed 
   const f = fixture()
   const [alice,bob] = prepare(f)
   const path = '/v1/works/' + randomUUID()
-  const draft = { kind: 'Article', title: 'Test' }
+  const draft = { entityName: 'Context', entityType: 'Article', title: 'Test' }
   for (const values of [{ title: 'x' },{ body: 'x'.repeat(400001) }, { createdBy: f.members[1].userId },
-    { kind:'Secret' },{ citations: { abcd: { title:'X', status:'verified' } } },{ citations:{ bad:{} } }])
+    { kind:'Secret' },{ entityName:'Artifact' },{ entityType:'Unknown' },{ citations: { abcd: { title:'X', status:'verified' } } },{ citations:{ bad:{} } }])
     assert.equal((await alice(path,'PUT',{ ...draft,...values })).status,400)
   assert.equal((await alice('/v1/works/' + f.organizationId,'PUT',draft)).status,409)
   const settings = '/v1/organizations/' + f.organizationId + '/members/' + f.members[0].userId
@@ -42,7 +42,7 @@ test('remote drafts survive restart, preserve omitted fields and never expose pr
   const work = '/v1/works/' + id
   const root = '/v1/organizations/' + org + '/members/'
   const chat = root + a.userId + '/chats/' + id
-  const doc = { kind:'Article', title:'Morning', body:'## Hello', idea:'Initial idea', citations:{ abcd:{ title:'Title', status:1 } } }
+  const doc = { entityName:'Context', entityType:'Article', title:'Morning', body:'## Hello', idea:'Initial idea', citations:{ abcd:{ title:'Title', status:1 } } }
   t.after(async () => {
     for (const key of [id,'example-chat-' + id]) {
       const item = f.db.data.item(key,org)
@@ -52,9 +52,12 @@ test('remote drafts survive restart, preserve omitted fields and never expose pr
   assert.equal((await alice(work,'PUT',doc)).status,201)
   assert.equal((await bob(work,'PUT',doc)).status,409)
   assert.equal((await bob(work,'DELETE')).status,404)
-  assert.equal((await alice(work,'PUT',{ kind:'Article',title:'Evening' })).status,200)
+  assert.equal((await alice(work,'PUT',{ entityName:'Context', entityType:'Article',title:'Evening' })).status,200)
   const [restarted] = prepare(f)
   const saved = (await (await restarted(work)).json()).work
+  assert.equal(saved.entityName,'Context')
+  assert.equal(saved.entityType,'Article')
+  assert.ok(!('kind' in saved))
   assert.equal(saved.body,doc.body)
   assert.deepEqual(saved.citations,doc.citations)
   assert.equal(saved.idea,doc.idea)
@@ -86,7 +89,7 @@ test('chapter writes belong to one book, reject stale orders, and survive restar
       "SELECT VALUE c.id FROM c WHERE c.draftVersion = 1", { partitionKey: f.organizationId }).fetchAll()
     for (const id of resources) await f.db.data.item(id,f.organizationId).delete()
   })
-  assert.equal((await alice(path,'PUT',{ kind:'Book',title:'The beach' })).status,201)
+  assert.equal((await alice(path,'PUT',{ entityName:'Context', entityType:'Book',title:'The beach' })).status,201)
   assert.equal((await bob(list,'POST',{})).status,404)
   assert.equal((await alice(list,'POST',{ title:'x'.repeat(201) })).status,400)
   const create = await alice(list,'POST',{ title:'High tide',body:'Waves at noon' })
