@@ -405,3 +405,82 @@ test('a video edit shows readable fields before the complete proposal and never 
  assert.equal(saved,1)
  assert.equal(JSON.parse((await reader.read()).value!).type,'done')
 })
+
+test('a complete vertical short survives the writer, proposal, Apply and worker at three minutes',async t=>{
+ const {f,org,path,alice,render,run,count}=setup()
+ const agentId=randomUUID(),teamId=randomUUID()
+ for(const [name,value] of Object.entries({VIDEO_TEAM_ID:teamId,VIDEO_TEAM_SITE:'example.org'})){
+   const previous=process.env[name];process.env[name]=value
+   t.after(()=>{if(previous)process.env[name]=previous;else delete process.env[name]})
+ }
+ const scope={organizationId:org,partitionKey:org,ownedBy:f.ownerId}
+ f.rows.set(teamId,{...scope,id:teamId,entityName:'Team',members:[{entityName:'Agent',id:agentId}],webSites:['example.org'],visibility:1,publishAudience:1})
+ f.rows.set('setting-web-sites',{...scope,id:'setting-web-sites',entityName:'Setting',entityType:'WebSites',value:{domains:['example.org']}})
+ f.rows.set(agentId,{...scope,id:agentId,entityName:'Member',entityType:'Agent',agentVersion:1,status:1,name:'Director',instruction:'Help beginners',webSearch:1,defaultModel:'@default:standard'})
+ const direction={shortForm:1,duration:6,format:0,sound:1}
+ const shots=Array.from({length:36},(_,i)=>({...shot,id:'s'+i,voice:'A new morning.',visual:'Scene '+i+' over the lake. '+ 'Blue sky. '.repeat(24).trim()}))
+ for(const invalid of [{...direction,duration:7},{...direction,format:1},{...direction,shortForm:2}]){
+   assert.equal((await alice(path,'PUT',{...start,direction:invalid})).status,400)
+ }
+ assert.equal((await alice(path,'PUT',{...start,direction})).status,200)
+ const ask=()=>alice(path+'/chat','POST',{messages:[{role:'user',content:'I need better information, and easy to understand transcript, longer video'}],agentId})
+ f.db.gateway={url:'https://router.example/v1',key:'router'}
+ const call={id:'web',type:'function',function:{name:'web_search',arguments:'{"query":"public data"}'}}
+ const response=(message:object)=>Response.json({choices:[{message}],usage:{cost:0.001}})
+ let parallel,requested
+ f.db.fetch=async(_,init)=>{
+   const body=JSON.parse(String(init?.body))
+   requested=body.messages[1].content
+   parallel=body.parallel_tool_calls
+   return response({tool_calls:[call,{...call,function:{name:'unexpected'}}]})
+ }
+ const refused=await ask()
+ assert.equal(refused.status,503)
+ assert.equal((await refused.json()).error,'invalid-tool-call')
+ assert.equal(parallel,false)
+ assert.match(String(requested),/Target exactly 180 seconds/)
+ assert.doesNotMatch(String(requested),/next section|12 shots/)
+ assert.equal(balanceOf(f),100000)
+ const clear=()=>{
+   assert.equal(f.rows.get(org)?.creditReservations,undefined)
+   assert.equal(balanceOf(f),100000)
+ }
+ clear()
+ let n=0
+ f.db.fetch=async()=>++n===1?response({tool_calls:[call]}):response({content:'No supporting sources'})
+ const failed=await ask()
+ assert.equal(failed.status,503)
+ assert.equal((await failed.json()).error,'search-unavailable')
+ clear()
+ f.db.fetch=async()=>response({content:JSON.stringify({summary:'Bad timing',shots:[{...shot,seconds:6}]})})
+ assert.doesNotMatch(await (await ask()).text(),/Edit #/)
+ clear()
+ const lookup=()=>Response.json({choices:[{finish_reason:'stop',message:{content:'Public evidence',annotations:[
+   {type:'url_citation',url_citation:{url:'https://example.org/test'}}]}}],usage:{cost:0.002,server_tool_use:{web_search_requests:1}}})
+ n=0
+ f.db.fetch=async()=>++n===1?response({tool_calls:[call]}):n===2?lookup():new Response(null,{status:503})
+ assert.equal((await ask()).status,503)
+ clear()
+ n=0
+ f.db.fetch=async()=>++n===1?response({tool_calls:[call,call]}):n===2?lookup():response({content:JSON.stringify({summary:'A full story',shots})})
+ const events=(await (await ask()).text()).trim().split('\n').map(s=>JSON.parse(s))
+ const text=events.find(e=>e.type==='reply').text
+ assert.equal(n,3)
+ assert.ok(text.length<=8000)
+ assert.match(text,/3:00/)
+ assert.equal(balanceOf(f),99996)
+ assert.equal(f.rows.get(org)?.creditReservations,undefined)
+ const proposal=text.match(/Edit #([0-9a-f-]{36})/)![1]
+ const draft=await (await alice(path+'/'+proposal)).json()
+ assert.deepEqual(draft.shots,shots)
+ assert.equal((await (await alice(path)).json()).duration,5)
+ const update={...start,revision:1,direction,shots}
+ assert.equal((await alice(path,'PUT',{...update,direction:undefined})).status,400)
+ assert.equal((await alice(path,'PUT',{...update,shots:[...shots,shot]})).status,400)
+ assert.equal((await alice(path,'PUT',{...update,parts:[{renderId:randomUUID(),start:0,end:1,label:'Extra',length:1}]})).status,400)
+ assert.equal((await alice(path,'PUT',update)).status,200)
+ assert.equal((await (await alice(path)).json()).duration,180)
+ assert.equal((await render()).status,202)
+ assert.ok(await run(0))
+ assert.equal(count(),36)
+})

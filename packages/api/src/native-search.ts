@@ -67,8 +67,8 @@ export async function nativeSearch(db: Database, request: Request, payer: { orga
 }
 
 export async function searchWeb(db: Database, request: Request, payer: { organizationId: string; userId: string },
-  input: string, solutionId?: string) {
-  const pay = credits(db.data, payer.organizationId, payer.userId, solutionId)
+  input: string, solutionId?: string, videoPayment?: ReturnType<typeof credits>) {
+  const pay = videoPayment ?? credits(db.data, payer.organizationId, payer.userId, solutionId)
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(18000)])
   const post = (url: string, key: string, body: object, send = db.fetch ?? fetch) => {
     signal.throwIfAborted()

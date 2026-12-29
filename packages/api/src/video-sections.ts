@@ -25,7 +25,7 @@ export function validParts(parts:unknown,shots:number):parts is Part[]{
     if(!objectWith(p,['renderId','label','start','end','length','sound','fade'])||
       typeof p.renderId!=='string'||!uuidPattern.test(p.renderId)||typeof p.label!=='string'||!p.label.trim()||p.label.length>100||
       ![p.start,p.end,p.length].every(Number.isInteger)||Number(p.start)<0||Number(p.end)<=Number(p.start)||
-      Number(p.end)>Number(p.length)||Number(p.length)>60||
+      Number(p.end)>Number(p.length)||Number(p.length)>180||
       (p.sound!==undefined&&p.sound!==1&&p.sound!==-1)||(p.fade!==undefined&&p.fade!==1&&p.fade!==-1))return false
   }
   return secondsOf(parts)+shots<=maxLength
@@ -92,10 +92,10 @@ export function proposedParts(value:unknown,cut:Cut):Part[]|undefined {
   return result
 }
 
-export const editingGuide=[
+export const editingGuide=(shortForm:boolean)=>[
   'Each part has planning notes with seconds measured from the original section start. These are descriptions, not playback evidence. Match the creator’s time to the full timeline, then translate it into the source range using the part start.',
   'Assume no editing experience. Use the language of the brief or latest creator input. Interpret ordinary descriptions and timestamps against the supplied timeline. Explain adjustments in everyday words and give one example of what to ask next. If the moment is ambiguous ask ONE short question with two concrete possibilities instead of guessing.',
-  'For a long story plan the arc, then draft only the next section (up to 60 seconds), preserving earlier parts. Keep identities and screen direction stable. Pick up from the last action. End intermediate sections with a bridge, reserving the payoff for the final section. Suggest a short chapter title in "chapter".',
+  shortForm?'Produce the full short in one proposal. At three minutes use 36 five-second shots.':'For a long story plan the arc, then draft only the next section (up to 60 seconds), preserving earlier parts. Keep identities and screen direction stable. Pick up from the last action. End intermediate sections with a bridge, reserving the payoff for the final section. Suggest a short chapter title in "chapter".',
   'For edits to finished parts, return JSON with "summary" and "parts" in desired order. Use only {"part":1,"start":0,"end":5,"sound":1,"fade":-1}. Part numbers are one-based. Omit unchanged fields. Times are integer seconds inside that source, end exclusive. Keep ranges inside the saved trim. Repeat a part with nonoverlapping ranges to remove a middle interval. sound -1 mutes and 1 restores. fade 1 fades in and out and -1 cuts directly. Preserve unmentioned parts. Never rewrite a finished part as generated shots.',
   'Omitting parts preserves all finished parts. Omitting shots preserves the current editable section. Describe what changes, what stays and whether new footage is needed. Reordering or trimming finished parts needs no new generation. Do not claim you saw footage or heard audio from timeline data alone. If the request requires new footage, propose that separately.'
 ].join(' ')
