@@ -6,6 +6,7 @@ import {fixture,client} from '@wrightery/api/testing'
 import {runRecording} from '@wrightery/api/video-worker'
 import {segment,plan,validEdit} from '../packages/api/dist/recording-plan.js'
 import {videos} from '../packages/api/dist/videos.js'
+import {streamVideoReply} from '../packages/api/dist/video-chat.js'
 
 const words=[
   {start:0,end:950,text:'Hello everybody.'},
@@ -74,10 +75,10 @@ test('private upload, analysis, chat proposal, reversible edits, replay, export 
   const {edit,preview}=await (await alice(url)).json()
   assert.match(preview,/preview.mp4$/)
   assert.deepEqual(edit.removed,[1,3])
-  const chat=videos(f.db,org,member,undefined,async req=>{
+  const chat=videos(f.db,org,member,undefined,async (req,_agent,prepare)=>{
     const body=JSON.stringify(await req.json())
     assert.ok(!body.includes(upload.url))
-    return Response.json({type:'reply',text:JSON.stringify({summary:'Keep the second take',remove:[0]})})
+    return streamVideoReply(Response.json({type:'reply',text:JSON.stringify({summary:'Keep the second take',remove:[0]})}),prepare)
   })
   const reply=await chat(new Request('https://example.org',{method:'POST',body:JSON.stringify({agentId:randomUUID(),messages:[{role:'user',content:'Remove retakes'}]})}),id,'chat')
   const proposal=(await reply.json()).text.split('#')[1]

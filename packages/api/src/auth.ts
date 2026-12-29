@@ -20,6 +20,8 @@ import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
 import { videos } from './videos.js'
+import { videoCredits } from './credits.js'
+import { streamVideoReply } from './video-chat.js'
 import { roles } from './roles.js'
 import { teamChat } from './team-chat.js'
 import { publishedTeamOwner, teams } from './teams.js'
@@ -119,14 +121,28 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     return { organizationId, userId, credential,
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
-      videos: videos(db, organizationId, userId, solutionId, async (request, agentId) => {
+      videos: videos(db, organizationId, userId, solutionId, async (request, agentId, prepare, shortForm) => {
         const crew = extension ? solutionId && extension.videoTeam?.(solutionId)
           : { id: process.env.VIDEO_TEAM_ID, site: process.env.VIDEO_TEAM_SITE }
         const org = extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId
         if (!user || !org || !crew || !crew.site || !crew.id || !uuidPattern.test(crew.id) || !uuidPattern.test(agentId)) return missing()
         const owner = await publishedTeamOwner(db, org, solutionId, crew.id, agentId, crew.site)
         if (!owner) return missing()
-        return publishedAgentChat(db, request, { ...call, storyboard: 1, executor: { organizationId: org, userId: owner } }, agentId)
+        const turn = videoCredits(db.data, organizationId, userId, solutionId, org, agentId)
+        try {
+          const result = await publishedAgentChat(db, request, { ...call, storyboard: turn.payment, shortForm,
+            executor: { organizationId: org, userId: owner } }, agentId)
+          if (!result.ok || !result.body) {
+            await turn.finish(false)
+            const reason = await result.clone().json().catch(()=>null)
+            console.warn('[video-chat] turn failed', {status:result.status,code:typeof reason?.error==='string' && /^[a-z-]{1,48}$/.test(reason.error)?reason.error:'unavailable'})
+            return result
+          }
+          return streamVideoReply(result, prepare, turn.finish, request.signal)
+        } catch (error) {
+          await turn.finish(false)
+          throw error
+        }
       }),
       searches: ideaSearches(db, organizationId, userId),
       improve: (request: Request) => improve(db, request, call, solutionId && extension?.teamSpace?.(solutionId)),

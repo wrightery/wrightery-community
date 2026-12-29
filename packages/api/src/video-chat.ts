@@ -1,5 +1,8 @@
 import { conversationHeaders } from './responses.js'
 
+type Prepare = (reply:{text:string}) => Promise<void | false>
+export type AskVideo = (request:Request, agentId:string, prepare:Prepare, shortForm?:boolean) => Promise<Response>
+
 // A video turn has one responder. Preview human-readable fields while the model
 // writes. Only the validated, persisted edit can supply the final action.
 function preview(raw: string) {
@@ -13,7 +16,7 @@ function preview(raw: string) {
   return lines.join('\n\n')
 }
 
-export function streamVideoReply(result: Response, finish: (reply: {text:string}) => Promise<void>) {
+export function streamVideoReply(result: Response, finish: Prepare, settle?: (success:boolean)=>Promise<void>, signal?: AbortSignal) {
   if (!result.body) return result
   let buffer = '', raw = '', shown = '', finished = false
   async function line(value: string, out: TransformStreamDefaultController<string>) {
@@ -37,17 +40,34 @@ export function streamVideoReply(result: Response, finish: (reply: {text:string}
     } else if (event.type === 'reply') {
       if (finished) return
       finished = true
-      await finish(event)
+      try {
+        signal?.throwIfAborted()
+        const valid = await finish(event)
+        signal?.throwIfAborted()
+        await settle?.(valid !== false)
+      } catch {
+        await settle?.(false)
+        out.enqueue(JSON.stringify({type:'error',message:'The team could not save the proposal. Your video is unchanged.'})+'\n')
+        return
+      }
+    } else if (event.type === 'memberError' || event.type === 'error' || event.type === 'done' && !finished) {
+      await settle?.(false)
     }
     out.enqueue(JSON.stringify(event) + '\n')
   }
-  const body = result.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream<string,string>({
+  // Node implements cancellation on the transformer, ahead of the bundled DOM type.
+  const transform: Transformer<string,string> & {cancel():Promise<void>} = {
     async transform(chunk, out) {
       const lines = (buffer + chunk).split('\n')
       buffer = lines.pop()!
       for (const item of lines) await line(item, out)
     },
-    async flush(out) { await line(buffer, out) },
-  })).pipeThrough(new TextEncoderStream())
+    async flush(out) {
+      if (buffer) await line(buffer, out)
+      if (!finished) await settle?.(false)
+    },
+    async cancel() { await settle?.(false) },
+  }
+  const body = result.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream(transform)).pipeThrough(new TextEncoderStream())
   return new Response(body, { headers: conversationHeaders })
 }

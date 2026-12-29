@@ -32,7 +32,8 @@ type Account = { organizationId: string; userId: string }
 export type ChatCharge = { service: string; provider: string; model: string; callCount: number; usd: number; credits: number }
 type Delta = (text:string, reset?:boolean) => void
 export type ModelCall = { payer: Account; executor: Account; solutionId?: string; credential: Credential
-  storyboard?: 1
+  storyboard?: ReturnType<typeof credits>
+  shortForm?: boolean
   improvement?: { work: string; effort?: string }
   delta?: Delta
   team?: { maxTokens: number; delta?: Delta; charge: (line: ChatCharge) => void; activity: (text:string) => void
@@ -116,14 +117,16 @@ async function completion(response: Response, delta?: Delta): Promise<Completion
 
 export async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
   const { payer, executor, credential, solutionId, owner } = call
-  const maxTokens = call.team?.maxTokens ?? (call.improvement ? 6000 : call.storyboard === 1 ? 4096 : 2048)
+  const maxTokens = call.team?.maxTokens ?? (call.improvement ? 6000 : call.shortForm ? 12288 : call.storyboard ? 4096 : 2048)
   const effort = call.improvement?.effort
   if (credential !== 'user-key') return json({ error: 'insufficient-scope' }, 403)
   const delta = requireSearch ? undefined : call.team?.delta ?? call.delta
   const payload = { messages, stream: !!delta, ...(delta ? {stream_options:{include_usage:true}} : {}), tools: actions.length ? actions.map(({ name, description, parameters }) =>
     ({ type: 'function', function: { name, description, parameters } })) : undefined,
+    // A video turn can perform one lookup. Do not invite parallel calls that the tool loop must reject.
+    ...(call.storyboard && actions.length ? { parallel_tool_calls: false } : {}),
     ...(requireSearch ? { tool_choice: { type: 'function', function: { name: 'web_search' } } } : {}) }
-  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(call.improvement ? 60000 : 24000)])
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(call.shortForm ? 90000 : call.improvement ? 60000 : 24000)])
   const post = (url: string, authorization: string, body: object, send = db.fetch ?? fetch) =>
     send(url, { method: 'POST', redirect: 'error', cache: 'no-store', signal,
       headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -133,7 +136,7 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
     // A catalog GPT model can run on an OpenAI key, a Claude model on an Anthropic key.
     const provider = /^openai\/gpt-\d/.test(model) ? 'openai' as const : /^anthropic\/claude-/.test(model) ? 'anthropic' as const : undefined
     const eligible = spec?.does.includes('chat') && !!provider
-    const pay = credits(db.data, payer.organizationId, payer.userId, solutionId, executor.organizationId)
+    const pay = call.storyboard ?? credits(db.data, payer.organizationId, payer.userId, solutionId, executor.organizationId)
     const id = randomUUID()
     const delegated = executor.userId !== payer.userId || executor.organizationId !== payer.organizationId
     const personalKey = eligible ? await providerKey(db, payer, provider!) : undefined
@@ -152,6 +155,7 @@ export async function complete(db: Database, req: Request, call: ModelCall, mess
         : post('https://api.openai.com/v1/chat/completions', 'Bearer ' + key,
           { ...payload, model: use.slice(7), max_completion_tokens: maxTokens, ...(effort ? {reasoning_effort:effort} : {}) })).catch(() => undefined)
       if (!response?.ok) {
+        if (call.storyboard) console.warn('[video-chat] direct model unavailable', {provider, status:response?.status ?? 'transport'})
         await response?.body?.cancel().catch(() => {})
         return
       }
@@ -340,7 +344,7 @@ export async function agentReply(db:Database, req:Request, call:ModelCall, histo
     parameters: { type: 'object', additionalProperties: false, required: ['query'],
       properties: { query: { type: 'string', maxLength: 320 } } },
     run: async args => objectWith(args, ['query']) && typeof args.query === 'string' && args.query.trim() && args.query.length <= 320
-      ? call.team?.lookup(args.query.trim()) ?? searchWeb(db, req, call.payer, args.query.trim(), call.solutionId) : badBody(),
+      ? call.team?.lookup(args.query.trim()) ?? searchWeb(db, req, call.payer, args.query.trim(), call.solutionId, call.storyboard) : badBody(),
   }]
   const answer = await complete(db, req, call, messages, actions, model, search && webSearch === 2)
   if (answer instanceof Response) return answer
@@ -348,22 +352,40 @@ export async function agentReply(db:Database, req:Request, call:ModelCall, histo
   let text = answer.content
   if (answer.tool_calls?.length) {
     // Never dispatch a guessed tool, a second action or a partially generated call.
-    const fn = answer.tool_calls[0]?.function
+    const invalidTool = () => call.storyboard ? json({error:'invalid-tool-call'}, 503) : unavailable()
+    // Some gateways still return parallel search requests. Only combine validated public searches
+    // that fit one lookup. The final model sees exactly the one call and result that were used.
+    let tools = answer.tool_calls
+    if (call.storyboard && tools.length > 1 && tools.length <= 3 && search) {
+      const queries = new Set<string>()
+      for (const tool of tools) {
+        if (tool?.function?.name !== 'web_search') return invalidTool()
+        let data:unknown
+        try { data = JSON.parse(tool.function.arguments ?? '') } catch { return invalidTool() }
+        if (!objectWith(data, ['query']) || typeof data.query !== 'string' || !data.query.trim()) return invalidTool()
+        queries.add(data.query.trim())
+      }
+      const query = [...queries].join(' / ')
+      if (query.length > 320) return invalidTool()
+      tools = [{ ...tools[0], function:{ name:'web_search', arguments:JSON.stringify({query}) } }]
+    }
+    const fn = tools[0]?.function
     const action = actions.find(a => a.name === fn?.name)
-    if (!action || answer.tool_calls.length !== 1 || req.signal.aborted) return unavailable()
+    if (!action || tools.length !== 1 || req.signal.aborted) return invalidTool()
     let args
-    try { args = JSON.parse(fn?.arguments ?? '') } catch { return unavailable() }
-    if (!args || typeof args !== 'object' || Array.isArray(args)) return unavailable()
+    try { args = JSON.parse(fn?.arguments ?? '') } catch { return invalidTool() }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return invalidTool()
     call.team?.activity(action.name === 'web_search' ? 'Searching the web…' : 'Reading sources…')
     const result = await action.run(args)
-    if (!result.ok) return result
+    if (!result.ok) return call.storyboard && result.status === 400 ? invalidTool() : result
     const data = await result.json()
     if (action.name === 'web_search' || action.name === 'source_search') {
       for (const line of data.cost?.breakdown ?? []) call.team?.charge(line)
       call.team?.activity('Reviewing the sources…')
-      if (typeof data.text !== 'string' || !data.text.trim() || req.signal.aborted) return unavailable()
+      if (typeof data.text !== 'string' || !data.text.trim() || req.signal.aborted)
+        return call.storyboard ? json({error:'search-unavailable'},503) : unavailable()
       // Only the requesting agent may turn evidence into a reply. No tools on the final pass.
-      const id = answer.tool_calls[0].id || 'call_' + randomUUID()
+      const id = tools[0].id || 'call_' + randomUUID()
       const final = await complete(db, req, call, [...messages,
         { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: fn }] },
         { role: 'tool', tool_call_id: id, content: data.text },

@@ -138,7 +138,8 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
   const item=data.item(id,org)
   const first=(await item.read<VideoJob>()).resource
   if(!first||first.id!==id||first.organizationId!==org||first.partitionKey!==org||first.ownedBy!==member||first.createdBy!==member||
-    first.entityName!=='VideoRender'||!uuidPattern.test(first.workId)||!shotsOf(first.cut.shots)||
+    first.entityName!=='VideoRender'||!uuidPattern.test(first.workId)||!shotsOf(first.cut.shots,first.cut.direction?.shortForm===1)||
+    (first.cut.direction?.shortForm===1 && totalSeconds(first.cut)>180)||
     !validParts(first.cut.parts??[],shotSeconds(first.cut))||!totalSeconds(first.cut))return false
   if(first.status===1||first.status===-1)return first.status===1
   let job=first
@@ -195,7 +196,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       if(parts.length){
         await save({joined:0})
         await joinSections(sections(job),async i=>{
-          const bytes=await files.read(parts[i]?.path??section,96*1024*1024)
+          const bytes=await files.read(parts[i]?.path??section,192*1024*1024)
           if(!bytes)throw Error('Missing section')
           return bytes
         },job.cut.direction,signal,file=>files.putVideo(result,file,signal),joined=>save({joined}))

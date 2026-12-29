@@ -42,16 +42,17 @@ const labels = {
 }
 export const videoOptions = Object.fromEntries(Object.entries(labels).map(([k,v])=>[k,v.map((label,value)=>({label,value}))]))
 type Pick = Exclude<keyof typeof labels,'framing'|'camera'>
-export type Direction = Partial<Record<Pick,number>> & { audience?:string; language?:string; continuity?:string }
+export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; audience?:string; language?:string; continuity?:string }
 const textLimits = { audience:160, language:60, continuity:360 }
 const isOption = (v:unknown, key:keyof typeof labels):v is number =>
   typeof v==='number' && Number.isInteger(v) && v>=0 && v<labels[key].length
 
 export function validDirection(v:unknown):v is Direction {
-  if(!objectWith(v,['type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
-  return Object.entries(v).every(([k,x])=>Object.hasOwn(textLimits,k)
+  if(!objectWith(v,['shortForm','type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
+  if(v.shortForm!==undefined && (v.shortForm!==1 || (v.format??0)!==0 || Number(v.duration??0)>6))return false
+  return Object.entries(v).every(([k,x])=>k==='shortForm'||(Object.hasOwn(textLimits,k)
     ? typeof x==='string' && x.length<=textLimits[k as keyof typeof textLimits]
-    : isOption(x,k as Pick))
+    : isOption(x,k as Pick)))
 }
 export function validCamera(s:Record<string,unknown>){
   return (s.camera===undefined || isOption(s.camera,'camera')) && (s.framing===undefined || isOption(s.framing,'framing'))
@@ -71,11 +72,12 @@ const soundGuide = ['Use speech and captions only when useful.', 'Give each shot
   'Use concise captions and leave voice empty.', 'Tell the story visually. Leave voice and caption empty.']
 export const targetSeconds=(d:Direction={})=>[0,15,30,45,60,120,180,300,600][d.duration??0]
 export function directionText(d:Direction={},done=0){
-  const goal=targetSeconds(d), target=Math.min(60,Math.max(0,goal-done))
+  const goal=targetSeconds(d), target=Math.min(d.shortForm?180:60,Math.max(0,goal-done))
   return [
     types[d.type??0][1], moods[d.mood??0][1], 'Frame for '+ratio[d.format??0]+'.',
+    d.shortForm?'Plan a complete vertical short for YouTube Shorts, Instagram Reels and TikTok, with an opening hook, clear explanation and payoff. The entire video including any finished parts must fit 180 seconds. Use the latest requested runtime over a previous target.':
     goal>60?'Story target '+goal+' seconds. Finished parts cover '+done+' seconds. Only the editable section follows.':'',
-    target?'Target exactly '+target+' seconds in total. Use at least '+Math.ceil(target/5)+' shots.':'Choose a concise runtime that fits the brief.',
+    target?(d.shortForm?'Saved timing (unless the creator asks for a different length). ':'')+'Target exactly '+target+' seconds in total. Use at least '+Math.ceil(target/5)+' shots.':'Choose a concise runtime that fits the brief.',
     'Pace: '+labels.pace[d.pace??0]+'.', soundGuide[d.sound??0],
     'Use the stated language, otherwise the language of the brief. Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Invent new characters, dialogue and imagery.',
     'Plan one visible action per shot. Specify framing, motion, subject, environment and light. Motivate cuts with continuity of motion or eye line. Open with a concrete image and end with a payoff.',
@@ -129,7 +131,7 @@ export function clipRequest(model:string,s:Shot,d:Direction={}){
 export function reviewCut(cut:Cut){
   const warnings:string[]=[]
   const seconds=totalSeconds(cut), target=targetSeconds(cut.direction)
-  if(target && seconds && seconds!==target && (target<=60 || seconds>target))warnings.push('The cut runs '+seconds+'s. Your target is '+target+'s.')
+  if(target && seconds && seconds!==target && (cut.direction?.shortForm || target<=60 || seconds>target))warnings.push('The cut runs '+seconds+'s. Your target is '+target+'s.')
   for(const [i,s] of cut.shots.entries()){
     const name='Shot '+(i+1)+' · '
     const wide=(text:string)=>Array.from(text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)??[]).length

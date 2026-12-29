@@ -182,3 +182,58 @@ export function credits(data: Container, organizationId: string, userId: string,
     read,
   }
 }
+
+/**
+ * A video edit can involve a planning call, a web lookup and a final answer. Keep one reservation
+ * until the whole turn succeeds. Each subsequent call needs its own maximum plus the cost so far.
+ * The existing settlement writes one invoice with the individual model and search lines.
+ * A member's own provider usage is still recorded immediately at zero Wrightery credits.
+ */
+export function videoCredits(data: Container, org: string, user: string, solution: string | undefined,
+  publisher: string, agent: string) {
+  const pay = credits(data, org, user, solution, publisher)
+  let reservation: string | undefined
+  const entries: Usage[] = []
+  let spent = 0
+  const payment: typeof pay = {
+    ...pay,
+    async hold(id, action, minimum, desired) {
+      if (!reservation) {
+        const result = await pay.hold(id, action, minimum, desired, {entityName:'Agent', id:agent})
+        if ('held' in result) reservation = id
+        return result
+      }
+      const key = reservation
+      // Resize the original reservation in one conditional write, never release it between calls.
+      const outcome = await change(data, org, user, current => {
+        const start = reconcile(current, key, 0)
+        if (!start) throw Error('Video reservation expired')
+        const next = reserve(start.org, key, spent + minimum, spent + desired)
+        return {org:next.org, result:next}
+      })
+      if ('busy' in outcome) return {status:503}
+      const result = outcome.result
+      if ('short' in result) return {status:402, balance:result.short, required:spent + minimum}
+      return {held:result.held - spent}
+    },
+    async settle(_id, usage) {
+      const amount = creditsFor(usage.reduce((sum, line) => sum + line.usd, 0))
+      entries.push(...usage)
+      spent += amount
+      return {credits:amount}
+    },
+    // A refused lookup may still try another engine. The turn owns the reservation until finish.
+    async release() {},
+  }
+  return { payment, async finish(success: boolean) {
+    if (!reservation) return
+    const id = reservation
+    reservation = undefined
+    if (!success || !entries.length) return pay.release(id, FAILED)
+    const result = await pay.settle(id, entries)
+    if ('status' in result) {
+      await pay.release(id, FAILED)
+      throw Error('Could not settle video reply')
+    }
+  } }
+}
