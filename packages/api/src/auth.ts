@@ -1,3 +1,4 @@
+import { workTemplates } from './work-templates.js'
 import { memberAudio } from './member-audio.js'
 import { improve } from './improvements.js'
 import { missing } from './responses.js'
@@ -151,6 +152,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
       socialGroups: socialGroups(db, organizationId, userId, solutionId),
       sourceMines: sourceMines(db, organizationId, userId, solutionId),
       sources: sources(db, organizationId, userId, solutionId),
+      templates: workTemplates(db, organizationId, userId, solutionId,
+        extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId, runsOrganization),
       works: works(db, organizationId, userId, solutionId),
       draft: draft(db, organizationId, userId, solutionId),
       library: library(db, organizationId),

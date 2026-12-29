@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { owns, uuidPattern } from './credentials.js'
 import { capped } from './capped.js'
 import { allowed, condition, empty, headers, json, missing } from './responses.js'
@@ -72,7 +72,7 @@ export function memberAudio(db: Database, org: string, user: string, solutionId?
       'audio/mp3':'audio/mpeg' } as Record<string,string>)[declared] !== type && declared !== type)
       return json({ error: 'invalid-audio' }, 415)
     const fileId = randomUUID(), now = new Date().toISOString()
-    const row = { id, organizationId: org, partitionKey: org, entityName: 'MemberAudioSample', memberId, fileId,
+    const row = { id, organizationId: org, partitionKey: org, entityName: 'MemberAudioSample', memberId, fileId, digest: createHash('sha256').update(buffer).digest('hex'),
       ...(solutionId ? { solutionId } : {}), createdBy: old?.createdBy ?? user, ownedBy: user,
       createdAt: old?.createdAt ?? now, modifiedBy: user, updatedBy: user, updatedAt: now }
     // Immutable private blobs let concurrent saves race only on the small, conditional metadata write.

@@ -1,3 +1,5 @@
+import {uuidPattern} from './credentials.js'
+import {findModel} from '@wrightery/models'
 import { objectWith } from './responses.js'
 import {totalSeconds} from './video-sections.js'
 import type { Cut, Shot } from './videos.js'
@@ -32,6 +34,7 @@ const moods = [
 ]
 const ratio = ['9:16', '16:9', '1:1']
 const labels = {
+  production: ['AI Video','Motion Graphics','Graphics + AI Clips'],
   type: types.map(x=>x[0]), format: ['Vertical · 9:16','Landscape · 16:9','Square · 1:1'],
   duration: ['Automatic','15 seconds','30 seconds','45 seconds','60 seconds','2 minutes','3 minutes','5 minutes','10 minutes'],
   mood: moods.map(x=>x[0]), pace: ['Automatic','Relaxed','Steady','Fast cuts'],
@@ -42,15 +45,19 @@ const labels = {
 }
 export const videoOptions = Object.fromEntries(Object.entries(labels).map(([k,v])=>[k,v.map((label,value)=>({label,value}))]))
 type Pick = Exclude<keyof typeof labels,'framing'|'camera'>
-export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; audience?:string; language?:string; continuity?:string }
+export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; videoModel?:string; voiceModel?:string; participants?:string[]; voices?:{key:string;id:string}[]; audience?:string; language?:string; continuity?:string }
 const textLimits = { audience:160, language:60, continuity:360 }
 const isOption = (v:unknown, key:keyof typeof labels):v is number =>
   typeof v==='number' && Number.isInteger(v) && v>=0 && v<labels[key].length
 
+export const validParticipants=(ids:unknown):ids is string[]=>Array.isArray(ids)&&ids.length<=60&&
+  ids.every(id=>typeof id==='string'&&uuidPattern.test(id))&&new Set(ids).size===ids.length
+
 export function validDirection(v:unknown):v is Direction {
-  if(!objectWith(v,['shortForm','type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
+  if(!objectWith(v,['shortForm','videoModel','voiceModel','participants','voices','production','type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
   if(v.shortForm!==undefined && (v.shortForm!==1 || (v.format??0)!==0 || Number(v.duration??0)>6))return false
-  return Object.entries(v).every(([k,x])=>k==='shortForm'||(Object.hasOwn(textLimits,k)
+  return Object.entries(v).every(([k,x])=>k==='participants'?validParticipants(x):k==='voices'?Array.isArray(x)&&x.length<=180&&x.every(b=>
+    objectWith(b,['key','id'])&&typeof b.key==='string'&&b.key.length<=40&&typeof b.id==='string'&&(b.id==='preset'||uuidPattern.test(b.id))):k==='voiceModel'?typeof x==='string' && (x==='local/kokoro'||!!findModel(x)?.narrators):k==='videoModel'?typeof x==='string' && !!profileFor(x):k==='shortForm'||(Object.hasOwn(textLimits,k)
     ? typeof x==='string' && x.length<=textLimits[k as keyof typeof textLimits]
     : isOption(x,k as Pick)))
 }
@@ -71,61 +78,58 @@ export function reference(dna:any, mode=0){
 const soundGuide = ['Use speech and captions only when useful.', 'Give each shot a short spoken line and matching caption.',
   'Use concise captions and leave voice empty.', 'Tell the story visually. Leave voice and caption empty.']
 export const targetSeconds=(d:Direction={})=>[0,15,30,45,60,120,180,300,600][d.duration??0]
-export function directionText(d:Direction={},done=0){
+export function directionText(d:Direction={},done=0,planning=""){
   const goal=targetSeconds(d), target=Math.min(d.shortForm?180:60,Math.max(0,goal-done))
   return [
     types[d.type??0][1], moods[d.mood??0][1], 'Frame for '+ratio[d.format??0]+'.',
     d.shortForm?'Plan a complete vertical short for YouTube Shorts, Instagram Reels and TikTok, with an opening hook, clear explanation and payoff. The entire video including any finished parts must fit 180 seconds. Use the latest requested runtime over a previous target.':
     goal>60?'Story target '+goal+' seconds. Finished parts cover '+done+' seconds. Only the editable section follows.':'',
-    target?(d.shortForm?'Saved timing (unless the creator asks for a different length). ':'')+'Target exactly '+target+' seconds in total. Use at least '+Math.ceil(target/5)+' shots.':'Choose a concise runtime that fits the brief.',
+    planning || (target?(d.shortForm?'Saved timing (unless the creator asks for a different length). ':'')+'Target exactly '+target+' seconds in total. Use at least '+Math.ceil(target/5)+' shots.':'Choose a concise runtime that fits the brief.'),
+    d.production?'Graphic cards use a short headline in caption. Set speaker to the presenter name (up to 40 characters) and presenter to 1 or 2. Keep the same numbers for recurring speakers. A monologue uses 1. Do not read names or production cues aloud.':'',
+    d.production===2?'For Graphics + AI Clips set footage to 1 only on the few shots where seeing movement is essential, and -1 for the remaining studio cards. Preserve explicit choices on existing shots.':'',
     'Pace: '+labels.pace[d.pace??0]+'.', soundGuide[d.sound??0],
-    'Use the stated language, otherwise the language of the brief. Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Invent new characters, dialogue and imagery.',
+    'Use the stated language, otherwise the language of the brief. Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Preserve supplied scripts, character details and directions. Invent only missing details.',
     'Plan one visible action per shot. Specify framing, motion, subject, environment and light. Motivate cuts with continuity of motion or eye line. Open with a concrete image and end with a payoff.',
     'Supply one short continuity note fixing recurring subject details, palette and materials. Preserve an existing note verbatim. Keep unchanged framing and camera codes.',
     'Allow time to read each caption (at most two lines, about 9 Chinese characters or 17 Latin characters per second) and to speak each line. Check total duration before replying.'
   ].filter(Boolean).join(' ')
 }
 
-// Text-to-video capabilities reviewed against OpenRouter /api/v1/videos/models on 2026-12-27.
-// A reusable source clip must cover any trim up to five seconds. Do not guess for unlisted models.
-const profiles = new Map<string,{seconds:number;resolution:string;formats:number[];audio:boolean}>()
-function register(ids:string[],seconds=5,resolution='720p',formats=[0,1,2],audio=true){
-  for(const id of ids)profiles.set(id,{seconds,resolution,formats,audio})
+// The same catalog supplies the selector, quote and worker request.
+export function profileFor(id:string){
+  const model=findModel(id)
+  if(!model?.does.includes('video.generate') || model.unavailable || !model.video || !model.usdPerSecond)return
+  return {...model.video,audio:model.video.audio===1}
 }
-register(['bytedance/seedance-2.0','bytedance/seedance-2.0-fast','bytedance/seedance-2.0-mini',
-  'bytedance/seedance-2.5','bytedance/seedance-2.5-flash','bytedance/seedance-2.6','bytedance/seedance-2.6-flash',
-  'meta/muse-video-2','black-forest-labs/flux-3-1-video','black-forest-labs/flux-3-video',
-  'alibaba/happywan-prime','alibaba/happywan','alibaba/wan-3.0-prime','alibaba/wan-3.0',
-  'alibaba/happyhorse-1.1','alibaba/happyhorse-1.0','x-ai/grok-imagine-video-1.5-lite',
-  'x-ai/grok-imagine-video-1.5','x-ai/grok-imagine-video'])
-register(['google/veo-3.1','google/veo-3.1-lite','google/veo-3.1-fast'],6,'720p',[0,1])
-register(['google/gemini-omni-1.1-flash','google/gemini-omni-1.2-flash'],5,'720p',[0,1])
-register(['tbc/mischief-2'],5,'768p',[0,1])
-register(['heygen/heygen-video-1'],5,'768p')
-register(['minimax/hailuo-3-max'],5,'768p',[0,1,2],false)
-register(['minimax/hailuo-3'],5,'2K')
-register(['minimax/hailuo-2.3'],6,'1080p',[1],false)
-register(['runway/gen-4.5'],5,'720p',[0,1],false)
-export function profileFor(model:string){ return profiles.get(model) }
 
+// Use exactly the same shot selection when quoting, authorizing and rendering.
+export function usesFootage(d:Direction|undefined,s:Shot,index:number){
+  if(d?.production===1)return false
+  if(d?.production!==2)return true
+  return s.footage===1 || (s.footage===undefined && index%5===0)
+}
 export function renderIssue(model:string,cut:Cut){
   if(!cut.shots.length)return
+  if(cut.direction?.production && cut.shots.some((s,i)=>!usesFootage(cut.direction,s,i)&&!s.caption.trim()&&!s.voice.trim()))
+    return 'Add a caption or a spoken line to each graphic card, or choose AI footage for visual-only shots.'
+  if(!cut.shots.some((s,i)=>usesFootage(cut.direction,s,i)))return
   const p=profileFor(model)
-  if(!p)return 'Choose a supported video model in Settings before rendering.'
+  if(!p)return findModel(model)?.unavailable ?? 'Choose an available video model in Form before rendering.'
   if(!p.formats.includes(cut.direction?.format??0))return 'This model supports '+p.formats.map(f=>ratio[f]).join(' or ')+'. Change the format or video model.'
-  if(!p.audio && cut.shots.some(s=>s.voice))return 'This model cannot generate speech. Remove spoken lines or select a model with audio.'
+  if(!p.audio && !cut.direction?.voiceModel && !cut.direction?.production && cut.shots.some(s=>s.voice))return 'This model cannot generate speech. Remove spoken lines or select a model with audio.'
 }
 
-export const dimensions = (d:Direction={})=>[[720,1280],[1280,720],[720,720]][d.format??0]
+export const dimensions = (d:Direction={})=>(d.production?[[1080,1920],[1920,1080],[1080,1080]]:[[720,1280],[1280,720],[720,720]])[d.format??0]
 export function clipRequest(model:string,s:Shot,d:Direction={}){
   const format=d.format??0, p=profileFor(model)
+  const spoken=d.voiceModel||d.production===2?'':s.voice
   const prompt=[
     shotStyle[d.type??0], moods[d.mood??0][1],
     d.continuity?.trim(), s.visual, s.framing?labels.framing[s.framing]:'', s.camera?labels.camera[s.camera]:'',
     ['Portrait','Landscape','Square'][format]+' composition. One continuous action. Keep the subject clear of the lower fifth. Clean image without lettering or music.',
-    s.voice?'Speak only this line'+(d.language?' in '+d.language:'')+' within the first '+s.seconds+' seconds: '+s.voice:'Silent scene.'
+    spoken?'Speak only this line'+(d.language?' in '+d.language:'')+' within the first '+s.seconds+' seconds: '+s.voice:'Silent scene.'
   ].filter(Boolean).join('\n')
-  return {model,prompt,duration:p?.seconds,resolution:p?.resolution,aspect_ratio:ratio[format],generate_audio:!!s.voice}
+  return {model,prompt,duration:p?.seconds,resolution:p?.resolution,aspect_ratio:ratio[format],generate_audio:!!spoken}
 }
 
 export function reviewCut(cut:Cut){

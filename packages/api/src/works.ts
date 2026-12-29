@@ -2,23 +2,23 @@ import { workDocuments } from './sources.js'
 import { bookChapters, type BookOutline } from './book-chapters.js'
 import { randomUUID } from 'node:crypto'
 import { uuidPattern } from './credentials.js'
-import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
+import { allowed, badBody, condition, empty, invalid, json, missing, objectWith, validTags, metadataText } from './responses.js'
 
 import type { Database } from './store.js'
 import { pageByChange, parsePage } from './paging.js'
 
-const contexts = ['Article', 'Book', 'Post', 'Audio', 'Video']
+const contexts = ['Article', 'Book', 'Post', 'Audio', 'Video', 'Template']
 const kinds = [...contexts, 'Document']
-const fields = ['id', 'entityName', 'entityType', 'name', 'instruction', 'tagline', 'description', 'coverImageLight',
+const fields = ['id', 'entityName', 'entityType', 'name', 'instruction', 'tagline', 'description', 'tags', 'coverImageLight',
   'coverImageDark', 'visibility', 'publishAudience', 'createdAt', 'updatedAt']
 type Row = { id: string; updatedAt: string; createdAt: string; entityName: string; entityType: string; name?: string
-  instruction?: string; tagline?: string; description?: string; coverImageLight?: string
+  instruction?: string; tagline?: string; description?: string; tags?: string[]; coverImageLight?: string
   coverImageDark?: string; visibility?: number; publishAudience?: number }
 
 function summary(row: Row) {
   const { id, entityName, entityType, name, instruction, tagline, description, createdAt, updatedAt } = row
   const light = row.coverImageLight
-  return { id, entityName, entityType, title: name ?? '', idea: instruction ?? '', tagline, description,
+  return { id, entityName, entityType, title: name ?? '', idea: instruction ?? '', tagline, description, tags: row.tags,
     cover: light ? { light, dark: row.coverImageDark ?? light } : null,
     audience: row.visibility === 1 ? (row.publishAudience === 1 ? 1 : -1) : null, createdAt, updatedAt }
 }
@@ -84,8 +84,8 @@ type Draft = Row & BookOutline & {
 }
 
 function inputOf(value: unknown) {
-  if (!objectWith(value,['entityName','entityType','title','idea','body','citations','tagline','description','writerId'])) return
-  const { entityName, entityType, title, idea, body, citations, tagline, description, writerId } = value
+  if (!objectWith(value,['entityName','entityType','title','idea','body','citations','tagline','description','tags','writerId'])) return
+  const { entityName, entityType, title, idea, body, citations, tagline, description, tags, writerId } = value
   if (entityName !== (entityType === 'Document' ? 'Artifact' : 'Context') ||
       typeof entityType !== 'string' || !kinds.includes(entityType) || typeof title !== 'string' ||
       title.trim().length < 3 || title.trim().length > 160 ||
@@ -94,9 +94,10 @@ function inputOf(value: unknown) {
       citations !== undefined && !validCitations(citations) ||
       tagline !== undefined && (typeof tagline !== 'string' || tagline.trim().length > 200 || entityType !== 'Book') ||
       description !== undefined && (typeof description !== 'string' || description.trim().length > 2000) ||
+      tags !== undefined && !validTags(tags) ||
       writerId != null && (entityType === 'Document' || typeof writerId !== 'string' || !uuidPattern.test(writerId))) return
   return { entityName, entityType, title: title.trim(), idea: idea?.trim(), body, citations, tagline: tagline?.trim(),
-    description: description?.trim(), writerId }
+    description: description?.trim(), tags, writerId }
 }
 
 const newMemory = () => ({ id: randomUUID(), brief: [] as Slot[], notes: [] as never[] })
@@ -156,7 +157,7 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
         return badBody()
       const updated = { ...row, description: description ?? row.description, tagline: tagline ?? row.tagline,
         mainLanguage: mainLanguage ?? row.mainLanguage, coverImageThemed: coverImageThemed ?? row.coverImageThemed,
-        searchContent: description ?? row.description ?? '', updatedAt: now, updatedBy: owner }
+        searchContent: metadataText(description ?? row.description, row.tags), updatedAt: now, updatedBy: owner }
       if (exceedsLimit(updated)) return tooLarge()
       await item.replace(updated,condition(row))
       return json(fields(updated))
@@ -210,12 +211,14 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
     if (!input) return badBody()
     if (row && input.entityType !== row.entityType) return json({ error: 'entity-type-mismatch' },409)
     const description = input.description ?? row?.description
+    const tags = input.tags ?? row?.tags
     const record = {
       ...(row ?? { id, partitionKey: org, organizationId: org, ownedBy: owner, createdBy: owner,
         createdAt: now, entityName: input.entityName,
         entityType: input.entityType, solutionId, draftVersion: 1, memory: newMemory() }),
       name: input.title, instruction: input.idea ?? row?.instruction ?? '', updatedAt: now, updatedBy: owner,
-      description, tagline: input.tagline ?? row?.tagline, searchTitle: input.title, searchContent: description ?? '',
+      description, tags, tagline: input.tagline ?? row?.tagline, searchTitle: input.title,
+      searchContent: metadataText(description, tags, input.entityType === 'Video' ? input.idea ?? row?.instruction : undefined),
       writerId: input.writerId === undefined ? row?.writerId : input.writerId ?? undefined,
       markdown: input.body ?? row?.markdown, citations: input.citations ?? row?.citations,
     }

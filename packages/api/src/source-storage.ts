@@ -42,8 +42,8 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         createdAt:new Date().toISOString(),type:'http.agent.visual',typeVersion:1,input:{jobId}}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
-    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string) => {
-      const task = {schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
+    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
+      const task = {schemaVersion:1,id,entityName:'TaskRequest',organizationId,createdBy,
         createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),

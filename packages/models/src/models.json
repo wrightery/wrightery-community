@@ -153,9 +153,9 @@
     },
     {
       "key": "audio",
-      "title": "Audio",
-      "label": "Voice model",
-      "help": "Reading your pieces aloud as MP3s, paid from your credits at the model’s price.",
+      "title": "Speech and narration",
+      "label": "Audio model · Speech",
+      "help": "Reads scripts aloud and narrates videos. HeyGen Voice 1 can use an approved speaker sample or a preset voice. Music and sound effects are separate from narration.",
       "needs": "audio.speak",
       "default": "heygen/heygen-voice-1"
     },
@@ -165,7 +165,7 @@
       "label": "Video model",
       "help": "Videos the team makes for you, paid from your credits for each second of video.",
       "needs": "video.generate",
-      "default": "bytedance/seedance-2.0"
+      "default": "meta/muse-video-2"
     },
     {
       "key": "platform",
@@ -915,11 +915,15 @@
       "id": "heygen/heygen-voice-1",
       "name": "HeyGen Voice 1",
       "maker": "HeyGen",
-      "summary": "Best for reading a script aloud in a voice copied from a sample, in every language.",
+      "summary": "Expressive multilingual narration. Uses a matched, approved voice sample when available, otherwise a preset voice.",
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.015
+      "usdPerThousandCharacters": 0.015,
+      "narrators": [
+        "gareth",
+        "nadine"
+      ]
     },
     {
       "id": "bytedance-seed/seed-audio-1-0",
@@ -932,144 +936,133 @@
       "usdPerMinute": 0.15
     },
     {
-      "id": "bytedance/seedance-2.0",
-      "name": "Seedance 2.0",
-      "maker": "ByteDance",
-      "summary": "Best for keeping characters, style and camera movement from reference images.",
+      "id": "meta/muse-video-2",
+      "name": "Muse Video 2",
+      "maker": "Meta",
+      "summary": "Try this for recurring characters and dialogue in social videos. A good starting point for 720p drafts.",
+      "points": [
+        "Provider resolutions · 720p"
+      ],
       "does": [
         "video.generate"
       ],
-      "usdPerSecond": 0.1512
+      "usdPerSecond": 0.08,
+      "video": {
+        "seconds": 5,
+        "resolution": "720p",
+        "formats": [
+          0,
+          1,
+          2
+        ],
+        "audio": 1
+      }
     },
     {
-      "id": "bytedance/seedance-2.0-fast",
-      "name": "Seedance 2.0 Fast",
-      "maker": "ByteDance",
-      "summary": "Best for quicker, cheaper takes of what Seedance 2.0 makes.",
+      "id": "tbc/mischief-2",
+      "name": "Mischief 2",
+      "maker": "TBC",
+      "summary": "Test an idea or the rhythm of a sequence with inexpensive draft footage.",
+      "points": [
+        "Provider resolutions · 768p"
+      ],
       "does": [
         "video.generate"
       ],
-      "usdPerSecond": 0.12096
+      "usdPerSecond": 0.02,
+      "video": {
+        "seconds": 5,
+        "resolution": "768p",
+        "formats": [
+          0,
+          1
+        ],
+        "audio": 1
+      }
     },
     {
-      "id": "bytedance/seedance-1-5-pro",
-      "name": "Seedance 1.5 Pro",
-      "maker": "ByteDance",
-      "summary": "Best for video and speech made together, lip-synced in several languages.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.05184
-    },
-    {
-      "id": "google/veo-3.1",
-      "name": "Veo 3.1",
-      "maker": "Google",
-      "summary": "Best for final cuts at the highest fidelity, with dialogue and sound.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.4
-    },
-    {
-      "id": "google/veo-3.1-fast",
-      "name": "Veo 3.1 Fast",
-      "maker": "Google",
-      "summary": "Best for high-quality video with sound, faster and cheaper than Veo 3.1.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.1
-    },
-    {
-      "id": "google/veo-3.1-lite",
-      "name": "Veo 3.1 Lite",
-      "maker": "Google",
-      "summary": "Best for many short clips with sound, at low cost.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.05
-    },
-    {
-      "id": "openai/sora-2-pro",
-      "name": "Sora 2 Pro",
-      "maker": "OpenAI",
-      "summary": "Best for scenes of several shots with realistic motion that stay consistent.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.3
-    },
-    {
-      "id": "kwaivgi/kling-v3.0-pro",
-      "name": "Kling 3.0 Pro",
-      "maker": "Kuaishou Kling",
-      "summary": "Best for cinematic clips set by their first and last frames.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.168
-    },
-    {
-      "id": "kwaivgi/kling-v3.0-std",
-      "name": "Kling 3.0 Standard",
-      "maker": "Kuaishou Kling",
-      "summary": "Best for first- and last-frame control at a lower price.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.126
-    },
-    {
-      "id": "kwaivgi/kling-video-o1",
-      "name": "Kling Video O1",
-      "maker": "Kuaishou Kling",
-      "summary": "Best for cinematic clips of 5 or 10 seconds.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.112
-    },
-    {
-      "id": "minimax/hailuo-2.3",
-      "name": "Hailuo 2.3",
-      "maker": "MiniMax",
-      "summary": "Best for realistic motion and character animation.",
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.0817
-    },
-    {
-      "id": "alibaba/wan-2.7",
-      "name": "Wan 2.7",
+      "id": "alibaba/happywan",
+      "name": "HappyWan",
       "maker": "Alibaba",
-      "summary": "Best for scenes guided by several reference images.",
+      "summary": "Try for character-driven stories and scenes with several visual elements.",
+      "points": [
+        "Provider resolutions · 480p, 720p, 1080p"
+      ],
       "does": [
         "video.generate"
       ],
-      "usdPerSecond": 0.1
+      "usdPerSecond": 0.1,
+      "video": {
+        "seconds": 5,
+        "resolution": "720p",
+        "formats": [
+          0,
+          1,
+          2
+        ],
+        "audio": 1
+      }
     },
     {
-      "id": "alibaba/wan-2.6",
-      "name": "Wan 2.6",
-      "maker": "Alibaba",
-      "summary": "Best for 1080p video with lip-sync, from text, images or audio.",
+      "id": "bytedance/seedance-2.6-flash",
+      "name": "Seedance 2.6 Flash",
+      "maker": "ByteDance",
+      "summary": "Try several versions of a shot quickly before choosing a camera move or composition.",
+      "points": [
+        "Provider resolutions · 720p, 1080p",
+        "Estimated from text input. Token usage can vary with the shot."
+      ],
       "does": [
         "video.generate"
       ],
-      "usdPerSecond": 0.1
+      "usdPerSecond": 0.10152,
+      "video": {
+        "seconds": 5,
+        "resolution": "720p",
+        "formats": [
+          0,
+          1,
+          2
+        ],
+        "audio": 1
+      }
     },
     {
-      "id": "x-ai/grok-imagine-video",
-      "name": "Grok Imagine Video",
-      "maker": "SpaceXSI",
-      "summary": "Best for fast short clips in many shapes, square to tall.",
+      "id": "bytedance/seedance-2.6",
+      "name": "Seedance 2.6",
+      "maker": "ByteDance",
+      "summary": "Use for cinematic scenes with layered action, precise camera moves or a detailed setting.",
+      "points": [
+        "Provider resolutions · 720p, 1080p, 4K",
+        "Estimated from text input. Token usage can vary with the shot."
+      ],
       "does": [
         "video.generate"
       ],
-      "usdPerSecond": 0.05
+      "usdPerSecond": 0.25272,
+      "video": {
+        "seconds": 5,
+        "resolution": "720p",
+        "formats": [
+          0,
+          1,
+          2
+        ],
+        "audio": 1
+      }
+    },
+    {
+      "id": "kwaivgi/kling-v4.0",
+      "name": "Kling 4.0",
+      "maker": "Kuaishou",
+      "summary": "Realistic motion, complex camera movement and synchronized audio.",
+      "points": [
+        "720p or 1080p · 3–30s · 9:16, 16:9, 1:1 or 21:9"
+      ],
+      "does": [
+        "video.reference"
+      ],
+      "unavailable": "Not currently offered by the OpenRouter video API. Choose another model for now."
     },
     {
       "id": "moonshotai/kimi-k3.2-flash",
@@ -1539,7 +1532,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.001
+      "usdPerThousandCharacters": 0.001,
+      "narrators": [
+        "default",
+        "default"
+      ]
     },
     {
       "id": "resembleai/chatterbox-turbo",
@@ -1549,7 +1546,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.001
+      "usdPerThousandCharacters": 0.001,
+      "narrators": [
+        "default",
+        "default"
+      ]
     },
     {
       "id": "inworld/inworld-tts-2-flash",
@@ -1559,7 +1560,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.015
+      "usdPerThousandCharacters": 0.015,
+      "narrators": [
+        "Dennis",
+        "Ashley"
+      ]
     },
     {
       "id": "inworld/inworld-tts-2",
@@ -1569,7 +1574,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.02
+      "usdPerThousandCharacters": 0.02,
+      "narrators": [
+        "Dennis",
+        "Ashley"
+      ]
     },
     {
       "id": "mistralai/voxtral-mini-tts-3-1",
@@ -1579,7 +1588,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.013
+      "usdPerThousandCharacters": 0.013,
+      "narrators": [
+        "voice_3150",
+        "voice_478"
+      ]
     },
     {
       "id": "stepfun/stepaudio-3-tts",
@@ -1589,7 +1602,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.014
+      "usdPerThousandCharacters": 0.014,
+      "narrators": [
+        "magnetic-voiced-male",
+        "elegantgentle-female"
+      ]
     },
     {
       "id": "assemblyai/assemblyai-tts-1-1",
@@ -1599,7 +1616,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.015
+      "usdPerThousandCharacters": 0.015,
+      "narrators": [
+        "aai-antonioluis",
+        "aai-audrey"
+      ]
     },
     {
       "id": "qwen/qwen-audio-3.1-tts-plus",
@@ -1609,7 +1630,11 @@
       "does": [
         "audio.speak"
       ],
-      "usdPerThousandCharacters": 0.03
+      "usdPerThousandCharacters": 0.03,
+      "narrators": [
+        "xunanchuan_v3.1",
+        "longanlingxin_v3.1"
+      ]
     },
     {
       "id": "bytedance-seed/seed-audio-1-5",
@@ -1620,305 +1645,6 @@
         "audio.speak"
       ],
       "usdPerMinute": 0.15
-    },
-    {
-      "id": "bytedance/seedance-2.6-flash",
-      "name": "Seedance 2.6 Flash",
-      "maker": "ByteDance",
-      "summary": "Quick drafts with optional synchronized sound.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.10152
-    },
-    {
-      "id": "bytedance/seedance-2.6",
-      "name": "Seedance 2.6",
-      "maker": "ByteDance",
-      "summary": "Makes clips up to 30 seconds long with optional sound and up to 4K output.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.25272
-    },
-    {
-      "id": "bytedance/seedance-2.5-flash",
-      "name": "Seedance 2.5 Flash",
-      "maker": "ByteDance",
-      "summary": "Creates quick previews of scenes before a longer render.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.1512
-    },
-    {
-      "id": "bytedance/seedance-2.5",
-      "name": "Seedance 2.5",
-      "maker": "ByteDance",
-      "summary": "Creates scenes for longer stories from written directions.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.23112
-    },
-    {
-      "id": "bytedance/seedance-2.0-mini",
-      "name": "Seedance 2.0 Mini",
-      "maker": "ByteDance",
-      "summary": "Makes low-cost drafts from text or a starting image.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.0756
-    },
-    {
-      "id": "tbc/mischief-2",
-      "name": "mischief 2",
-      "maker": "TBC",
-      "summary": "Creates short clips at low cost.",
-      "points": [
-        "Estimated price for 768p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.02
-    },
-    {
-      "id": "meta/muse-video-2",
-      "name": "Muse Video 2",
-      "maker": "Meta",
-      "summary": "Generates footage with synchronized audio.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.08
-    },
-    {
-      "id": "black-forest-labs/flux-3-1-video",
-      "name": "FLUX 3.1 Video",
-      "maker": "Black Forest Labs",
-      "summary": "Creates clips from text or a starting image at several quality levels.",
-      "points": [
-        "Estimated price for 720p, low quality setting from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.1
-    },
-    {
-      "id": "black-forest-labs/flux-3-video",
-      "name": "FLUX 3 Video",
-      "maker": "Black Forest Labs",
-      "summary": "Turns a written scene or still image into a moving shot.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.15
-    },
-    {
-      "id": "alibaba/happywan-prime",
-      "name": "HappyWan Prime",
-      "maker": "Alibaba",
-      "summary": "Renders scenes faster than HappyWan and supports up to 4K.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.14
-    },
-    {
-      "id": "alibaba/happywan",
-      "name": "HappyWan",
-      "maker": "Alibaba",
-      "summary": "Creates scenes from text, still images or reference footage.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.1
-    },
-    {
-      "id": "alibaba/wan-3.0-prime",
-      "name": "Wan 3.0 Prime",
-      "maker": "Alibaba",
-      "summary": "Speeds up scene generation for repeated takes.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.14
-    },
-    {
-      "id": "alibaba/wan-3.0",
-      "name": "Wan 3.0",
-      "maker": "Alibaba",
-      "summary": "Creates scenes from a prompt or a reference image.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.1
-    },
-    {
-      "id": "google/gemini-omni-1.2-flash",
-      "name": "Gemini Omni 1.2 Flash",
-      "maker": "Google",
-      "summary": "Generates clips with audio and edits existing footage.",
-      "points": [
-        "Estimated price for 720p with audio from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.069504
-    },
-    {
-      "id": "google/gemini-omni-1.1-flash",
-      "name": "Gemini Omni 1.1 Flash",
-      "maker": "Google",
-      "summary": "Makes videos with sound from written directions.",
-      "points": [
-        "Estimated price for 720p with audio from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.069504
-    },
-    {
-      "id": "x-ai/grok-imagine-video-1.5-lite",
-      "name": "Grok Imagine Video 1.5 Lite",
-      "maker": "SpaceXSI",
-      "summary": "Makes lower-cost previews of Grok Imagine scenes.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.03
-    },
-    {
-      "id": "x-ai/grok-imagine-video-1.5",
-      "name": "Grok Imagine Video 1.5",
-      "maker": "SpaceXSI",
-      "summary": "Turns prompts or pictures into clips up to 1080p.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.14
-    },
-    {
-      "id": "heygen/heygen-video-1",
-      "name": "HeyGen Video",
-      "maker": "HeyGen",
-      "summary": "Creates short clips from a written scene.",
-      "points": [
-        "Estimated price for 768p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.035
-    },
-    {
-      "id": "minimax/hailuo-3-max",
-      "name": "H3 Max",
-      "maker": "MiniMax",
-      "summary": "Produces short clips at 480p or 768p.",
-      "points": [
-        "Estimated price for 768p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.08
-    },
-    {
-      "id": "minimax/hailuo-3",
-      "name": "H3",
-      "maker": "MiniMax",
-      "summary": "Produces 2K footage with optional reference images.",
-      "points": [
-        "Estimated price for 2K from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.13
-    },
-    {
-      "id": "runway/gen-4.5",
-      "name": "Gen-4.5",
-      "maker": "Runway",
-      "summary": "Creates a moving shot from a description or a starting frame.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.12
-    },
-    {
-      "id": "alibaba/happyhorse-1.1",
-      "name": "HappyHorse 1.1",
-      "maker": "Alibaba",
-      "summary": "Makes short scenes at 720p or 1080p.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.0988
-    },
-    {
-      "id": "alibaba/happyhorse-1.0",
-      "name": "HappyHorse 1.0",
-      "maker": "Alibaba",
-      "summary": "Turns written scene descriptions into short clips.",
-      "points": [
-        "Estimated price for 720p from text alone."
-      ],
-      "does": [
-        "video.generate"
-      ],
-      "usdPerSecond": 0.0988
     }
   ]
 }

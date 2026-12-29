@@ -6,7 +6,11 @@ The user manual is in [docs/](docs/) and is served at `/docs` by the running ser
 
 ## Short video projects
 
-Use API 0.47.0 or later in both the producer and the Wrightery Task Worker. A new vertical short sends `direction.shortForm: 1` and `format: 0`. Its duration target uses the existing codes 0 through 6. Validate the full timeline, including trimmed sections, against 180 seconds and allow up to 36 new shots of one to five seconds each. Longer projects retain their existing section workflow.
+Use API 0.51.0 or later in both the producer and the Wrightery Task Worker. A new vertical short sends `direction.shortForm: 1` and `format: 0`. Its duration target uses the existing codes 0 through 6. Validate the full timeline, including trimmed sections, against 180 seconds and allow up to 60 shots of one to five seconds each. This leaves room for varied timing even at three minutes. Longer projects retain their existing section workflow.
+
+API 0.49.2 adds Template works. Member requests to GET /api/v1/works/{id}/template read the applied snapshot or list choices using list=mine or list=shared, q and after. PUT applies a templateId or clears it with null. On a template owned by an App Organization administrator, PUT with share and version releases the saved text within that app. Draft edits remain private. Videos retain the template version with each proposal. A render task rejected before execution for a missing worker handler reports status -2. The owner acknowledges with failedJobId at the render endpoint to close the job and release its hold.
+
+Short video chat planning estimates duration from content if no target was chosen. Omit duration on a new short until the creator chooses a length. The chat request can include `planning` with mode `fill`, `storyboard` or `chat`. Supply the current revision, brief and duration together for an unsaved form, using strings and an empty duration for an unset target. An explicit `seconds` string overrides the preset. Fill preserves the saved timeline and adds only new shots. The API validates the shot count and timing before offering Apply.
 
 The video conversation streams previews. Only a validated proposal can be applied. Save its timeline and duration together with the current revision. The API holds Wrightery credits until a usable video reply is prepared and releases the hold on failed search or invalid edits. Providers may still bill calls made with personal keys.
 
