@@ -1,3 +1,4 @@
+import { uuidPattern } from './credentials.js'
 import { BlobSASPermissions, BlobServiceClient, SASProtocol, StorageSharedKeyCredential,
   generateBlobSASQueryParameters } from '@azure/storage-blob'
 
@@ -22,6 +23,16 @@ export function publicStorage(env: Partial<NodeJS.ProcessEnv>) {
   const address = (path: string) => `${base}/${container}/${path}`
   return {
     address,
+    async readPortrait(path:string) {
+      try {
+        const response = await blobs.getBlobClient(path).download(0, 2097153, { abortSignal: AbortSignal.timeout(8000) })
+        const chunks: Buffer[] = []
+        for await (const chunk of response.readableStreamBody!) chunks.push(Buffer.from(chunk))
+        return Buffer.concat(chunks)
+      } catch (error) {
+        if ((error as {statusCode?:number}).statusCode !== 404) throw error
+      }
+    },
     /** A short-lived HTTPS address that may create or write the one file at `path`, of `contentType`, and nothing else. */
     uploadUrl(path: string, contentType: string) {
       const now = Date.now()
@@ -48,13 +59,24 @@ export function publicStorage(env: Partial<NodeJS.ProcessEnv>) {
 export const avatarPath = (organizationId: string, id: string) => `${organizationId}/avatar/${id}.jpeg`
 export const avatarThumbPath = (organizationId: string, id: string) => `${organizationId}/avatar/${id}.thumb.jpeg`
 
-/** Whether a photo address is this record's own upload: its stored file on an https host (a `?v=` stamp allowed). */
+/** Human profile photos continue to use the original fixed key. */
 export function ownAvatar(url: string, organizationId: string, id: string) {
+  return ownAvatarPath(url, organizationId, id) === avatarPath(organizationId, id)
+}
+
+/** Resolve only this agent's original or versioned portrait key. Never fetch a caller-supplied URL. */
+export function ownAvatarPath(url: string, organizationId: string, id: string) {
   try {
     const parsed = new URL(url)
     const local = parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname)
-    return (parsed.protocol === 'https:' || local) && parsed.pathname.endsWith(`/${avatarPath(organizationId, id)}`)
+    if (parsed.protocol !== 'https:' && !local) return
+    const original = avatarPath(organizationId, id)
+    if (parsed.pathname.endsWith('/' + original)) return original
+    const revision = parsed.pathname.split('/').at(-3)
+    if (!revision || !uuidPattern.test(revision)) return
+    const key = avatarPath(`${organizationId}/portraits/${revision}`, id)
+    if (parsed.pathname.endsWith('/' + key)) return key
   } catch {
-    return false
+    return
   }
 }

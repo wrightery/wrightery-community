@@ -16,7 +16,7 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   const socialQueue = env.SOCIAL_SEARCH_ENABLED === '1' ? queue ?? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
-  const renders = env.VIDEO_RENDER_ENABLED === '1' || env.VIDEO_RECORDING_ENABLED === '1' ? queue ?? new QueueClient(
+  const renders = env.AGENT_VISUALS_ENABLED === '1' || env.VIDEO_RENDER_ENABLED === '1' || env.VIDEO_RECORDING_ENABLED === '1' ? queue ?? new QueueClient(
     `https://${account}.queue.core.windows.net/${queueName}`,new QueueCredential(account,key)) : undefined
   return {
     ...(renders && env.VIDEO_RECORDING_ENABLED === '1' ? {recordings:{
@@ -37,6 +37,11 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         await blobs.getBlobClient(path).downloadToFile(file,0,length,{abortSignal:signal})
       }
     }}:{}),
+    ...(renders && env.AGENT_VISUALS_ENABLED === '1' ? {visual: async (jobId:string, organizationId:string, createdBy:string) => {
+      const task = {schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
+        createdAt:new Date().toISOString(),type:'http.agent.visual',typeVersion:1,input:{jobId}}
+      await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
+    }} : {}),
     ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string) => {
       const task = {schemaVersion:1,id:randomUUID(),entityName:'TaskRequest',organizationId,createdBy,
         createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}

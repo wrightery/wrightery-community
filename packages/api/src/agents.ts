@@ -1,4 +1,5 @@
-import { avatarPath, avatarThumbPath, ownAvatar } from './public-storage.js'
+import { agentVisual, validVisual } from './agent-visual.js'
+import { avatarPath, avatarThumbPath, ownAvatarPath } from './public-storage.js'
 import { randomUUID } from 'node:crypto'
 import type { ModelCall } from './editor-chat.js'
 import { BAD, code, fields, list, onOff, secret, text, type Check, type capabilities } from './capabilities.js'
@@ -31,7 +32,7 @@ const input: Check = v => {
   return field?.name && field.label && field.kind !== undefined && field.required !== undefined ? field : BAD
 }
 const checks: Record<string, Check> = {
-  name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
+  age: number(120), sheetId: id, illustrationId: id, name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
   avatar: text(2048), instruction: text(50000), triggerPrompt: text(10000), greeting: text(4000), webSearch: mode,
   webSearchOptions, useDocuments: mode, contextIds: links, fileIds: links, sourceSearch: mode, sourceScope: choice(0,1),
   sourceIds: links, userOrgSources: onOff, capabilityIds: links, agentIds: links, instructionContextIds: links,
@@ -203,13 +204,14 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
   // POST /api/v1/agents/{id}/avatar/upload-url `{ contentType: "image/jpeg" }` (moved from the platform's
   // /api/v1/me/agents/{id}/avatar/upload-url, 2026-12-26): short-lived, write-only addresses for the agent's photo, a 512px
   // portrait and a 128px thumb the browser makes as JPEG and uploads itself; its save then sets `avatar` to `publicUrl`.
-  // Only the agent's owner reaches it (`own`). The old photo is kept as a retired copy first.
+  // Replacements use fresh keys so a partial upload or a rejected Save cannot change either live image.
   async function avatarUpload(req: Request, row: Row) {
     const body: unknown = await req.json().catch(() => null)
     if (!objectWith(body, ['contentType']) || (body as { contentType?: unknown }).contentType !== 'image/jpeg') return badBody()
     if (!db.publicFiles) return json({ error: 'storage-unavailable' }, 503)
-    const portrait = avatarPath(org, row.id), thumb = avatarThumbPath(org, row.id)
-    await Promise.all([db.publicFiles.retire(portrait), db.publicFiles.retire(thumb)])
+    const folder = row.avatar ? `${org}/portraits/${randomUUID()}` : org
+    const portrait = avatarPath(folder, row.id), thumb = avatarThumbPath(folder, row.id)
+    if (!row.avatar) await Promise.all([db.publicFiles.retire(portrait), db.publicFiles.retire(thumb)])
     const upload = db.publicFiles.uploadUrl(portrait, 'image/jpeg')
     return json({ uploadUrl: upload.uploadUrl, publicUrl: upload.publicUrl, key: portrait, expiresOn: upload.expiresOn,
       thumbUploadUrl: db.publicFiles.uploadUrl(thumb, 'image/jpeg').uploadUrl })
@@ -236,6 +238,7 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       }
       return missing()
     }
+    if (row && sub === 'visuals') return agentVisual(db,org,owner,solutionId,row,req)
     if (row && sub === 'avatar/upload-url') return method === 'POST' ? avatarUpload(req, row) : allowed('POST')
     if (row && sub === 'tools') return ['GET','POST'].includes(method) ? tools(row, req) : allowed('GET, POST')
     if (row && sub === 'chat') return method === 'POST' ? chat(req, row) : allowed('POST')
@@ -260,9 +263,13 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
         if (value === BAD) return badBody()
         if (key === 'sandboxKey') next.sandboxKeyEncrypted = seal(value as string, db.encryptionKey)
         // A photo is the agent's own upload (`/avatar/upload-url`), never an arbitrary address; one already there stays.
-        else if (key === 'avatar' && value !== row?.avatar && !ownAvatar(value as string, org, next.id as string))
+        else if (key === 'avatar' && value !== row?.avatar && !ownAvatarPath(value as string, org, next.id as string))
           return json({ error: 'invalid-avatar', message: 'Upload the photo through the avatar API first.' }, 400)
         else next[key] = value
+      }
+      for (const [field,type] of [['sheetId','Sheet'],['illustrationId','Illustration']] as const) {
+        if (row?.avatar !== next.avatar) delete next[field]
+        if (patch[field] != null && (!row || row.avatar!==next.avatar || !await validVisual(db,row,patch[field],type))) return badBody()
       }
       if (!next.name || next.userOrgSources === 1 && !solutionId) return badBody()
       if (!next.llmRouter) { delete next.sandboxId; delete next.sandboxKeyEncrypted }
