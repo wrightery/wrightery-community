@@ -233,3 +233,4 @@ export function videoRunner(env:Record<string,string|undefined>){
     (model,shot,signal,direction)=>makeClip(token,model,shot,signal,fetch,direction))
 }
 export {recordingRunner,runRecording} from './recording-worker.js'
+export { visualRunner, runVisual, generateVisual } from './agent-visual-worker.js'

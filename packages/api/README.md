@@ -1,5 +1,10 @@
 # @wrightery/api
 
+In 0.46.1, a replacement agent avatar gets fresh public paths for the JPEG and thumbnail under
+`{org}/portraits/{revision}/avatar/`. The existing image remains available until the owner saves the
+new URL. The original avatar path and versioned paths work as saved references for sheets and illustrations.
+Editor draft endpoints accept a reviewed prompt as the entire user message. Server output rules still apply.
+
 In 0.43.0, `/api/v1/me/members/{id}/audio-sample` stores one private sample for a member. Use a member key.
 A user manages their own voice. An agent or human record's owner manages that character's sample.
 `GET` returns the audio bytes or 204 for an empty slot. `PUT` takes raw MP3, WAV, Ogg, WebM or M4A

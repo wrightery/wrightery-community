@@ -252,9 +252,10 @@ export async function editorDraft(db: Database, req: Request, call: ModelCall, k
   const data = Object.fromEntries(['name','entity','field','tagline','description','instruction','guidance','existing',
     'query','recordSchema','tableName','databaseName','prompt','sample','response','text','schema','language','title']
     .flatMap(k => typeof input[k] === 'string' && input[k].trim() ? [[k, input[k]]] : []))
-  if (!Object.keys(data).length || JSON.stringify(data).length > 64000) return badBody()
+  const content = Object.keys(data).length === 1 && data.prompt ? data.prompt : JSON.stringify(data)
+  if (!Object.keys(data).length || content.length > 64000) return badBody()
   const answer = await complete(db, req, call, [{ role: 'system', content: instructions[kind] },
-    { role: 'user', content: JSON.stringify(data) }])
+    { role: 'user', content }])
   if (answer instanceof Response) return answer
   if (typeof answer.content !== 'string' || !answer.content.trim()) return unavailable()
   return frames({ type: 'text', delta: answer.content.trim() })
