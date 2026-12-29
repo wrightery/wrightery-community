@@ -735,3 +735,12 @@ test('remote contexts: children, the agents read, clone and delete run on the da
     parameters: [{ name: '@owners', value: [memory.id, copy.context.id] }] }, { partitionKey: f.organizationId }).fetchAll()
   assert.deepEqual(left, [])
 })
+
+test('text context tags are editable and validated', async () => {
+  const { alice } = setup()
+  const context = await make(alice, {...bodies.Text, tags:['Field notes','摘录']})
+  const path = '/v1/contexts/' + context.id
+  assert.deepEqual((await (await alice(path)).json()).context.tags, ['Field notes','摘录'])
+  assert.equal(await status(alice,path,'PUT',{...bodies.Text,tags:['one,two']}),400)
+  assert.deepEqual((await (await alice(path,'PUT',{...bodies.Text,tags:[]})).json()).context.tags,[])
+})

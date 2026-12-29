@@ -11,7 +11,7 @@ import { BAD, PROVENANCE, code, fields, list, maskUri, onOff, parameters, secret
   type Check } from './capabilities.js'
 import { ACTIVE, DISABLED, seal, unseal, usable, uuidPattern, type Sealed, owns, editable } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
-import { allowed, badBody, condition, empty, invalid, json, missing, objectWith } from './responses.js'
+import { allowed, badBody, condition, empty, invalid, json, missing, objectWith, validTags } from './responses.js'
 import { hasRunner } from './runners/index.js'
 import { modelFor, readChoices, readMemberChoices, searchService } from './settings.js'
 import { lookup as reachSource } from './sources.js'
@@ -129,6 +129,7 @@ export const cacheRefreshAt = object({ time: v => typeof v === 'string' && /^([0
   ['time', 'timeZone'])
 
 const common: Record<string, Check> = { entityType: word([...CONTEXT_KINDS]), name: text(160), description: text(4000),
+  tags: value => validTags(value) ? value : BAD,
   tagline: text(200), referenceUrl: link }
 const connection: Record<string, Check> = { uri: secret(2048), authPlacement: code(codes(AUTH_PLACEMENTS)),
   authParameterName: text(120), apiKey: secret(8192) }
@@ -399,7 +400,7 @@ export function contexts(db: Database, organizationId: string, userId: string, s
     const terms = words(q)
     if (q && !terms.length) return json({ contexts: [], next: null })
     terms.forEach((term, i) => {
-      where.push(`(CONTAINS(c.name, @w${i}, true) OR CONTAINS(c.description, @w${i}, true))`)
+      where.push(`(CONTAINS(c.name, @w${i}, true) OR CONTAINS(c.description, @w${i}, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @w${i}, true)))`)
       args.push({ name: `@w${i}`, value: term })
     })
     const result = await pageByChange<Row>(db, org, f, where, [...base, ...args])

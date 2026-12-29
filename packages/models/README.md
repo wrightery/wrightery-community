@@ -11,3 +11,13 @@ The settings API (`@wrightery/api`) offers each use case's models from it, and t
 ```ts
 import { catalog, findModel, findUseCase, upgradeFor } from '@wrightery/models'
 ```
+
+## Video models
+
+The video selector and rendering worker use the same catalog. For a text-to-video generator, include `video.generate`, the reference `usdPerSecond` at the chosen source resolution, and a `video` profile. Its `seconds` is the source clip length before trimming. The format codes are 0 for portrait, 1 for landscape and 2 for square. Audio uses 1 for supported and -1 for silent. List provider resolutions separately in the comparison notes.
+
+Compare the catalog with [OpenRouter’s video models](https://openrouter.ai/api/v1/videos/models) and provider availability before enabling new choices. Set `unavailable` to an explanation for a temporary outage. Models requiring separate media inputs use `video.reference` and an explanation. Retired IDs use `video.legacy`. Neither group can be selected for a text storyboard. The app converts the rate with `creditsPerUsd` and shows reference prices separately from the saved render estimate.
+
+## Video narration
+
+The organization’s `audio` choice supplies the default spoken voice model. A per-video `voiceModel` overrides it. A model eligible for video narration has `audio.speak`, a price in `usdPerThousandCharacters` and a pair of preset IDs in `narrators`. Verify these against [OpenRouter speech models](https://openrouter.ai/api/v1/audio/speech/models). The video worker uses PCM for HeyGen and MP3 for the other listed narration providers. The local Kokoro preview belongs to the video editor only.

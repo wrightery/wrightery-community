@@ -1,0 +1,172 @@
+import type {Reader} from './video-voice.js'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { join } from 'node:path'
+import { writeFile,stat } from 'node:fs/promises'
+import { dimensions,usesFootage,type Direction } from './video-direction.js'
+import { illustration } from './video-art.js'
+import type { Shot } from './videos.js'
+
+const exec=promisify(execFile)
+const safe=(s:string)=>s.replace(/[{}\\\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim()
+const clock=(s:number)=>'0:'+new Date(Math.round(s*1000)).toISOString().slice(14,22)
+const units=(s:string)=>Array.from(s).reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?2:1),0)
+function wrap(text:string,limit:number){
+  const result:string[]=[]
+  let line=''
+  for(const token of safe(text).match(/[!-~]+|./gu)??[]){
+    if(units(line+token)>limit && line.trim()){result.push(line.trim());line=''}
+    line+=token
+  }
+  if(line.trim())result.push(line.trim())
+  return result
+}
+
+// Distribute the saved running time across the measured dialogue, on exact frame boundaries.
+// An inserted AI clip or a silent card keeps its original cut points.
+export function studioTiming(shots:Shot[],speech:number[],d:Direction){
+  const frames=shots.map(s=>s.seconds*30)
+  let i=0
+  const voiced=(k:number)=>!!speech[k]&&!usesFootage(d,shots[k],k)
+  const span=(k:number)=>speech[k]+gap(shots[k])
+  while(i<shots.length){
+    if(!voiced(i)){i++;continue}
+    const start=i
+    let ticks=0,weight=0
+    while(i<shots.length&&voiced(i)){ticks+=frames[i];weight+=span(i);i++}
+    let sum=0,previous=0
+    for(let j=start;j<i;j++){
+      sum+=span(j)
+      const end=Math.max(previous+1,Math.min(ticks-(i-j-1),Math.round(ticks*sum/weight)))
+      frames[j]=end-previous
+      previous=end
+    }
+  }
+  return frames.map(n=>n/30)
+}
+
+function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false){
+  const portrait=height>width, x=Math.round(width*.085), mid=Math.round(width/2)
+  const voice=shot.presenter??1, accent=voice===2?'CFED77':'64BCFF'
+  const speaker=safe(shot.speaker||('Voice '+voice))
+  const body=shot.caption.trim()||shot.voice
+  const money=body.match(/(?:[$€£][\d,.]+|\b[\d,.]+%)(?:\s*(?:million|billion|trillion))?/i)?.[0]
+  const rows=wrap(body,portrait?23:40)
+  const headline=Math.max(18,Math.floor(Math.min(width*.092,height*.103,
+    width*1.52/Math.max(...rows.map(units),1),height*.41/Math.max(1,rows.length))))
+  const lines=[
+    '[Script Info]','ScriptType: v4.00+','PlayResX: '+width,'PlayResY: '+height,'WrapStyle: 2',
+    '[V4+ Styles]','Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
+    'Style: Main,Noto Sans CJK SC,42,&H00F7F8F9,&H00FFFFFF,&H00101218,&H00101218,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    '[Events]','Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text'
+  ]
+  function show(style:string,text:string,start=0,end=seconds){
+    lines.push('Dialogue: 0,'+clock(start)+','+clock(end)+',Main,,0,0,0,,{'+style+'}'+text)
+  }
+  const pos=(cx:number,cy:number)=>'\\pos('+Math.round(cx)+','+Math.round(cy)+')'
+  const font=(size:number)=>'\\fs'+Math.round(size)
+  const color='\\1c&H'+accent+'&'
+  if(illustrated){
+    const active=voice===2?617:173
+    for(let i=0;i<8;i++){
+      const h=[7,16,23,10,18,26,10,6][i]
+      const animation=Array.from({length:Math.ceil(seconds*6)},(_,k)=>'\\t('+(k*164)+','+((k+1)*164)+',\\fscy'+(30+(i*31+k*43)%94)+')').join('')
+      show(pos(active-39+i*11,1304)+'\\an5\\p1'+color+animation,'m 0 0 l 6 0 6 '+h+' 0 '+h)
+    }
+    show(pos(102,1588)+'\\an7\\p1\\1c&H524433&','m 0 0 l 809 0 809 6 0 6')
+    show(pos(102,1588)+'\\an7\\p1'+color+'\\fscx'+(index*100/count)+'\\t(0,'+Math.round(seconds*1000)+',\\fscx'+((index+1)*100/count)+')','m 0 0 l 809 0 809 6 0 6')
+  }else if(!film){
+    const top=Math.round(height*.14),y=Math.round(height*(money ? .53 : .46))
+    show(pos(x,top)+'\\an4'+font(Math.min(width*.04,height*.046))+color+'\\fad(90,0)',speaker.slice(0,24))
+    show(pos(width-x,top)+'\\an6'+font(height*.03),String(index+1).padStart(2,'0')+'  /  '+count)
+    const w=width-2*x
+    show(pos(x,top+height*.05)+'\\an7\\p1\\1c&H50453E&','m 0 0 l '+w+' 0 '+w+' 4 0 4')
+    show(pos(x,top+height*.05)+'\\an7\\p1'+color+'\\fscx'+(index*100/count)+'\\t(0,'+Math.round(seconds*1000)+',\\fscx'+((index+1)*100/count)+')','m 0 0 l '+w+' 0 '+w+' 5 0 5')
+    if(money)show(pos(mid,height*.31)+font(Math.min(height*.125,width*1.4/money.length))+color+'\\fad(120,0)',money)
+    show('\\move('+mid+','+(y+22)+','+mid+','+y+',0,240)'+font(headline)+'\\fad(150,0)',rows.join('\\N'))
+  }
+  const words=illustrated?shot.voice:film?(shot.caption||shot.voice):(shot.voice!==body?shot.voice:'')
+  const phrases=wrap(words,illustrated?23:portrait?30:49)
+  const pages=Math.ceil(phrases.length/2)
+  let unitsDone=0
+  const all=phrases.reduce((n,v)=>n+units(v),0)
+  for(let n=0;n<pages;n++){
+    const page=phrases.slice(n*2,n*2+2)
+    const size=Math.min(width*(illustrated?1.38:1.46)/Math.max(...page.map(units),1),height*.055,width*(illustrated?.073:.054))
+    const start=seconds*unitsDone/all
+    unitsDone+=page.reduce((n,v)=>n+units(v),0)
+    show(pos(illustrated?507:mid,height*(illustrated?.748:.79))+font(size)+(film?'\\bord3':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
+  }
+  return lines.join('\n')+'\n'
+}
+
+const gap=(s:Shot)=>s.voice.length<14?.09:/[?？]$/.test(s.voice)?.17:.13
+
+// A line can cross several edits. Narrate the complete thought and preserve explicit visual changes.
+export function spokenTurns(shots:Shot[],d:Direction){
+  const groups:{shot:Shot;from:number;to:number;film:boolean}[]=[]
+  for(const [i,s] of shots.entries()){
+    const previous=groups.at(-1),last=previous?.shot
+    const film=usesFootage(d,s,i)
+    if(previous&&last&&!film&&!previous.film&&s.voice&&last.voice&&s.speaker&&last.speaker===s.speaker&&last.presenter===s.presenter&&
+      last.voice.length+s.voice.length<350&&last.seconds+s.seconds<=21&&
+      ((!s.caption&&last.visual===s.visual)||!/[.!?。！？]$/.test(last.voice))){
+      last.voice+=((/\p{Script=Han}$/u.test(last.voice)&&/^\p{Script=Han}/u.test(s.voice))?'':' ')+s.voice
+      last.seconds+=s.seconds
+      previous.to=i
+    }else groups.push({shot:{...s},from:i,to:i,film})
+  }
+  return groups
+}
+
+export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,d:Direction,
+  run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader){
+  const [w,h]=dimensions(d)
+  const turns=spokenTurns(shots,d)
+  const names=[1,2].map(v=>shots.find(s=>(s.presenter??1)===v)?.speaker||'')
+  const speech=turns.map(t=>t.shot).map(s=>s.voice.trim()?{text:s.voice,voice:s.presenter??1}:null)
+  if(read){
+    for(const [i,{shot}] of turns.entries()){
+      if(!speech[i])continue
+      const {bytes,rate}=await read(shot)
+      const input='line'+i+(rate?'.pcm':'.mp3')
+      await writeFile(join(dir,input),bytes)
+      await run([...(rate?['-f','s16le','-ar',String(rate),'-ac','1']:['-f','mp3']),'-i',input,
+        '-af','loudnorm=I=-16:TP=-1.5:LRA=9','-ar','24000','-ac','1','-c:a','pcm_s16le','voice'+i+'.wav'])
+    }
+  }else if(speech.some(Boolean)){
+    if(d.voiceModel&&d.voiceModel!=='local/kokoro')throw Error('Missing narration provider')
+    const script=process.env.VIDEO_STUDIO_VOICE
+    if(!script)throw Error('Studio voice engine unavailable')
+    await writeFile(join(dir,'speech.json'),JSON.stringify(speech))
+    await exec(process.execPath,[script],{cwd:dir,timeout:480000,signal,maxBuffer:512000})
+  }
+  // Both paths write mono 24 kHz 16-bit PCM.
+  const lengths=await Promise.all(speech.map(async (v,i)=>v?((await stat(join(dir,'voice'+i+'.wav'))).size-44)/48000:0))
+  const spoken=turns.map(({shot,film})=>({...shot,footage:film?1 as const:-1 as const}))
+  const durations=studioTiming(spoken,lengths,d)
+  for(const [i,{shot:s,film,from,to}] of turns.entries()){
+    const duration=durations[i]
+    const illustrated=!film&&h>w
+    if(film)await writeFile(join(dir,'source.mp4'),await load(from))
+    if(illustrated){
+      const cast=names.slice()
+      cast[(s.presenter??1)-1]=s.speaker||'Voice '+(s.presenter??1)
+      const heading=/\p{Script=Han}/u.test(s.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
+      await writeFile(join(dir,'art.svg'),illustration(s,from,cast,heading))
+    }
+    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,film,illustrated))
+    const bg=s.presenter===2?'0x24182C':'0x0B1D29'
+    const image=film?['-f','mov','-i','source.mp4']:illustrated?['-framerate','30','-i','art.svg']:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']
+    const audio=speech[i]?['-i','voice'+i+'.wav']:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
+    const tempo=Math.max(.84,lengths[i]/Math.max(.1,duration-gap(s)))
+    const af=speech[i]?((Math.abs(tempo-1)>.005?'atempo='+tempo+',':'')+'aresample=48000,apad'):'anull'
+    const vf=film?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=5,':
+      illustrated?'format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),':''
+    await run([...image,...audio,'-map','0:v:0','-map','1:a:0','-t',String(duration),'-vf',vf+'ass=card.ass',
+      '-af',af,'-threads','2','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',
+      '-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
+    await progress?.(to+1)
+  }
+  return durations
+}

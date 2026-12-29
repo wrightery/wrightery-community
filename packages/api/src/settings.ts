@@ -68,8 +68,15 @@ export function offers(key: string, choices: Choices): ModelOption[] {
   return TEXT.has(key) ? [...listed, ...ROOTS.map(follow)] : listed
 }
 
+// Unavailable models are visible for comparison, but never accepted by applyChange.
+export function videoModelView(choices: Choices) {
+  const options = offers('video', choices)
+  const reference = models.filter(m => m.does.includes('video.reference') && m.unavailable).map(option)
+  return { key: 'video', defaultModel: defaultModel('video', choices), options: [...options, ...reference] }
+}
+
 export function view(choices: Choices) {
-  return { settings: { models: choices }, useCases: useCases.map(({ key }) =>
+  return { settings: { models: choices }, useCases: useCases.map(({ key }) => key === 'video' ? videoModelView(choices) :
     ({ key, defaultModel: defaultModel(key, choices), options: offers(key, choices) })), creditsPerUsd: catalog.creditsPerUsd }
 }
 
@@ -96,7 +103,7 @@ export function applyChange(current: Choices, body: unknown): Choices | undefine
   if (!result) return
   const { next, keys } = result
   for (const key of keys) {
-    if (next[key] !== undefined && !offers(key, next).some(o => o.model === next[key])) return
+    if (next[key] !== undefined && !offers(key, next).some(o => o.model === next[key] && !o.unavailable)) return
   }
   return next
 }

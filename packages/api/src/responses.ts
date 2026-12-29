@@ -3,6 +3,17 @@ export function objectWith(value: unknown, keys: string[]): value is Record<stri
     Object.keys(value).every(k => keys.includes(k))
 }
 
+/** Metadata tags are whole words or phrases. Omission preserves a record's tags and [] clears them. */
+export function validTags(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 50 &&
+    value.every(tag => typeof tag === 'string' && tag.length <= 80 && !!tag.trim() && tag === tag.trim() && !/[,，\r\n]/.test(tag)) &&
+    new Set(value.map(tag => tag.toLowerCase())).size === value.length
+}
+
+export function metadataText(description?: string, tags?: string[], brief?: string) {
+  return [description, ...(tags ?? []), brief].filter(Boolean).join('\n\n')
+}
+
 export const headers = { 'Cache-Control': 'private, no-store' }
 export const conversationHeaders = {
   'Cache-Control': 'private, no-store, no-transform',

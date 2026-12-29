@@ -2,14 +2,14 @@ import { videoLink } from './video-url.js'
 import { randomUUID } from 'node:crypto'
 import { uuidPattern } from './credentials.js'
 import { pageByChange, parsePage } from './paging.js'
-import { allowed, badBody, condition, headers, invalid, json, missing, objectWith } from './responses.js'
+import { allowed, badBody, condition, headers, invalid, json, missing, objectWith, validTags } from './responses.js'
 import type { Database } from './store.js'
 
 type Scope = { organizationId: string; createdBy: string; solutionId?: string }
 type Work = Scope & { id: string; _etag: string; sourceIds?: string[]; visibility?: number }
 type Source = Scope & {
   id: string; partitionKey: string; entityName: string; entityType: string; sourceVersion: number
-  title: string; description?: string; createdAt: string; updatedAt: string; _etag: string
+  title: string; description?: string; tags?: string[]; createdAt: string; updatedAt: string; _etag: string
   status: number; filename?: string; sizeBytes?: number; documentId?: string; jobId?: string
   hostedFallback?: 1 | -1; videoVersion?: number; videoReady?: number; videoError?: string; transcriptTaskId?: string
   characters?: number; markdown?: string; url?: string
@@ -34,7 +34,7 @@ async function readUpload(req: Request, size: number) {
     offset += value.length
   }
 }
-const fields = 'c.id,c.title,c.description,c.entityType,c.createdAt,c.updatedAt,c.status,c.filename,c.sizeBytes,c.documentId,c.characters,c.url,c.jobId,c.videoVersion,c.videoReady,c.videoError'
+const fields = 'c.id,c.title,c.description,c.tags,c.entityType,c.createdAt,c.updatedAt,c.status,c.filename,c.sizeBytes,c.documentId,c.characters,c.url,c.jobId,c.videoVersion,c.videoReady,c.videoError'
 const isText = (s: Source) => ['TXT','MD','CSV'].includes(s.entityType)
 const blob = (s: Source) => `${s.organizationId}/sources/${s.id}/original.${s.entityType.toLowerCase()}`
 const unavailable = () => json({ error: 'storage-unavailable' },503)
@@ -59,8 +59,8 @@ export async function lookup(db: Database, actor: Scope, id: string) {
 }
 
 function describe(s: Source) {
-  const { id,title,description,entityType,filename,sizeBytes,createdAt,updatedAt,status,url,jobId } = s
-  return { id,title,description,entityType,filename,sizeBytes,createdAt,updatedAt,status,url,jobId,...(s.videoError ? {error:s.videoError} : {}) }
+  const { id,title,description,tags,entityType,filename,sizeBytes,createdAt,updatedAt,status,url,jobId } = s
+  return { id,title,description,tags,entityType,filename,sizeBytes,createdAt,updatedAt,status,url,jobId,...(s.videoError ? {error:s.videoError} : {}) }
 }
 
 function document(s: Source) {
@@ -217,7 +217,7 @@ export function sources(db: Database, organizationId: string, createdBy: string,
       if (typeof page === 'string' || (q?.length ?? 0) > 300) return invalid()
       const { where,args } = scope(actor)
       if (q) {
-        where.push('(CONTAINS(c.title,@q,true) OR CONTAINS(c.filename,@q,true) OR CONTAINS(c.description,@q,true))')
+        where.push('(CONTAINS(c.title,@q,true) OR CONTAINS(c.filename,@q,true) OR CONTAINS(c.description,@q,true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t,@q,true)))')
         args.push({name:'@q',value:q})
       }
       const { rows,next } = await pageByChange<Source>(db,organizationId,page,where,args,fields)
@@ -279,11 +279,11 @@ export function sources(db: Database, organizationId: string, createdBy: string,
     }
     if (method !== 'PATCH') return allowed('GET, PATCH')
     const input = await req.json().catch(() => null)
-    if (!objectWith(input,['title','description','markdown'])) return badBody()
-    const { title = s.title, description = s.description ?? '', markdown } = input
-    if (!validTitle(title) || typeof description !== 'string' || description.length > 4000 ||
+    if (!objectWith(input,['title','description','tags','markdown'])) return badBody()
+    const { title = s.title, description = s.description ?? '', tags = s.tags, markdown } = input
+    if (tags !== undefined && !validTags(tags) || !validTitle(title) || typeof description !== 'string' || description.length > 4000 ||
         markdown !== undefined && (s.filename || s.videoVersion && s.videoReady !== 1 || typeof markdown !== 'string')) return badBody()
-    const next = { ...s,title:title.trim(),description,updatedAt:new Date().toISOString(),
+    const next = { ...s,title:title.trim(),description,tags,updatedAt:new Date().toISOString(),
       ...(typeof markdown === 'string' ? {markdown,characters:markdown.length,status:markdown ? state.ready : state.empty} : {}) }
     if (large(next)) return json({error:'too-large'},413)
     await db.data.item(id,organizationId).replace(next,condition(s))

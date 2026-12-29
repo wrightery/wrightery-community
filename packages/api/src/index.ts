@@ -70,6 +70,9 @@ export function createApi(resolve: Resolve) {
       if (params.size) return invalid()
       return method === 'GET' ? json({ organizationId, userId }) : allowed('GET')
     }
+    const template = /^\/api\/v1\/works\/([^/]+)\/template$/.exec(path)
+    if (template) return principal.credential === 'user-key' && uuidPattern.test(template[1])
+      ? principal.templates(request,template[1]) : missing()
     const video = /^\/api\/v1\/works\/([^/]+)\/video(?:\/([^/]+))?$/.exec(path)
     if (video) return principal.credential === 'user-key' && !params.size
       ? principal.videos(request, video[1], video[2]) : missing()

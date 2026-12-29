@@ -13,6 +13,9 @@ export type PriceField = (typeof PRICE_FIELDS)[number]
  * that on (their settings' `upgradeOnOwnKey`); the top model of a maker has none.
  */
 export type Model = { id: string; name: string; maker: string; summary: string; points?: string[]; does: string[]
+  narrators?: [string, string]
+  video?: { seconds: number; resolution: string; formats: number[]; audio: 1 | -1 }
+  unavailable?: string; usdPerMegapixelSecond?: [number, number]
   live?: string; upgrade?: string } & Partial<Record<PriceField, number>>
 
 /**
