@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import type { VideoJob, Work } from './videos.js'
+import type { Direction } from './video-direction.js'
 import type { Database } from './store.js'
 import { uuidPattern } from './credentials.js'
 import { allowed, condition, invalid, json, missing, objectWith } from './responses.js'
@@ -21,12 +24,17 @@ const presets = [
 ].map(([key,title,body])=>({id:'preset:'+key,title,body,version:'1'}))
 
 type Casting = {teamId:string; teamName:string; cast:string}
-type Snapshot = {id:string; title:string; body:string; version:string}
+type Setup = Pick<Direction,'type'|'format'|'production'|'sound'|'mood'|'pace'|'videoModel'|'voiceModel'>
+type Snapshot = {id:string; title:string; body:string; version:string; videoSettings?:Setup}
+type Example = {videoId:string; renderId:string}
+function setupOf({type=0,format=0,production=0,sound=0,mood=0,pace=0,videoModel,voiceModel}:Direction={}):Setup {
+  return {type,format,production,sound,mood,pace,videoModel,voiceModel}
+}
 type Row = {id:string; organizationId:string; partitionKey:string; createdBy:string; entityName:string; entityType:string
   solutionId?:string; draftVersion?:number; name:string; markdown?:string; updatedAt:string; _etag:string
-  templateRelease?:Snapshot; workTemplate?:Snapshot & {solutionId?:string; casting?:Casting} }
-const snapshot = (row:Row):Snapshot => ({id:row.id,title:row.name,body:row.markdown??'',version:row.updatedAt})
-const publicFields = ({id,title,body,version}:Snapshot) => ({id,title,body,version})
+  videoSettings?:Setup; example?:Example; templateRelease?:Snapshot; workTemplate?:Snapshot & {solutionId?:string; casting?:Casting} }
+const snapshot = (row:Row):Snapshot => ({id:row.id,title:row.name,body:row.markdown??'',version:row.updatedAt,...(row.videoSettings?{videoSettings:row.videoSettings}:{})})
+const publicFields = ({id,title,body,version,videoSettings}:Snapshot) => ({id,title,body,version,...(videoSettings?{videoSettings}:{})})
 export function selectedTemplate(row:Pick<Row,'workTemplate'>,solutionId?:string) {
   return row.workTemplate && row.workTemplate.solutionId===solutionId ? {...publicFields(row.workTemplate),casting:row.workTemplate.casting} : null
 }
@@ -39,7 +47,46 @@ export function workTemplates(db:Database,org:string,user:string,app:string|unde
     if(r.entityName==='Context' && ['Article','Audio','Book','Post','Video','Template'].includes(r.entityType) ||
       r.entityName==='Artifact' && r.entityType==='Document') return r
   }
-  async function resolve(key:string) {
+  // Resolve the file only for its owner. Never store signed links or publish private samples with a shared template.
+  const videoFor = async (id:string) => {
+    if(!uuidPattern.test(id))return
+    const work=await read(id,org) as Work|undefined
+    if(work?.entityType==='Video' && work.draftVersion===1 && work.ownedBy===user && work.createdBy===user)return work
+  }
+  const renderFor = async (id:string,renderId?:string) => {
+    if(!renderId || !uuidPattern.test(renderId))return
+    const {resource:job}=await db.data.item(renderId,org).read<VideoJob>()
+    if(job?.entityName==='VideoRender' && job.id===renderId && job.status===1 && job.organizationId===org &&
+      job.ownedBy===user && job.workId===id && job.solutionId===app && !('garbageBinAt' in job))return job
+  }
+  // Older templates have no example pointer. A video using this template in the viewer's
+  // own library can illustrate it, but is not necessarily the video the template came from.
+  const libraryExample=async (template:Snapshot, current:string) => {
+    const fromWork=async (id:string) => {
+      const work=await videoFor(id)
+      if(!work || selectedTemplate(work,app)?.id!==template.id)return
+      for(const renderId of new Set([work.renderId,work.lastVideo])){
+        const job=await renderFor(id,renderId)
+        if(job)return {videoId:id,renderId:job.id,settings:setupOf(job.cut.direction)}
+      }
+    }
+    const here=await fromWork(current)
+    if(here)return here
+    const parameters=[{name:'@org',value:org},{name:'@user',value:user},{name:'@template',value:template.id}]
+    if(app)parameters.push({name:'@app',value:app})
+    const {resources}=await db.data.items.query<{id:string}>({
+      query:`SELECT TOP 5 c.id FROM c WHERE c.organizationId=@org AND c.createdBy=@user AND c.ownedBy=@user
+        AND c.entityName='Context' AND c.entityType='Video' AND c.draftVersion=1 AND NOT IS_DEFINED(c.garbageBinAt)
+        AND c.workTemplate.id=@template AND (IS_DEFINED(c.renderId) OR IS_DEFINED(c.lastVideo))
+        AND ${app?'c.solutionId=@app':'NOT IS_DEFINED(c.solutionId)'} ORDER BY c.updatedAt DESC`, parameters
+    },{partitionKey:org}).fetchAll()
+    for(const item of resources.slice(0,5)) {
+      if(item.id===current)continue
+      const match=await fromWork(item.id)
+      if(match)return match
+    }
+  }
+  async function resolve(key:string):Promise<Snapshot|undefined> {
     if(key.startsWith('preset:'))return presets.find(p=>p.id===key)
     const shared=key.startsWith('shared:')
     const id=shared?key.slice(7):key
@@ -71,6 +118,27 @@ export function workTemplates(db:Database,org:string,user:string,app:string|unde
     const publishing=row.entityType==='Template'
     const canShare=publishing && row.draftVersion===1 && publisher===org && await admin()
     if(req.method==='GET'){
+      const key=query.get('preview')
+      if(key!==null){
+        const template=await resolve(key)
+        if(!template)return missing()
+        const original=uuidPattern.test(key)?await read(key,org):undefined
+        let sample:string|undefined
+        let library=false
+        if(db.sourceFiles && !key.startsWith('preset:')){
+          try {
+            const originalRef=original?.createdBy===user?original.example:undefined
+            let ref=originalRef && await videoFor(originalRef.videoId) && await renderFor(originalRef.videoId,originalRef.renderId)
+              ? originalRef : undefined
+            if(!ref) {
+              ref=await libraryExample(template,id)
+              library=!!ref
+            }
+            if(ref)sample=await db.sourceFiles.readUrl(org+'/videos/'+ref.videoId+'/'+ref.renderId+'.mp4',1800)
+          } catch { /* A storage outage should not prevent reading the template. */ }
+        }
+        return json({template,sample,library})
+      }
       const list=query.get('list')
       if(!list)return json({version:row.updatedAt,...(canShare?{saved:snapshot(row)}:{}),selected:selectedTemplate(row,app),canShare,shared:publishing && !!row.templateRelease})
       if(list!=='mine' && list!=='shared')return invalid()
@@ -94,7 +162,18 @@ export function workTemplates(db:Database,org:string,user:string,app:string|unde
     if(req.method!=='PUT')return allowed('GET, PUT')
     const input=await req.json().catch(()=>null)
     const changed={...row}
-    if(publishing){
+    if(publishing && objectWith(input,['videoId','revision']) && 'videoId' in input){
+      if(row.draftVersion!==1 || typeof input.videoId!=='string')return invalid()
+      const work=await videoFor(input.videoId)
+      const cut=work?.cuts?.find(c=>c.revision===input.revision)
+      if(!work || !cut)return missing()
+      changed.videoSettings=setupOf(cut.direction)
+      delete changed.example
+      for(const renderId of [work.renderId,work.lastVideo]){
+        const job=await renderFor(work.id,renderId)
+        if(job?.cut.revision===cut.revision){changed.example={videoId:work.id,renderId:job.id};break}
+      }
+    }else if(publishing){
       if(!canShare || !objectWith(input,['share','version']) || typeof input.share!=='boolean')return missing()
       if(input.share){
         if(!row.markdown?.trim() || row.markdown.length>12000)return json({message:'Share a template with 1 to 12,000 characters.'},400)
@@ -110,14 +189,33 @@ export function workTemplates(db:Database,org:string,user:string,app:string|unde
         typeof casting.cast!=='string' || !casting.cast.trim() || casting.cast.length>3000))return invalid()
       changed.workTemplate={...changed.workTemplate,casting:(casting as Casting|null)??undefined}
     }else{
-      if(!objectWith(input,['templateId']))return invalid()
+      if(!objectWith(input,['templateId','instructions','version']))return invalid()
+      const editing='instructions' in input || 'version' in input
+      if(editing && (row.entityType!=='Video' || typeof input.templateId!=='string' ||
+        typeof input.version!=='string' || typeof input.instructions!=='string'))return invalid()
       if(input.templateId===null)delete changed.workTemplate
       else{
         if(typeof input.templateId!=='string')return invalid()
-        const selection=await resolve(input.templateId)
-        if(!selection)return missing()
+        // Reopening an applied template edits only the snapshot attached to this video.
+        // Keep its cast and settings. Never modify the source template or a shared preset.
+        const attached=selectedTemplate(row,app)
+        const same=editing && attached?.id===input.templateId
+        const original=same?attached:await resolve(input.templateId)
+        if(!original)return missing()
+        if(editing && input.version!==original.version)
+          return json({message:'The template changed. Reopen the preview to review the latest version.'},409)
+        const selection={...original}
+        if(typeof input.instructions==='string' && input.instructions!==original.body){
+          selection.body=input.instructions
+          selection.version=randomUUID()
+        }
         if(!selection.body.trim())return json({message:'Write and save this template before using it.'},400)
         if(selection.body.length>12000)return json({message:'Shorten the template to 12,000 characters before using it.'},413)
+        if(!same && row.entityType==='Video' && !selection.videoSettings && !selection.id.startsWith('preset:')){
+          // Only reuse an example from this member's own library. Never copy identity or cast data.
+          const found=await libraryExample(selection,id).catch(()=>undefined)
+          if(found)selection.videoSettings=found.settings
+        }
         changed.workTemplate={...selection,solutionId:app}
       }
     }

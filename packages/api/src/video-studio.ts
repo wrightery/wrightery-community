@@ -119,12 +119,25 @@ export function spokenTurns(shots:Shot[],d:Direction){
   return groups
 }
 
+export type ReviewPass = {
+  stage:'picture'|'voice'|'final'
+  track?:Buffer
+  durations?:number[]
+}
+
+export function studioArt(shots:Shot[],shot:Shot,index:number){
+  const cast=[1,2].map(v=>shots.find(s=>(s.presenter??1)===v)?.speaker||'')
+  cast[(shot.presenter??1)-1]=shot.speaker||'Voice '+(shot.presenter??1)
+  const heading=/\p{Script=Han}/u.test(shot.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
+  return illustration(shot,index,cast,heading)
+}
+
 export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,d:Direction,
-  run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader){
+  run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass){
   const [w,h]=dimensions(d)
   const turns=spokenTurns(shots,d)
-  const names=[1,2].map(v=>shots.find(s=>(s.presenter??1)===v)?.speaker||'')
-  const speech=turns.map(t=>t.shot).map(s=>s.voice.trim()?{text:s.voice,voice:s.presenter??1}:null)
+  const mute=pass && pass.stage!=='voice'
+  const speech=turns.map(t=>t.shot).map(s=>!mute&&s.voice.trim()?{text:s.voice,voice:s.presenter??1}:null)
   if(read){
     for(const [i,{shot}] of turns.entries()){
       if(!speech[i])continue
@@ -144,23 +157,25 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
   // Both paths write mono 24 kHz 16-bit PCM.
   const lengths=await Promise.all(speech.map(async (v,i)=>v?((await stat(join(dir,'voice'+i+'.wav'))).size-44)/48000:0))
   const spoken=turns.map(({shot,film})=>({...shot,footage:film?1 as const:-1 as const}))
-  const durations=studioTiming(spoken,lengths,d)
+  const durations=pass?.durations??studioTiming(spoken,lengths,d)
+  if(pass?.stage==='voice')pass.durations=durations
+  if(durations.length!==turns.length)throw Error('Narration timing changed')
   for(const [i,{shot:s,film,from,to}] of turns.entries()){
     const duration=durations[i]
     const illustrated=!film&&h>w
-    if(film)await writeFile(join(dir,'source.mp4'),await load(from))
-    if(illustrated){
-      const cast=names.slice()
-      cast[(s.presenter??1)-1]=s.speaker||'Voice '+(s.presenter??1)
-      const heading=/\p{Script=Han}/u.test(s.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
-      await writeFile(join(dir,'art.svg'),illustration(s,from,cast,heading))
-    }
-    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,film,illustrated))
-    const bg=s.presenter===2?'0x24182C':'0x0B1D29'
-    const image=film?['-f','mov','-i','source.mp4']:illustrated?['-framerate','30','-i','art.svg']:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']
     const audio=speech[i]?['-i','voice'+i+'.wav']:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
     const tempo=Math.max(.84,lengths[i]/Math.max(.1,duration-gap(s)))
     const af=speech[i]?((Math.abs(tempo-1)>.005?'atempo='+tempo+',':'')+'aresample=48000,apad'):'anull'
+    if(pass?.stage==='voice'){
+      await run([...audio,'-t',String(duration),'-af',af,'-ac','1','-ar','48000','-c:a','pcm_s16le','cut'+i+'.wav'])
+      await progress?.(to+1)
+      continue
+    }
+    if(film)await writeFile(join(dir,'source.mp4'),await load(from))
+    if(illustrated)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from))
+    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,film,illustrated))
+    const bg=s.presenter===2?'0x24182C':'0x0B1D29'
+    const image=film?['-f','mov','-i','source.mp4']:illustrated?['-framerate','30','-i','art.svg']:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']
     const vf=film?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=5,':
       illustrated?'format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),':''
     await run([...image,...audio,'-map','0:v:0','-map','1:a:0','-t',String(duration),'-vf',vf+'ass=card.ass',

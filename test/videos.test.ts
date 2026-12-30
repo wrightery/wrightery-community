@@ -945,3 +945,51 @@ test('select the voice cast before writing, then bind an Agent, Human and my own
  assert.match((await view()).issue,/Choose a voice/)
  assert.equal((await render()).status,422)
 })
+
+test('review separates silent picture, paid narration and free assembly, never exposes drafts as finished videos',async t=>{
+ const previous=process.env.VIDEO_STUDIO_ENABLED
+ process.env.VIDEO_STUDIO_ENABLED='1'
+ t.after(()=>{if(previous===undefined)delete process.env.VIDEO_STUDIO_ENABLED;else process.env.VIDEO_STUDIO_ENABLED=previous})
+ const {f,path,alice,bob,org,member,queue,files}=setup()
+ const shots=[{...shot,voice:'Hello.',speaker:'Sam'}]
+ assert.equal((await alice(path,'PUT',{...start,shots,direction:{production:1}})).status,200)
+ assert.equal((await bob(path+'/render','POST',{frame:0})).status,404)
+ assert.match((await (await alice(path+'/render','POST',{frame:0})).json()).svg,/<svg/)
+ const get=async()=>await (await alice(path)).json()
+ const submit=async (v:any,extra={})=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
+    stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,approved:true,...extra})
+ const first=await get()
+ assert.equal(first.pass.limit,0)
+ assert.equal((await submit(first,{stage:'final'})).status,409)
+ assert.equal((await submit(first,{approved:false})).status,409)
+ let reads=0
+ const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,async()=>{throw Error('no clips')},
+   async(rows,load,signal,direction,progress,read,pass)=>{
+    assert.equal(pass?.stage,['picture','voice','final'][i])
+    if(i===1){await read!(rows[0]);pass!.durations=[5]}
+    else assert.equal(read,undefined)
+    if(i===2){assert.equal(pass!.track!.toString(),'reviewed');assert.deepEqual(pass!.durations,[5])}
+    return Buffer.from(i===1?'reviewed':'picture')
+   },async()=>{reads++;return {bytes:Buffer.alloc(1024),rate:24000}})
+ assert.equal((await submit(first)).status,202)
+ assert.ok(await play(0))
+ assert.equal(reads,0)
+ const voice=await get()
+ assert.equal(voice.pass.next,'voice')
+ assert.ok(voice.pass.picture && !voice.preview && !voice.readyParts)
+ assert.ok(voice.pass.limit>0)
+ assert.equal((await submit(first)).status,409)
+ assert.equal((await submit(voice)).status,202)
+ assert.ok(await play(1))
+ const final=await get()
+ assert.equal(final.pass.next,'final')
+ assert.equal(final.pass.limit,0)
+ assert.ok(final.pass.audio && !final.preview)
+ assert.equal((await submit(final,{voiceId:randomUUID()})).status,409)
+ assert.equal((await submit(final)).status,202)
+ assert.ok(await play(2))
+ assert.equal(reads,1)
+ assert.ok((await get()).preview)
+ assert.equal((await alice(path,'PUT',{...start,revision:1,shots,direction:{production:1}})).status,200)
+ assert.equal((await get()).pass.next,'picture')
+})

@@ -64,7 +64,7 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         blobHTTPHeaders:{blobContentType:'video/mp4'}})
     },
     async put(path: string, bytes: Buffer) {
-      await blobs.getBlockBlobClient(path).uploadData(bytes, { conditions: { ifNoneMatch: '*' } })
+      await blobs.getBlockBlobClient(path).uploadData(bytes, { conditions: { ifNoneMatch: '*' }, ...(path.endsWith('.m4a')?{blobHTTPHeaders:{blobContentType:'audio/mp4'}}:path.endsWith('.mp4')?{blobHTTPHeaders:{blobContentType:'video/mp4'}}:{}) })
     },
     async read(path: string, limit?: number, offset = 0) {
       try {

@@ -115,7 +115,7 @@ async function completion(response: Response, delta?: Delta): Promise<Completion
   return {choices:[{message:tools.length ? {tool_calls:tools} : {content},finish_reason:stop || 'stop'}],usage}
 }
 
-export async function complete(db: Database, req: Request, call: ModelCall, messages: Message[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
+export async function complete(db: Database, req: Request, call: ModelCall, messages: (Message | {role:'user'; content: [{type:'text'; text:string}, {type:'image_url'; image_url:{url:string}}]})[], actions: Action[] = [], requested?: string, requireSearch = false): Promise<Response | Reply> {
   const { payer, executor, credential, solutionId, owner } = call
   const maxTokens = call.team?.maxTokens ?? (call.improvement ? 6000 : call.shortForm ? 12288 : call.storyboard ? 4096 : 2048)
   const effort = call.improvement?.effort
