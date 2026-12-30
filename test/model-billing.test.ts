@@ -369,3 +369,18 @@ test('an OpenAI key never pays for Claude, nor an Anthropic key for GPT', async 
     assert.equal(calls[0].headers.get('authorization'), 'Bearer gateway-only')
   }
 })
+
+test('photo briefs use the member model, refuse links and never put image bytes in usage records',async()=>{
+  const { f, who, send, network, calls, usage } = await setup(false)
+  f.saveOpenAIKey(who.userId,'personal-only')
+  network(()=>Response.json({choices:[{message:{content:'Animated scene with warm light.'}}],usage:{prompt_tokens:20,completion_tokens:7}}))
+  const photo='data:image/jpeg;base64,'+Buffer.from([255,216,255,224,0,0,255,217]).toString('base64')
+  for(const value of ['https://example.org/private','data:image/jpeg;base64,notvalid',photo.repeat(5000)])
+    assert.equal((await send(improvePath,'POST',{videoPhoto:value})).status,400)
+  assert.equal(calls.length,0)
+  const response=await send(improvePath,'POST',{videoPhoto:photo})
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).text,'Animated scene with warm light.')
+  assert.equal((await calls[0].json()).messages[1].content[1].image_url.url,photo)
+  assert.ok(!JSON.stringify(usage()).includes(photo))
+})

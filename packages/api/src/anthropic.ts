@@ -3,9 +3,9 @@
 // request returns nothing, so the caller can fall back to the gateway before anything reached the person.
 
 type Call = { id?: string; type?: string; function?: { name?: string; arguments?: string } }
-type Message = { role: string; content: string; tool_call_id?: string; tool_calls?: Call[] }
+type Message = {role:'user'; content: [{type:'text'; text:string}, {type:'image_url'; image_url:{url:string}}]} | { role: string; content: string; tool_call_id?: string; tool_calls?: Call[] }
 type Tool = { type: string; function: { name: string; description: string; parameters: object } }
-type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+type Block = { type:'image'; source:{type:'base64';media_type:'image/jpeg';data:string} } | { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: string }
 type Turn = { role: 'user' | 'assistant'; content: Block[] }
 export type AnthropicCompletion = { choices: { message: { content?: string; tool_calls?: Call[] }; finish_reason: string }[]
@@ -46,7 +46,9 @@ export function toMessages(history: Message[]) {
       ...(message.tool_calls ?? []).map(call => ({ type: 'tool_use' as const, id: call.id ?? '', name: call.function?.name ?? '',
         input: args(call.function?.arguments) }))])
     else if (message.role === 'tool') push('user', [{ type: 'tool_result', tool_use_id: message.tool_call_id ?? '', content: message.content || '(no result)' }])
-    else push('user', text(message.content))
+    else if (typeof message.content === 'string') push('user', text(message.content))
+    else push('user', [...text(message.content[0].text), {type:'image',source:{type:'base64',media_type:'image/jpeg',
+      data:message.content[1].image_url.url.slice('data:image/jpeg;base64,'.length)}}])
   }
   return { system: system.join('\n\n'), messages }
 }

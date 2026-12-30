@@ -206,3 +206,69 @@ test('all work types retain, search and clear tags independently of the brief', 
     assert.equal(f.rows.get(id)?.searchContent,'About trees')
   }
 })
+
+test('template previews are read-only and a private video example follows ownership and its exact revision',async()=>{
+  const f=fixture()
+  const [alice,bob]=prepare(f)
+  const video=randomUUID(), other=randomUUID(), template=randomUUID(), render=randomUUID()
+  const path='/v1/works/'+video, dest='/v1/works/'+template
+  const draft={entityName:'Context',entityType:'Video',title:'A video'}
+  await alice(path,'PUT',draft)
+  await bob('/v1/works/'+other,'PUT',draft)
+  await alice(dest,'PUT',{entityName:'Context',entityType:'Template',title:'Test template',body:'Use short turns.'})
+  const preview=(id:string)=>path+'/template?preview='+id
+  assert.equal((await (await alice(preview('preset:interview'))).json()).template.title,'Interview')
+  assert.equal((await (await alice(path+'/template')).json()).selected,null)
+  assert.equal((await bob('/v1/works/'+other+'/template?preview='+template)).status,404)
+  const row=f.rows.get(video)!
+  row.cuts=[{revision:1,direction:{type:2,sound:3,participants:[randomUUID()],duration:6,voiceModel:'local/kokoro'}}]
+  row.renderId=render
+  f.rows.set(render,{id:render,entityName:'VideoRender',workId:video,ownedBy:row.createdBy,organizationId:f.organizationId,solutionId:row.solutionId,status:1,cut:{revision:1,direction:{production:1,participants:[randomUUID()]}}})
+  Object.assign(f.db,{sourceFiles:{readUrl:async (file:string)=>'temporary/'+file}})
+  assert.equal((await alice(dest+'/template','PUT',{videoId:other,revision:1})).status,404)
+  assert.equal((await alice(dest+'/template','PUT',{videoId:video,revision:2})).status,404)
+  await alice(path+'/template','PUT',{templateId:template})
+  const prior=await (await alice(preview(template))).json()
+  assert.equal(prior.library,true)
+  assert.ok(prior.sample.endsWith(render+'.mp4'))
+  const applied=await (await alice(path+'/template','PUT',{templateId:template})).json()
+  assert.equal(applied.selected.videoSettings.production,1)
+  assert.equal(applied.selected.videoSettings.participants,undefined)
+  assert.equal((await alice(dest+'/template','PUT',{videoId:video,revision:1})).status,200)
+  const result=await (await alice(preview(template))).json()
+  assert.equal(result.library,false)
+  assert.equal(result.sample,'temporary/'+f.organizationId+'/videos/'+video+'/'+render+'.mp4')
+  assert.deepEqual(result.template.videoSettings,{type:2,format:0,sound:3,mood:0,pace:0,production:0,voiceModel:'local/kokoro'})
+  const chosen=await (await alice(path+'/template','PUT',{templateId:template})).json()
+  assert.deepEqual(chosen.selected.videoSettings,result.template.videoSettings)
+  assert.ok(!JSON.stringify(chosen).includes(render))
+  f.rows.get(video)!.garbageBinAt='now'
+  assert.equal((await (await alice(dest+'/template?preview='+template)).json()).sample,undefined)
+})
+
+test('video instructions customize a single snapshot, keep casting and invalidate stale edits',async()=>{
+  const f=fixture(), [alice]=prepare(f)
+  const paths=[randomUUID(),randomUUID()].map(id=>'/v1/works/'+id)
+  for(const path of paths)await alice(path,'PUT',{entityName:'Context',entityType:'Video',title:'Short video'})
+  const url=paths[0]+'/template', templateId='preset:conversation'
+  const source=async ()=>(await (await alice(url+'?preview='+templateId)).json()).template
+  const initial=await source()
+  const update=(instructions:string,version=initial.version)=>alice(url,'PUT',{templateId,instructions,version})
+  const custom='Open with the guest.\n\nFinish on a question.'
+  const first=(await (await update(custom)).json()).selected
+  assert.equal(first.body,custom)
+  assert.notEqual(first.version,initial.version)
+  assert.deepEqual(await source(),initial)
+  assert.equal((await update('A stale edit')).status,409)
+  const casting={teamId:randomUUID(),teamName:'Test team',cast:'A host and guest'}
+  assert.equal((await alice(url,'PUT',{casting})).status,200)
+  assert.equal((await update('  ',first.version)).status,400)
+  assert.equal((await update('x'.repeat(12001),first.version)).status,413)
+  assert.equal((await update('Shorter turns.',first.version)).status,200)
+  const saved=(await (await alice(url)).json()).selected
+  assert.deepEqual(saved.casting,casting)
+  assert.equal(saved.body,'Shorter turns.')
+  assert.notEqual(saved.version,first.version)
+  const second=await alice(paths[1]+'/template','PUT',{templateId})
+  assert.equal((await second.json()).selected.body,initial.body)
+})

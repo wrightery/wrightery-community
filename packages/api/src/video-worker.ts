@@ -12,7 +12,7 @@ import {credits,FAILED,HELD,SETTLED,SUCCEEDED} from './credits.js'
 import {condition} from './responses.js'
 import {loadCast,speakerKey} from './video-cast.js'
 import {speakLine,units,VoiceError,speechCost,offlineVoice,planVoice,type Reader,type Sample} from './video-voice.js'
-import {renderStudio} from './video-studio.js'
+import {renderStudio,type ReviewPass} from './video-studio.js'
 import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
 import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
 import {renderAssets,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
@@ -77,14 +77,14 @@ export function subtitles(text:string,seconds:number){
 }
 
 // All file names and filter parameters are generated here. User text is data in an SRT, never a command.
-export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader){
+export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass){
   const [width,height]=dimensions(direction)
   const dir=await mkdtemp(join(tmpdir(),'video-cut-'))
   const options={cwd:dir,signal,timeout:120000,maxBuffer:500000}
   const run=(args:string[])=>exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe',...args],options)
   try{
     const separate=direction?.production||direction?.voiceModel
-    const durations=separate?await renderStudio(dir,shots,load,signal,direction!,run,progress,read):shots.map(s=>s.seconds)
+    const durations=separate?await renderStudio(dir,shots,load,signal,direction!,run,progress,read,pass):shots.map(s=>s.seconds)
     if(!separate)for(const [i,s] of shots.entries()){
       const input=i+'.mp4'
       await writeFile(join(dir,input),await load(i))
@@ -99,9 +99,14 @@ export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,sig
         '-map','0:v:0','-map',s.voice?'0:a:0':'1:a:0','-vf',filters.join(','),'-t',String(s.seconds),'-af',s.voice?'loudnorm=I=-16:TP=-1.5:LRA=11,apad':'apad',
         '-threads','2','-c:v','libx264','-preset','veryfast','-maxrate','6M','-bufsize','12M','-pix_fmt','yuv420p','-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
     }
-    await writeFile(join(dir,'files'),durations.map((seconds,i)=>'file cut'+i+'.mkv\nduration '+seconds).join('\n'))
-    await run(['-f','concat','-safe','1','-i','files','-c:v','copy','-c:a','aac','-b:a','160k','-movflags','+faststart','final.mp4'])
-    return await readFile(join(dir,'final.mp4'))
+    const audioOnly=pass?.stage==='voice'
+    const ext=audioOnly?'.wav':'.mkv'
+    await writeFile(join(dir,'files'),durations.map((seconds,i)=>'file cut'+i+ext+'\nduration '+seconds).join('\n'))
+    const output=audioOnly?'track.m4a':'final.mp4'
+    if(pass?.track)await writeFile(join(dir,'reviewed.m4a'),pass.track)
+    await run(['-f','concat','-safe','1','-i','files',...(pass?.track?['-i','reviewed.m4a','-map','0:v:0','-map','1:a:0']:[]),
+      ...(audioOnly?[]:['-c:v','copy']),'-c:a',pass?.track?'copy':'aac','-b:a','160k','-movflags','+faststart',output])
+    return await readFile(join(dir,output))
   }finally{await rm(dir,{recursive:true,force:true})}
 }
 
@@ -158,6 +163,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     first.entityName!=='VideoRender'||!uuidPattern.test(first.workId)||!shotsOf(first.cut.shots,first.cut.direction?.shortForm===1)||
     (first.cut.direction?.shortForm===1 && totalSeconds(first.cut)>180)||
     !validParts(first.cut.parts??[],shotSeconds(first.cut))||!totalSeconds(first.cut))return false
+  if(first.status===4)return true
   if(first.status===1||first.status===-1)return first.status===1
   let job=first
   const save=async(patch:Partial<VideoJob>)=>{
@@ -191,7 +197,14 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     const assets=renderAssets(job.model,job.cut)
     let cost=0
     try{
+      const pass:ReviewPass|undefined=job.stage?{stage:job.stage}:undefined
       const plan=job.narration
+      if(pass?.stage==='final' && job.voiceId){
+        const bytes=await files.read(path+job.voiceId+'.m4a',32*1024*1024)
+        if(!bytes || !job.timings)throw Error('Reviewed track unavailable')
+        pass.track=bytes
+        pass.durations=job.timings
+      }
       let read:Reader|undefined
       if(plan&&plan.model!==offlineVoice){
         const expected=planVoice(job.cut,plan.model)
@@ -208,7 +221,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           return audio
         }
       }
-      for(const [i,asset] of assets.entries()){
+      if(pass?.stage!=='voice')for(const [i,asset] of assets.entries()){
         if(!asset)continue
         const file=path+asset+'.mp4'
         if(!await files.read(file,1)){
@@ -219,7 +232,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
         }
         await save({completed:(job.completed??0)+1,cost})
       }
-      const result=path+id+'.mp4'
+      const result=path+id+(pass?.stage==='voice'?'.m4a':'.mp4')
       const section=path+id+'-section.mp4'
       if(assets.length){
         if(job.cut.direction?.production||plan)await save({studioDone:0,...(read?{spoken:0}:{})})
@@ -227,10 +240,11 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const bytes=await files.read(path+assets[i]+'.mp4',64*1024*1024)
           if(!bytes)throw Error('Missing clip')
           return bytes
-        },signal,job.cut.direction,studioDone=>save({studioDone}),read)
-        await files.put(parts.length?section:result,video)
+        },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass)
+        if(pass?.stage==='voice')await save({timings:pass.durations})
+        await files.put(parts.length&&pass?.stage!=='voice'?section:result,video)
       }
-      if(parts.length){
+      if(parts.length && pass?.stage!=='voice'){
         await save({joined:0})
         await joinSections(sections(job),async i=>{
           const bytes=await files.read(parts[i]?.path??section,192*1024*1024)
@@ -260,7 +274,8 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       if('status' in charge)throw Error('Settlement pending')
     }else await pay.release(job.actionId)
   }
-  await save({status:job.error?-1:1})
+  // Review media is private to the draft. Only status 1 can enter the video library.
+  await save({status:job.error?-1:job.stage==='voice'||job.stage==='picture'?4:1})
   return !job.error
 }
 

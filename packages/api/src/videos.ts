@@ -4,6 +4,7 @@ import {recordingRoute,recordingChat} from './recordings.js'
 import {createHash, randomUUID} from 'node:crypto'
 import {findModel} from '@wrightery/models'
 import {castFor,castNames,selectedVoices,unavailableVoice,voiceDirectory,type Binding} from './video-cast.js'
+import {studioArt,spokenTurns} from './video-studio.js'
 import {planVoice,offlineVoice,type VoicePlan} from './video-voice.js'
 import {modelFor, offers, readChoices, videoModelView} from './settings.js'
 import {uuidPattern} from './credentials.js'
@@ -21,6 +22,7 @@ export type Work = Parameters<typeof selectedTemplate>[0] & { description?:strin
   ownedBy:string; createdBy:string; solutionId?:string; _etag:string; cuts?:Cut[]; renderId?:string; lastVideo?:string }
 export type VideoJob = { modifiedBy:string; updatedBy:string; id:string; entityName:'VideoRender'; taskId?:string; partitionKey:string; organizationId:string; solutionId?:string
   ownedBy:string; createdBy:string; workId:string; createdAt:string; updatedAt:string; status:number; _etag:string
+  stage?:'picture'|'voice'|'final'; pictureId?:string; voiceId?:string; timings?:number[]; castToken?:string
   bindings?:Binding[]; narration?:VoicePlan; spoken?:number; characters?:number; model:string; clipSeconds:number; rate:number; actionId:string; cut:Cut; assets:string[]; fresh:string[]; completed?:number; studioDone?:number; joined?:number; cost?:number; error?:string }
 export const clipKey=(model:string, s:Shot, d?:Direction)=>createHash('sha256').update(JSON.stringify(clipRequest(model,s,d))).digest('hex')
 export const renderAssets=(model:string,cut:Cut)=>cut.shots.map((s,i)=>usesFootage(cut.direction,s,i)?clipKey(model,s,cut.direction):'')
@@ -257,6 +259,15 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       if(row.recordingId)return missing()
       return json({revision:p.revision,draft:p.draft,shots:p.shots,parts:p.parts,chapter:p.chapter,continuity:p.continuity})
     }
+    // Free, read-only storyboard preview. Reuse the same drawing, cast and turn boundaries as the worker.
+    const submission=action==='render' && req.method==='POST'?await req.json().catch(()=>null):undefined
+    if(submission?.frame!==undefined){
+      const frame=submission.frame
+      if(!Number.isInteger(frame)||!cut.shots[frame])return badBody()
+      const turn=spokenTurns(cut.shots,cut.direction??{}).find(t=>t.from<=frame&&t.to>=frame)
+      if(!turn||turn.film||cut.direction?.format)return badBody()
+      return json({revision:rev,svg:studioArt(cut.shots,turn.shot,turn.from)})
+    }
     const job=await getJob(row.renderId)
     // A dispatcher without the video pack can reject a request before the handler
     // ever sees it. Verify the linked task before offering to release the reservation.
@@ -269,7 +280,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
         (t.status==='rejected' || t.status==='failed' && t.lastError?.code==='type-unavailable')
     }
     if(action==='render' && req.method==='POST' && job && unavailable){
-      if((await req.json().catch(()=>null))?.failedJobId!==job.id)return conflict()
+      if(submission?.failedJobId!==job.id)return conflict()
       const target=db.data.item(job.id,org)
       const claimed=job.status===-3?job:(await target.replace({...job,...audit,status:-3},condition(job))).resource
       if(!claimed)return conflict()
@@ -310,11 +321,23 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       if(await files.read(path+key+'.mp4',1))fresh.splice(fresh.indexOf(key),1)
     }))
     const limit=Number(creditsFor((rate??0)*clipSeconds*fresh.length+(narration?.usd??0)).toFixed(6))
+    // Each pass is tied to one revision and its actual model choices. A failed retry
+    // retains the previous approved inputs. Status 4 never appears in finished work.
+    const same=job?.cut.revision===rev&&job.model===model&&!!job.stage
+    const pictureId=same?(job.status===4&&job.stage==='picture'?job.id:job.pictureId):undefined
+    const voiceId=pictureId&&job?.castToken===cast.token&&job?.cut.direction?.voiceModel===narration?.model
+      ? job?.status===4&&job.stage==='voice'?job.id:job?.voiceId :undefined
+    const nextStage=!pictureId?'picture':narration&&!voiceId?'voice':'final'
+    const passLimit=Number(creditsFor(nextStage==='picture'?(rate??0)*clipSeconds*fresh.length:nextStage==='voice'?narration?.usd??0:0).toFixed(6))
+    const staged=!!cut.shots.length && (!voiced||!!narration)
     if(!action&&req.method==='GET'){
       const ready=job?.status===1?job:await getJob(row.lastVideo)
-      const renderedVoice=ready?.narration?.model??(ready?.cut.shots.some(s=>s.voice.trim())?(ready.cut.direction?.production?offlineVoice:'native'):undefined)
-      return json({speakers:people.map(({id,name,handle,kind})=>({id,name,handle,kind})),voiceLabels:cast.labels,castToken:cast.token,voiceModels,narration,studioEnabled:studioEnabled?1:-1,videoModels:{...videoModelView(choices),defaultModel:organizationModel},creditsPerUsd:creditsFor(1),recordingsEnabled:files?.recordings?1:-1,recordingId:row.recordingId,description:row.description,tags:row.tags,cuts,model,limit,targetSeconds:targetSeconds(cut.direction),duration:totalSeconds(cut),options:videoOptions,review:reviewCut(cut),issue,clipSeconds,studioShots:keys.filter(k=>!k).length,newClips:fresh.length,canRender:files?.render&&(!fresh.length||rate)&&!issue?1:-1,
-        ...(job?{job:{id:job.id,status:unavailable?-2:job.status,revision:job.cut.revision,started:job.createdAt,updated:job.updatedAt,
+      const renderedVoice=ready?.narration?.model??(ready?.voiceId?ready.cut.direction?.voiceModel:undefined)??(ready?.cut.shots.some(s=>s.voice.trim())?(ready.cut.direction?.production?offlineVoice:'native'):undefined)
+      const pass=staged&&files?{next:nextStage,limit:passLimit,pictureId,voiceId,
+        picture:pictureId?await files.readUrl(path+pictureId+'.mp4',1800):undefined,
+        audio:voiceId?await files.readUrl(path+voiceId+'.m4a',1800):undefined}:undefined
+      return json({pass,speakers:people.map(({id,name,handle,kind})=>({id,name,handle,kind})),voiceLabels:cast.labels,castToken:cast.token,voiceModels,narration,studioEnabled:studioEnabled?1:-1,videoModels:{...videoModelView(choices),defaultModel:organizationModel},creditsPerUsd:creditsFor(1),recordingsEnabled:files?.recordings?1:-1,recordingId:row.recordingId,description:row.description,tags:row.tags,cuts,model,limit,targetSeconds:targetSeconds(cut.direction),duration:totalSeconds(cut),options:videoOptions,review:reviewCut(cut),issue,clipSeconds,studioShots:keys.filter(k=>!k).length,newClips:fresh.length,canRender:files?.render&&(!fresh.length||rate)&&!issue?1:-1,
+        ...(job?{job:{id:job.id,stage:job.stage,status:unavailable?-2:job.status,revision:job.cut.revision,started:job.createdAt,updated:job.updatedAt,
           shots:job.studioDone===undefined?job.assets.filter(Boolean).length:job.cut.shots.length,sections:(job.cut.parts?.length??0)+(job.cut.shots.length?1:0),model:job.model,
           spoken:job.spoken,turns:job.narration?.turns,reserved:creditsFor(Number((job.rate*job.clipSeconds*job.fresh.length+(job.narration?.usd??0)).toFixed(9))),completed:job.completed,studioDone:job.studioDone,joined:job.joined,error:job.error}}:{}),
         ...(ready?.status===1&&files?{renderedVoice,preview:await files.readUrl(path+ready.id+'.mp4',1800),renderedRevision:ready.cut.revision,readyParts:sections(ready)}:{})})
@@ -323,23 +346,30 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     if(row.recordingId)return conflict()
     if(issue)return json({message:issue},422)
     if(!files?.render||(fresh.length&&!rate))return json({error:'render-unavailable'},503)
-    const body=await req.json().catch(()=>null)
+    const body=submission
     if(!totalSeconds(cut)||body?.revision!==rev)return conflict()
     if(cut.parts?.length&&!await resolve(cut.parts))return json({message:'A saved section is no longer available.'},409)
     if(job&&(job.status===0||job.status===2||job.status===3||job.status===1&&job.cut.revision===rev))return json({id:job.id},202)
-    if(body?.limit!==limit||body?.model!==model||body?.voiceModel!==narration?.model||body?.castToken!==cast.token)return conflict()
+    const stage=body?.stage as VideoJob['stage']
+    if(body?.stage!==undefined&&(!staged||stage!==nextStage||body.pictureId!==pictureId||body.voiceId!==voiceId||body.approved!==true))return conflict()
+    if(!stage&&same)return conflict()
+    const quote=stage?passLimit:limit
+    if(body?.limit!==quote||body?.model!==model||body?.voiceModel!==narration?.model||body?.castToken!==cast.token)return conflict()
+    if(stage&&stage!=='picture'&&fresh.length)return json({message:'A reviewed clip is missing. Save a revised shot to restart picture review.'},409)
+    const speech=!stage||stage==='voice'?narration:undefined
     const jobId=randomUUID(),actionId=randomUUID(),pay=credits(db.data,org,member,solutionId)
     const input={...scope,id:jobId,entityName:'VideoRender',partitionKey:org,workId:id,ownedBy:member,createdAt:now,...audit,
-      taskId:randomUUID(),status:0,cut:renderCut,narration,bindings:cast.bindings.map(b=>({...b,transcript:people.find(p=>p.id===b.id)?.transcript})),actionId,assets:keys,fresh,rate:rate??0,model,clipSeconds}
-    if(limit>0){
-      const hold=await pay.hold(actionId,ACTION_OTHER,limit,limit,{entityName:'VideoRender',id:jobId})
+      taskId:randomUUID(),status:0,cut:renderCut,stage,pictureId,voiceId,castToken:cast.token,timings:voiceId?job?.timings:undefined,
+      narration:speech,bindings:(speech?cast.bindings:[]).map(b=>({...b,transcript:people.find(p=>p.id===b.id)?.transcript})),actionId,assets:keys,fresh,rate:rate??0,model,clipSeconds}
+    if(quote>0){
+      const hold=await pay.hold(actionId,ACTION_OTHER,quote,quote,{entityName:'VideoRender',id:jobId})
       if('status' in hold)return json(hold,hold.status)
     }
     try{
       const batch=await db.data.items.batch([{operationType:'Create',resourceBody:JSON.parse(JSON.stringify(input))},
         {operationType:'Replace',id,ifMatch:row._etag,resourceBody:JSON.parse(JSON.stringify({...row,...audit,renderId:jobId,lastVideo:job?.status===1?job.id:row.lastVideo}))}],org)
       if(!batch.result?.every(r=>r.statusCode>=200&&r.statusCode<300)){
-        if(limit)await pay.release(actionId)
+        if(quote)await pay.release(actionId)
         return conflict()
       }
       await files.render(jobId,org,member,input.taskId)
@@ -347,7 +377,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const pending=await getJob(jobId)
       if(pending&&pending.status!==0)return json({id:jobId},202)
       if(pending)await db.data.item(jobId,org).replace({...pending,status:-1,error:'Queue unavailable'},condition(pending))
-      if(limit)await pay.release(actionId)
+      if(quote)await pay.release(actionId)
       return json({error:'render-unavailable'},503)
     }
     return json({id:jobId},202)
