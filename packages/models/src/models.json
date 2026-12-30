@@ -165,7 +165,7 @@
       "label": "Video model",
       "help": "Videos the team makes for you, paid from your credits for each second of video.",
       "needs": "video.generate",
-      "default": "meta/muse-video-2"
+      "default": "tbc/mischief-2"
     },
     {
       "key": "platform",
@@ -941,7 +941,8 @@
       "maker": "Meta",
       "summary": "Try this for recurring characters and dialogue in social videos. A good starting point for 720p drafts.",
       "points": [
-        "Provider resolutions · 720p"
+        "Provider resolutions · 720p",
+        "Can’t start from your keyframes, so shots may differ from the slides"
       ],
       "does": [
         "video.generate"
@@ -955,16 +956,18 @@
           1,
           2
         ],
-        "audio": 1
+        "audio": 1,
+        "frames": -1
       }
     },
     {
       "id": "tbc/mischief-2",
       "name": "Mischief 2",
       "maker": "TBC",
-      "summary": "Test an idea or the rhythm of a sequence with inexpensive draft footage.",
+      "summary": "Animates your approved keyframes at low cost. A good default for shorts.",
       "points": [
-        "Provider resolutions · 768p"
+        "Provider resolutions · 768p",
+        "Starts each shot from its approved keyframe"
       ],
       "does": [
         "video.generate"
@@ -977,7 +980,8 @@
           0,
           1
         ],
-        "audio": 1
+        "audio": 1,
+        "frames": 1
       }
     },
     {
@@ -986,7 +990,8 @@
       "maker": "Alibaba",
       "summary": "Try for character-driven stories and scenes with several visual elements.",
       "points": [
-        "Provider resolutions · 480p, 720p, 1080p"
+        "Provider resolutions · 480p, 720p, 1080p",
+        "Starts each shot from its approved keyframe"
       ],
       "does": [
         "video.generate"
@@ -1000,7 +1005,8 @@
           1,
           2
         ],
-        "audio": 1
+        "audio": 1,
+        "frames": 1
       }
     },
     {
@@ -1010,7 +1016,9 @@
       "summary": "Try several versions of a shot quickly before choosing a camera move or composition.",
       "points": [
         "Provider resolutions · 720p, 1080p",
-        "Estimated from text input. Token usage can vary with the shot."
+        "Estimated from text input. Token usage can vary with the shot.",
+        "Starts each shot from its approved keyframe",
+        "Refuses keyframes made from real people’s photos"
       ],
       "does": [
         "video.generate"
@@ -1024,7 +1032,8 @@
           1,
           2
         ],
-        "audio": 1
+        "audio": 1,
+        "frames": 1
       }
     },
     {
@@ -1034,7 +1043,9 @@
       "summary": "Use for cinematic scenes with layered action, precise camera moves or a detailed setting.",
       "points": [
         "Provider resolutions · 720p, 1080p, 4K",
-        "Estimated from text input. Token usage can vary with the shot."
+        "Estimated from text input. Token usage can vary with the shot.",
+        "Starts each shot from its approved keyframe",
+        "Refuses keyframes made from real people’s photos"
       ],
       "does": [
         "video.generate"
@@ -1048,7 +1059,8 @@
           1,
           2
         ],
-        "audio": 1
+        "audio": 1,
+        "frames": 1
       }
     },
     {

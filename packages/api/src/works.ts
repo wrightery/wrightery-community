@@ -5,6 +5,7 @@ import { uuidPattern } from './credentials.js'
 import { allowed, badBody, condition, empty, invalid, json, missing, objectWith, validTags, metadataText } from './responses.js'
 
 import type { Database } from './store.js'
+import { framesFolder } from './videos.js'
 import { pageByChange, parsePage } from './paging.js'
 
 const contexts = ['Article', 'Book', 'Post', 'Audio', 'Video', 'Template']
@@ -203,6 +204,8 @@ export function draft(db: Database, org: string, owner: string, solutionId?: str
         parameters: [{ name: '@org', value: org }, { name: '@id', value: id }],
       }, { partitionKey: org }).fetchAll()
       if ((row.entityType === 'Video' && (row.renderId || row.recordingId)) || resources.length || row.outline?.length || row.coverImageLight || row.coverImageDark) return json({ error: 'cleanup-required' },409)
+      // A video's reference pictures belong to it: they go first, so a failed delete never leaves them without it.
+      if (row.entityType === 'Video' && db.sourceFiles) await db.sourceFiles.removePrefix(framesFolder(org,id))
       await item.delete(condition(row))
       return empty()
     }

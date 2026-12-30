@@ -14,7 +14,8 @@ export type PriceField = (typeof PRICE_FIELDS)[number]
  */
 export type Model = { id: string; name: string; maker: string; summary: string; points?: string[]; does: string[]
   narrators?: [string, string]
-  video?: { seconds: number; resolution: string; formats: number[]; audio: 1 | -1 }
+  /** `frames` is on/off: 1 when a shot can start from a keyframe image (OpenRouter `frame_images`, `first_frame`). */
+  video?: { seconds: number; resolution: string; formats: number[]; audio: 1 | -1; frames?: 1 | -1 }
   unavailable?: string; usdPerMegapixelSecond?: [number, number]
   live?: string; upgrade?: string } & Partial<Record<PriceField, number>>
 

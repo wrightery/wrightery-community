@@ -88,7 +88,11 @@ export function directionText(d:Direction={},done=0,planning=""){
     d.production?'Graphic cards use a short headline in caption. Set speaker to the presenter name (up to 40 characters) and presenter to 1 or 2. Keep the same numbers for recurring speakers. A monologue uses 1. Do not read names or production cues aloud.':'',
     d.production===2?'For Graphics + AI Clips set footage to 1 only on the few shots where seeing movement is essential, and -1 for the remaining studio cards. Preserve explicit choices on existing shots.':'',
     'Pace: '+labels.pace[d.pace??0]+'.', soundGuide[d.sound??0],
-    'Use the stated language, otherwise the language of the brief. Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Preserve supplied scripts, character details and directions. Invent only missing details.',
+    // The creator's chosen language decides every word the video says or shows (Gary, 2026-12-29).
+    d.language?.trim()?'Output language: '+d.language.trim()+'. Write every spoken line, caption, headline and the continuity note in '+d.language.trim()+
+      ', even when the brief, template, reference or conversation use another language. Translate a supplied script faithfully into '+d.language.trim()+
+      ' and keep its meaning, speakers and order. Write the summary in the language the creator writes to you.':'Use the language of the brief.',
+    'Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Preserve supplied scripts, character details and directions. Invent only missing details.',
     'Plan one visible action per shot. Specify framing, motion, subject, environment and light. Motivate cuts with continuity of motion or eye line. Open with a concrete image and end with a payoff.',
     'Supply one short continuity note fixing recurring subject details, palette and materials. Preserve an existing note verbatim. Keep unchanged framing and camera codes.',
     'Allow time to read each caption (at most two lines, about 9 Chinese characters or 17 Latin characters per second) and to speak each line. Check total duration before replying.'
@@ -110,8 +114,6 @@ export function usesFootage(d:Direction|undefined,s:Shot,index:number){
 }
 export function renderIssue(model:string,cut:Cut){
   if(!cut.shots.length)return
-  if(cut.direction?.production && cut.shots.some((s,i)=>!usesFootage(cut.direction,s,i)&&!s.caption.trim()&&!s.voice.trim()))
-    return 'Add a caption or a spoken line to each graphic card, or choose AI footage for visual-only shots.'
   if(!cut.shots.some((s,i)=>usesFootage(cut.direction,s,i)))return
   const p=profileFor(model)
   if(!p)return findModel(model)?.unavailable ?? 'Choose an available video model in Form before rendering.'

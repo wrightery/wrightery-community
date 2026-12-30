@@ -5,8 +5,8 @@ import {owns,uuidPattern} from './credentials.js'
 import type {Cut,Shot} from './videos.js'
 import {heygen,VoiceError} from './video-voice.js'
 
-type Speaker={id:string;name:string;handle?:string;kind:string;fileId:string;digest?:string;transcript?:string}
-type Profile={id:string;entityName:string;entityType?:string;name?:string;firstName?:string;lastName?:string;handle?:string;organizationId:string;partitionKey:string
+export type Speaker={id:string;name:string;handle?:string;kind:string;fileId:string;digest?:string;transcript?:string;avatar?:string;sheetId?:string}
+type Profile={id:string;entityName:string;entityType?:string;name?:string;firstName?:string;lastName?:string;handle?:string;avatar?:string;sheetId?:string;organizationId:string;partitionKey:string
   solutionId?:string;ownedBy?:string;createdBy?:string;pending?:boolean;garbageBinAt?:string}
 type Recording=Profile & {memberId:string;fileId:string;digest?:string;transcript?:string}
 export type Binding={key:string;id:string;fileId:string;transcript?:string}
@@ -28,7 +28,7 @@ export async function voiceDirectory(data:Container,org:string,owner:string,solu
     (c.id = @me AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))) OR
     ((c.ownedBy = @me OR (NOT IS_DEFINED(c.ownedBy) AND c.createdBy = @me)) AND
     (c.entityName = 'Agent' OR c.entityName = 'Human' OR (c.entityName = 'Member' AND (c.entityType = 'Agent' OR c.entityType = 'Human'))))
-  )`,'c.name,c.firstName,c.lastName,c.handle,c.pending')
+  )`,'c.name,c.firstName,c.lastName,c.handle,c.avatar,c.sheetId,c.pending')
   const profiles=new Map(members.map(p=>[p.id,p]))
   // Optional local index for previously transcribed recordings. Keyed by immutable file ID, never a display name.
   const index:Record<string,{digest?:string;transcript?:string}>=process.env.VIDEO_SAMPLE_INDEX?
@@ -45,13 +45,13 @@ export async function voiceDirectory(data:Container,org:string,owner:string,solu
     const extra=index[sample.fileId]
     const name=m.name?.trim()||[m.firstName,m.lastName].filter(Boolean).join(' ').trim()||m.handle||(kind==='User'?'My voice':'')
     if(!name)continue
-    result.push({id:m.id,name,handle:m.handle,kind,fileId:sample.fileId,
+    result.push({id:m.id,name,handle:m.handle,kind,fileId:sample.fileId,...(typeof m.avatar==='string'&&m.avatar?{avatar:m.avatar}:{}),...(kind==='Agent'&&typeof m.sheetId==='string'&&m.sheetId?{sheetId:m.sheetId}:{}),
       digest:sample.digest??extra?.digest,transcript:sample.transcript??extra?.transcript})
   }
   return result.sort((a,b)=>a.id.localeCompare(b.id))
 }
 
-export const unavailableVoice='A selected voice is no longer available. Remove or replace that member in Voice cast.'
+export const unavailableVoice='A selected cast member is no longer available. Remove or replace them in Cast.'
 export function selectedVoices(ids:string[]|undefined,people:Speaker[]){
   const selected:Speaker[]=[]
   for(const id of ids??[]){
@@ -107,12 +107,34 @@ export function castFor(cut:Cut,people:Speaker[],model?:string){
         labels.push(key+' · '+(selected.length||cut.direction?.voices?.some(v=>v.key===key)?p.name:'member sample'))
         bindings.push({key,id:p.id,fileId:p.fileId})
       }else if(selected.length&&!preset.has(key)){
-        issue??='Choose a voice for '+key+' or add another member to Voice cast.'
+        issue??='Choose a voice for '+key+' or add another member to Cast.'
       }else labels.push(key+' · preset')
     }
   }
   const token=model===heygen?createHash('sha256').update(JSON.stringify(bindings)).digest('hex'):undefined
   return {bindings,labels,issue,token}
+}
+
+/**
+ * Who each speaker of a cut is, for their photo on the slides: the creator's explicit choice, then a name the director
+ * was given, then a name or handle match, then the remaining cast in speaking order. Never decides a voice.
+ */
+export function castMembers(cut:Cut,people:Speaker[]){
+  const members=new Map<string,Speaker>()
+  const selected=selectedVoices(cut.direction?.participants,people)??[]
+  const names=castNames(selected)
+  const keys=[...new Set(cut.shots.filter(s=>s.voice.trim()).map(speakerKey))]
+  const unused=[...selected]
+  const take=(key:string,p:Speaker|undefined)=>{if(!p)return;members.set(key,p);const i=unused.indexOf(p);if(i>=0)unused.splice(i,1)}
+  for(const key of keys){
+    const choice=cut.direction?.voices?.find(v=>v.key===key)
+    if(choice?.id==='preset')continue
+    const name=normalize(key), named=names.findIndex(n=>normalize(n)===name)
+    take(key,choice?people.find(p=>p.id===choice.id):named>=0?selected[named]:
+      selected.find(p=>normalize(p.name)===name||p.handle&&normalize(p.handle)===name||normalize(p.name).split(' ')[0]===name))
+  }
+  for(const key of keys)if(!members.has(key)&&!cut.direction?.voices?.some(v=>v.key===key&&v.id==='preset'))take(key,unused[0])
+  return members
 }
 
 export async function loadCast(data:Container,org:string,owner:string,solution:string|undefined,bindings:Binding[],

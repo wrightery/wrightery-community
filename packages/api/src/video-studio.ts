@@ -4,23 +4,11 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { writeFile,stat } from 'node:fs/promises'
 import { dimensions,usesFootage,type Direction } from './video-direction.js'
-import { illustration } from './video-art.js'
+import { slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize } from './video-art.js'
 import type { Shot } from './videos.js'
 
 const exec=promisify(execFile)
-const safe=(s:string)=>s.replace(/[{}\\\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim()
 const clock=(s:number)=>'0:'+new Date(Math.round(s*1000)).toISOString().slice(14,22)
-const units=(s:string)=>Array.from(s).reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?2:1),0)
-function wrap(text:string,limit:number){
-  const result:string[]=[]
-  let line=''
-  for(const token of safe(text).match(/[!-~]+|./gu)??[]){
-    if(units(line+token)>limit && line.trim()){result.push(line.trim());line=''}
-    line+=token
-  }
-  if(line.trim())result.push(line.trim())
-  return result
-}
 
 // Distribute the saved running time across the measured dialogue, on exact frame boundaries.
 // An inserted AI clip or a silent card keeps its original cut points.
@@ -45,7 +33,7 @@ export function studioTiming(shots:Shot[],speech:number[],d:Direction){
   return frames.map(n=>n/30)
 }
 
-function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false){
+function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false,seats=2){
   const portrait=height>width, x=Math.round(width*.085), mid=Math.round(width/2)
   const voice=shot.presenter??1, accent=voice===2?'CFED77':'64BCFF'
   const speaker=safe(shot.speaker||('Voice '+voice))
@@ -67,14 +55,15 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   const font=(size:number)=>'\\fs'+Math.round(size)
   const color='\\1c&H'+accent+'&'
   if(illustrated){
-    const active=voice===2?617:173
+    // The frame (video-art.ts) puts presenter 1 left and presenter 2 right, or one speaker in the middle.
+    const active=seats<2?LAYOUT.portrait.single:LAYOUT.portrait.x[voice===2?1:0]!
     for(let i=0;i<8;i++){
       const h=[7,16,23,10,18,26,10,6][i]
       const animation=Array.from({length:Math.ceil(seconds*6)},(_,k)=>'\\t('+(k*164)+','+((k+1)*164)+',\\fscy'+(30+(i*31+k*43)%94)+')').join('')
-      show(pos(active-39+i*11,1304)+'\\an5\\p1'+color+animation,'m 0 0 l 6 0 6 '+h+' 0 '+h)
+      show(pos(active-39+i*11,LAYOUT.bars)+'\\an5\\p1'+color+animation,'m 0 0 l 6 0 6 '+h+' 0 '+h)
     }
-    show(pos(102,1588)+'\\an7\\p1\\1c&H524433&','m 0 0 l 809 0 809 6 0 6')
-    show(pos(102,1588)+'\\an7\\p1'+color+'\\fscx'+(index*100/count)+'\\t(0,'+Math.round(seconds*1000)+',\\fscx'+((index+1)*100/count)+')','m 0 0 l 809 0 809 6 0 6')
+    show(pos(102,LAYOUT.progress)+'\\an7\\p1\\1c&H524433&','m 0 0 l 876 0 876 6 0 6')
+    show(pos(102,LAYOUT.progress)+'\\an7\\p1'+color+'\\fscx'+(index*100/count)+'\\t(0,'+Math.round(seconds*1000)+',\\fscx'+((index+1)*100/count)+')','m 0 0 l 876 0 876 6 0 6')
   }else if(!film){
     const top=Math.round(height*.14),y=Math.round(height*(money ? .53 : .46))
     show(pos(x,top)+'\\an4'+font(Math.min(width*.04,height*.046))+color+'\\fad(90,0)',speaker.slice(0,24))
@@ -92,10 +81,10 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   const all=phrases.reduce((n,v)=>n+units(v),0)
   for(let n=0;n<pages;n++){
     const page=phrases.slice(n*2,n*2+2)
-    const size=Math.min(width*(illustrated?1.38:1.46)/Math.max(...page.map(units),1),height*.055,width*(illustrated?.073:.054))
+    const size=illustrated?subtitleSize(page):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
     const start=seconds*unitsDone/all
     unitsDone+=page.reduce((n,v)=>n+units(v),0)
-    show(pos(illustrated?507:mid,height*(illustrated?.748:.79))+font(size)+(film?'\\bord3':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
+    show(pos(mid,illustrated?LAYOUT.subtitles:height*.79)+font(size)+(film?'\\bord3':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
   }
   return lines.join('\n')+'\n'
 }
@@ -125,15 +114,40 @@ export type ReviewPass = {
   durations?:number[]
 }
 
-export function studioArt(shots:Shot[],shot:Shot,index:number){
+/**
+ * What a video's pictures are made of besides its words: each shot's keyframe (video-keyframes.ts) and the speakers'
+ * photos by speaker label. `animatic` is the rough cut: shots that will move show their keyframe still instead.
+ */
+export type Slides={keyframe:(shot:Shot)=>{bytes:Buffer;type:'png'|'jpeg'}|undefined; faces:Map<string,string>; animatic?:boolean}
+const dataUri=(k:{bytes:Buffer;type:string})=>'data:image/'+k.type+';base64,'+k.bytes.toString('base64')
+/** The speakers of a video in layout order: presenter 1, then presenter 2 ('' when absent). */
+export function studioCast(shots:Shot[],shot:Shot){
   const cast=[1,2].map(v=>shots.find(s=>(s.presenter??1)===v)?.speaker||'')
   cast[(shot.presenter??1)-1]=shot.speaker||'Voice '+(shot.presenter??1)
+  return cast
+}
+/** The slide for a shot. `subtitle` only for previews: the video draws its timed subtitles over the slide (card). */
+export function studioArt(shots:Shot[],shot:Shot,index:number,slides?:Slides,drawn=true,subtitle?:string){
+  const cast=studioCast(shots,shot)
   const heading=/\p{Script=Han}/u.test(shot.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
-  return illustration(shot,index,cast,heading)
+  const key=drawn?slides?.keyframe(shot):undefined
+  return slideFrame({shot,names:cast,faces:cast.map(name=>name?slides?.faces.get(name):undefined),
+    art:key?keyframeArt(dataUri(key)):pendingArt(shot),heading,subtitle})
+}
+
+/**
+ * How a shot appears: a slide (the frame with its keyframe, graphic slides in a vertical video), a still (its keyframe
+ * filling the screen with a slow push in: the rough cut, mixed shots that stay still, slides in other shapes), or a
+ * clip (generated footage, in the final video only).
+ */
+export function shotLook(d:Direction,film:boolean,portrait:boolean,slides?:Slides,shot?:Shot):'slide'|'still'|'clip'|'card'{
+  if(film&&!slides?.animatic)return 'clip'
+  if(!film&&d.production===1&&portrait)return 'slide'
+  return shot&&slides?.keyframe(shot)?'still':portrait&&!film?'slide':'card'
 }
 
 export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,d:Direction,
-  run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass){
+  run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides){
   const [w,h]=dimensions(d)
   const turns=spokenTurns(shots,d)
   const mute=pass && pass.stage!=='voice'
@@ -162,7 +176,6 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
   if(durations.length!==turns.length)throw Error('Narration timing changed')
   for(const [i,{shot:s,film,from,to}] of turns.entries()){
     const duration=durations[i]
-    const illustrated=!film&&h>w
     const audio=speech[i]?['-i','voice'+i+'.wav']:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
     const tempo=Math.max(.84,lengths[i]/Math.max(.1,duration-gap(s)))
     const af=speech[i]?((Math.abs(tempo-1)>.005?'atempo='+tempo+',':'')+'aresample=48000,apad'):'anull'
@@ -171,16 +184,30 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
       await progress?.(to+1)
       continue
     }
-    if(film)await writeFile(join(dir,'source.mp4'),await load(from))
-    if(illustrated)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from))
-    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,film,illustrated))
+    const look=shotLook(d,film,h>w,slides,s)
+    const slide=look==='slide'
+    if(look==='clip')await writeFile(join(dir,'source.mp4'),await load(from))
+    if(slide)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides))
+    const still=look==='still'?slides?.keyframe(s):undefined
+    if(still)await writeFile(join(dir,'still.'+still.type),still.bytes)
+    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,look==='clip'||look==='still',slide,studioCast(shots,s).filter(Boolean).length))
     const bg=s.presenter===2?'0x24182C':'0x0B1D29'
-    const image=film?['-f','mov','-i','source.mp4']:illustrated?['-framerate','30','-i','art.svg']:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']
-    const vf=film?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=5,':
-      illustrated?'format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),':''
-    await run([...image,...audio,'-map','0:v:0','-map','1:a:0','-t',String(duration),'-vf',vf+'ass=card.ass',
+    const image=look==='clip'?['-f','mov','-i','source.mp4']:slide?['-framerate','30','-i','art.svg']:
+      still?['-loop','1','-framerate','30','-i','still.'+still.type]:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']
+    // A still pushes in slowly from a doubled frame, which keeps the motion smooth.
+    const vf=look==='clip'?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=5,':
+      slide?'format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),':
+      still?'scale='+w*2+':'+h*2+':force_original_aspect_ratio=increase,crop='+w*2+':'+h*2+",zoompan=z='min(1+0.0007*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s="+w+'x'+h+':fps=30,setsar=1,format=yuv420p,':''
+    const cut=[...image,...audio,'-map','0:v:0','-map','1:a:0','-t',String(duration),'-vf',vf+'ass=card.ass',
       '-af',af,'-threads','2','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',
-      '-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
+      '-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv']
+    try{await run(cut)}
+    catch(e){
+      // A keyframe the decoder can't read must not sink the video: the slide keeps its words, cast and layout.
+      if(!slide||!slides?.keyframe(s))throw e
+      await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides,false))
+      await run(['-y',...cut])
+    }
     await progress?.(to+1)
   }
   return durations
