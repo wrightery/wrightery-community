@@ -374,14 +374,14 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const {resource:t}=await db.data.item(job.taskId,org).read()
       unavailable=t?.entityName==='WorkerTask' && t.organizationId===org && t.submittedBy===member &&
         t.type==='http.video.render' && t.input?.jobId===job.id && t.executionAttemptCount===0 &&
-        (t.status==='rejected' || t.status==='failed' && t.lastError?.code==='type-unavailable')
+        (t.status==='rejected' || t.status==='failed' && ['type-unavailable','type-version-unsupported','invalid-input'].includes(t.lastError?.code))
     }
     if(action==='render' && req.method==='POST' && job && unavailable){
       if(submission?.failedJobId!==job.id)return conflict()
       const target=db.data.item(job.id,org)
       const claimed=job.status===-3?job:(await target.replace({...job,...audit,status:-3},condition(job))).resource
       if(!claimed)return conflict()
-      if(job.fresh.length||job.narration?.usd){
+      if(job.fresh.length||job.narration?.usd||job.keyframes?.length){
         const pay=credits(db.data,org,member,solutionId)
         await pay.release(job.actionId)
         if((await pay.read(job.actionId))?.status!==RELEASED)
@@ -468,6 +468,14 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     if(!stage&&same)return conflict()
     const quote=stage?passLimit:limit
     if(body?.limit!==quote||body?.model!==model||body?.voiceModel!==narration?.model||body?.castToken!==cast.token)return conflict()
+    if(files.guardDevRenders){
+      // Shared host metadata, independent of the caller's organization. Check before reserving credits.
+      const key='wrightery-worker-development'
+      const lease=await db.data.item(key,key).read().then(r=>r.resource).catch(()=>undefined)
+      if(lease?.entityName!=='WorkerDevLease'||!lease.session||!(Date.parse(lease.expiresAt)>Date.now()+30_000)||
+          !(lease.handlers?.['http.video.render']>=2))
+        return json({message:'The development video worker is unavailable or out of date. No credits were reserved.'},503)
+    }
     // A render keeps its own copies of the cast's pictures, so the worker never reads public storage or agent records.
     const keep=async(bytes:Buffer,ext:string)=>{
       const file=path+'cast/'+createHash('sha256').update(bytes).digest('hex')+'.'+ext

@@ -1107,3 +1107,38 @@ test('an edit reply lists only the shots it changes and says how many stayed the
   summary='把第 2 页的图表往下移。'
   assert.match(await ask(),/其余 2 个镜头不变。/)
 })
+
+test('dev renders require a live compatible worker before reserving keyframe credits. A version refusal can be released',async t=>{
+ studio(t)
+ const {videoTaskContract}=await import('../packages/api/dist/source-storage.js')
+ assert.deepEqual(videoTaskContract('job',true),{typeVersion:2,input:{jobId:'job',renderContract:2}})
+ assert.deepEqual(videoTaskContract('job',false),{typeVersion:1,input:{jobId:'job'}})
+ const {alice,path,f,queue,member,org}=setup()
+ Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
+ assert.equal((await alice(path,'PUT',start)).status,200)
+ const v=await (await alice(path)).json()
+ assert.equal(v.pass.next,'keyframes')
+ const submit=()=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration?.model,castToken:v.castToken,
+    stage:'keyframes',limit:v.pass.limit,approved:true})
+ const key='wrightery-worker-development'
+ // The fixture normally serves only the test tenant. Model the separate worker metadata partition.
+ const item=f.db.data.item.bind(f.db.data)
+ Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
+ const lease={id:key,partitionKey:key,organizationId:key,entityName:'WorkerDevLease',session:'owner',
+    expiresAt:new Date(Date.now()+90000).toISOString(),handlers:{'http.video.render':2}}
+ for(const state of [undefined,{...lease,session:null},{...lease,expiresAt:new Date().toISOString()},
+    {...lease,handlers:{'http.video.render':1}}]){
+   if(state)f.rows.set(key,state)
+   assert.equal((await submit()).status,503)
+   assert.equal(queue.length,0)
+   assert.equal(balanceOf(f),100000)
+ }
+ f.rows.set(key,lease)
+ assert.equal((await submit()).status,202)
+ assert.ok(Number(balanceOf(f))<100000)
+ const taskId=String(f.rows.get(queue[0])!.taskId)
+ f.rows.set(taskId,{id:taskId,entityName:'WorkerTask',organizationId:org,submittedBy:member,type:'http.video.render',
+   input:{jobId:queue[0],renderContract:2},status:'failed',lastError:{code:'type-version-unsupported'},executionAttemptCount:0})
+ assert.equal((await alice(path+'/render','POST',{failedJobId:queue[0]})).status,200)
+ assert.equal(balanceOf(f),100000)
+})

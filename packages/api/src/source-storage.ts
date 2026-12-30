@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
 import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
 
+// The v2 marker also makes a legacy executor's strict v1 input parser fail closed.
+export function videoTaskContract(jobId:string, development:boolean) {
+  return development ? {typeVersion:2,input:{jobId,renderContract:2}} : {typeVersion:1,input:{jobId}}
+}
+
 export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
   const { STORAGE_URI: uri, STORAGE_KEY: key, STORAGE_PRIVATE_CONTAINER: container, WRIGHTERY_PROFILE: profile } = env
   if (!uri && !key && !container) return
@@ -42,9 +47,9 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         createdAt:new Date().toISOString(),type:'http.agent.visual',typeVersion:1,input:{jobId}}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
-    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
+    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {guardDevRenders:profile==='development',render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
       const task = {schemaVersion:1,id,entityName:'TaskRequest',organizationId,createdBy,
-        createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}
+        createdAt:new Date().toISOString(),type:'http.video.render',...videoTaskContract(jobId,profile==='development')}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
     ...(socialQueue ? { social: (async (id: string, organizationId: string, createdBy: string) => {
