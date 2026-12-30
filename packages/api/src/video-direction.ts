@@ -75,7 +75,7 @@ export function reference(dna:any, mode=0){
     timeline:dna.timeline?.slice(0,20),reusablePatterns:dna.reusablePatterns,limitations:dna.limitations,
     transcript:dna.transcript?.slice(0,4000)}
 }
-const soundGuide = ['Use speech and captions only when useful.', 'Give each shot a short spoken line and matching caption.',
+const soundGuide = ['Use speech and captions only when useful.', 'Give each shot a short spoken line and, where it helps, a keyword caption.',
   'Use concise captions and leave voice empty.', 'Tell the story visually. Leave voice and caption empty.']
 export const targetSeconds=(d:Direction={})=>[0,15,30,45,60,120,180,300,600][d.duration??0]
 export function directionText(d:Direction={},done=0,planning=""){
@@ -95,7 +95,9 @@ export function directionText(d:Direction={},done=0,planning=""){
     'Use the reference only for the selected qualities ('+labels.inspiration[d.inspiration??0]+'). Preserve supplied scripts, character details and directions. Invent only missing details.',
     'Plan one visible action per shot. Specify framing, motion, subject, environment and light. Motivate cuts with continuity of motion or eye line. Open with a concrete image and end with a payoff.',
     'Supply one short continuity note fixing recurring subject details, palette and materials. Preserve an existing note verbatim. Keep unchanged framing and camera codes.',
-    'Allow time to read each caption (at most two lines, about 9 Chinese characters or 17 Latin characters per second) and to speak each line. Check total duration before replying.'
+    'Allow time to read each caption (at most two lines, about 9 Chinese characters or 17 Latin characters per second) and to speak each line. Check total duration before replying.',
+    // On-screen text (Gary, 2026-12-30): the spoken line is shown as captions anyway, so a caption is the key word.
+    d.sound!==2?'Write caption as the key point in 1 to 4 words (a number, a name or a term, such as "$220M+" or "Breakage"), or leave it empty. Never repeat the spoken line in caption.':''
   ].filter(Boolean).join(' ')
 }
 

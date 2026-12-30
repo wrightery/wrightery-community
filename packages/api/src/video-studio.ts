@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { writeFile,stat } from 'node:fs/promises'
 import { dimensions,usesFootage,type Direction } from './video-direction.js'
-import { slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize } from './video-art.js'
+import {slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize,SAFE,captionChars,captionSize,keywordSize} from './video-art.js'
 import type { Shot } from './videos.js'
 
 const exec=promisify(execFile)
@@ -74,17 +74,24 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
     if(money)show(pos(mid,height*.31)+font(Math.min(height*.125,width*1.4/money.length))+color+'\\fad(120,0)',money)
     show('\\move('+mid+','+(y+22)+','+mid+','+y+',0,240)'+font(headline)+'\\fad(150,0)',rows.join('\\N'))
   }
-  const words=illustrated?shot.voice:film?(shot.caption||shot.voice):(shot.voice!==body?shot.voice:'')
-  const phrases=wrap(words,illustrated?23:portrait?30:49)
+  // A full-screen shot (film) shows the dialogue as captions in the safe zone and its caption as a keyword (SAFE).
+  // A caption longer than a keyword (Captions only mode has no dialogue) reads as caption lines instead.
+  const keyword=film&&!!shot.caption.trim()&&units(safe(shot.caption))<=28
+  const words=illustrated?shot.voice:film?(shot.voice||(keyword?'':shot.caption)):(shot.voice!==body?shot.voice:'')
+  const phrases=wrap(words,illustrated?23:film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
+  if(keyword){
+    const word=safe(shot.caption)
+    show(pos(mid,height*SAFE.keywordY)+font(keywordSize(word,width,height))+'\\bord6\\shad2\\fscx82\\fscy82\\t(0,200,\\fscx100\\fscy100)\\fad(120,0)',word)
+  }
   const pages=Math.ceil(phrases.length/2)
   let unitsDone=0
   const all=phrases.reduce((n,v)=>n+units(v),0)
   for(let n=0;n<pages;n++){
     const page=phrases.slice(n*2,n*2+2)
-    const size=illustrated?subtitleSize(page):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
+    const size=illustrated?subtitleSize(page):film?captionSize(page,width,height):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
     const start=seconds*unitsDone/all
     unitsDone+=page.reduce((n,v)=>n+units(v),0)
-    show(pos(mid,illustrated?LAYOUT.subtitles:height*.79)+font(size)+(film?'\\bord3':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
+    show(pos(mid,illustrated?LAYOUT.subtitles:film?height*SAFE.captionY:height*.79)+font(size)+(film?'\\bord4\\shad2':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
   }
   return lines.join('\n')+'\n'
 }
@@ -150,9 +157,12 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
   run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides){
   const [w,h]=dimensions(d)
   const turns=spokenTurns(shots,d)
-  const mute=pass && pass.stage!=='voice'
+  // The free rough cut speaks with the worker's own voices (Kokoro, Gary 2026-12-30), whatever the final voices are;
+  // the final video uses the reviewed track instead.
+  const local=pass?.stage==='picture'
+  const mute=pass && pass.stage!=='voice' && !local
   const speech=turns.map(t=>t.shot).map(s=>!mute&&s.voice.trim()?{text:s.voice,voice:s.presenter??1}:null)
-  if(read){
+  if(read&&!local){
     for(const [i,{shot}] of turns.entries()){
       if(!speech[i])continue
       const {bytes,rate}=await read(shot)
@@ -162,7 +172,7 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
         '-af','loudnorm=I=-16:TP=-1.5:LRA=9','-ar','24000','-ac','1','-c:a','pcm_s16le','voice'+i+'.wav'])
     }
   }else if(speech.some(Boolean)){
-    if(d.voiceModel&&d.voiceModel!=='local/kokoro')throw Error('Missing narration provider')
+    if(!local&&d.voiceModel&&d.voiceModel!=='local/kokoro')throw Error('Missing narration provider')
     const script=process.env.VIDEO_STUDIO_VOICE
     if(!script)throw Error('Studio voice engine unavailable')
     await writeFile(join(dir,'speech.json'),JSON.stringify(speech))

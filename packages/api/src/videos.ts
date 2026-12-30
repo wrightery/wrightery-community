@@ -5,7 +5,7 @@ import {createHash, randomUUID} from 'node:crypto'
 import {findModel} from '@wrightery/models'
 import {castFor,castMembers,castNames,selectedVoices,unavailableVoice,voiceDirectory,type Binding} from './video-cast.js'
 import {studioArt,spokenTurns,type Slides} from './video-studio.js'
-import {keyframeFor,keyframePath,keyframePreview,keyframesOf,keyframeUsd,lookOf,type CastRef,type Keyframe,type Look} from './video-keyframes.js'
+import {BIBLE_USD,bibleKey,biblePath,establishingOf,keyframeAspect,keyframeFor,keyframePath,keyframePreview,keyframeQuote,keyframesOf,lookOf,type CastRef,type Keyframe,type Look} from './video-keyframes.js'
 import {filmFrame} from './video-art.js'
 import {visualPath} from './agent-visual.js'
 import {ownAvatarPath} from './public-storage.js'
@@ -29,14 +29,21 @@ export type Work = Parameters<typeof selectedTemplate>[0] & { description?:strin
 export type VideoJob = { modifiedBy:string; updatedBy:string; id:string; entityName:'VideoRender'; taskId?:string; partitionKey:string; organizationId:string; solutionId?:string
   ownedBy:string; createdBy:string; workId:string; createdAt:string; updatedAt:string; status:number; _etag:string
   stage?:'keyframes'|'picture'|'voice'|'final'; pictureId?:string; voiceId?:string; timings?:number[]; castToken?:string
-  keyframes?:Keyframe[]; anchor?:string; look?:Look; keyframeModel?:string; castRefs?:CastRef[]; made?:number; keyframeUsage?:{usd:number;images:number}
+  keyframes?:Keyframe[]; anchor?:string; look?:Look; castRefs?:CastRef[]; made?:number
+  /** The references model (shots with people) and the places model; older jobs used keyframeModel for both. */
+  keyframeModel?:string; placeModel?:string
+  /** The visual bible's key and the model that writes it; the establishing shot every keyframe follows. */
+  bible?:string; bibleModel?:string; establishing?:Keyframe
+  keyframeUsage?:{usd:number;images:number;byModel?:Record<string,{usd:number;images:number}>;text?:{model:string;usd:number}}
+  /** The rough cut was read aloud by the worker's own voices (free), so its MP4 has sound. */
+  localVoice?:1
   portraits?:{key:string;file:string}[]
   bindings?:Binding[]; narration?:VoicePlan; spoken?:number; characters?:number; model:string; clipSeconds:number; rate:number; actionId:string; cut:Cut; assets:string[]; fresh:string[]; completed?:number; studioDone?:number; joined?:number; cost?:number; error?:string }
 /** A clip's file name: what it asks the video model, and the keyframe it starts from when the model can. */
 export const clipKey=(model:string, s:Shot, d?:Direction, frame?:string)=>
   createHash('sha256').update(JSON.stringify(frame?[clipRequest(model,s,d),frame]:clipRequest(model,s,d))).digest('hex')
-/** Keyframes come from the organization's photo model (Settings, Pictures). */
-export const keyframeModelFor=(choices:Parameters<typeof modelFor>[1])=>modelFor('photo',choices)
+/** Keyframes with people come from the organization's references model, the others from its places model (Settings, Pictures). */
+export const keyframeModelsFor=(choices:Parameters<typeof modelFor>[1])=>({people:modelFor('imageReference',choices),place:modelFor('imagePlace',choices)})
 /** The cast's reference pictures by speaker label, as stamps that change with the picture: an agent's sheet, else a photo. */
 export function castRefsOf(cut:Cut,people:Parameters<typeof castMembers>[1]):CastRef[]{
   return [...castMembers(cut,people)].flatMap(([key,p])=>p.sheetId?[{key,stamp:'sheet:'+p.sheetId}]:p.avatar?[{key,stamp:'photo:'+p.avatar}]:[])
@@ -68,7 +75,7 @@ export function shotsOf(value:unknown,shortForm=false):Shot[]|undefined {
 
 const partEditOnly=(proposal?:{parts?:unknown;shots?:unknown})=>proposal?.parts!==undefined && proposal.shots===undefined
 // Every shot starts as a keyframe picture (video-keyframes.ts); the template only sets the look.
-const KEYFRAME_VISUALS='Every shot\'s visual becomes one keyframe picture and, when the shot moves, the first frame of its clip. Write it as one photographic moment: subject, action, setting, framing and light. Name people on screen by their exact speaker labels; their look comes from reference pictures, so never describe their faces. Describe recurring people, props and places with the same words in every shot and list them in continuity. Give consecutive shots that keep the same picture the identical visual.'
+const KEYFRAME_VISUALS='Every shot\'s visual becomes one keyframe picture and, when the shot moves, the first frame of its clip. Write it as one photographic moment: subject, action, setting, framing and light. Name people on screen by their exact speaker labels; their look comes from reference pictures, so never describe their faces. Describe recurring people, props and places with the same words in every shot and list them in continuity. Give consecutive shots that keep the same picture the identical visual. Make each picture show what is said at that moment (the gesture, expression or object it is about), and change the framing or angle between different pictures (close-up, two-shot, over the shoulder, hands, a low or high angle) so the sequence never repeats itself. In continuity, name an attractive, specific setting worth stopping for and each person\'s outfit in a few words.'
 const MIXED_MOTION=' Set "footage":1 on the shots that most need real movement, at most a third of them, and "footage":-1 on every other shot, which stays a still picture.'
 /** The speakers' own photos by speaker label, read from public storage: the 128 px thumb for previews. */
 async function castFaces(db:Database,org:string,cut:Cut,people:Parameters<typeof castMembers>[1],thumb:boolean){
@@ -352,7 +359,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const turn=spokenTurns(cut.shots,cut.direction??{}).find(t=>t.from<=frame&&t.to>=frame)
       if(!turn)return badBody()
       const d=cut.direction??{}, people=await voiceDirectory(db.data,org,member,solutionId)
-      const key=keyframeFor(turn.shot,d,keyframeModelFor(await readChoices(db.settings,org)),
+      const key=keyframeFor(turn.shot,d,keyframeModelsFor(await readChoices(db.settings,org)),
         lookOf(d,videoOptions,selectedTemplate(row,solutionId)?.body),castRefsOf(cut,people))
       const preview=key&&files?await files.read(keyframePreview(folder(org,id),key),4*1024*1024):undefined
       const image=preview?{bytes:preview,type:'jpeg' as const}:undefined
@@ -413,14 +420,20 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     const clipSeconds=profileFor(model)?.seconds??0
     const path=folder(org,id)
     // Every picture starts as a keyframe, made before the rough cut and kept by description, look and cast pictures.
-    const keyframeModel=keyframeModelFor(choices)
+    const models=keyframeModelsFor(choices)
     const look=lookOf(cut.direction,videoOptions,selectedTemplate(row,solutionId)?.body)
     const castRefs=castRefsOf(cut,people)
-    const keyframes=studioEnabled&&files?keyframesOf(cut.shots,cut.direction,keyframeModel,look,castRefs):[]
+    const keyframes=studioEnabled&&files?keyframesOf(cut.shots,cut.direction,models,look,castRefs):[]
     const unmade=files?(await Promise.all(keyframes.map(async k=>await files.read(keyframePath(path,k.key),1)?undefined:k))).filter((k):k is Keyframe=>!!k):[]
+    // The visual bible and the establishing shot come first, once per look and cast (video-keyframes).
+    const bible=bibleKey(look,castRefs)
+    const establishing=keyframes.length?establishingOf(models,look,castRefs,keyframeAspect(cut.direction)):undefined
+    const firsts=unmade.length&&files&&establishing?{establishing:!await files.read(keyframePath(path,establishing.key),1),bible:!await files.read(biblePath(path,bible),1)}:undefined
+    const keyframesUsd=unmade.reduce((n,k)=>n+keyframeQuote(k,models.people),0)+
+      (firsts?.establishing&&establishing?keyframeQuote(establishing,models.people):0)+(firsts?.bible?BIBLE_USD:0)
     // A clip names its keyframe only once that picture exists, so footage made without one is never mistaken for it.
     const made=new Set(keyframes.filter(k=>!unmade.includes(k)).map(k=>k.key))
-    const frameOf=(shot:Shot)=>{const key=keyframeFor(shot,cut.direction,keyframeModel,look,castRefs);return key&&made.has(key)?key:undefined}
+    const frameOf=(shot:Shot)=>{const key=keyframeFor(shot,cut.direction,models,look,castRefs);return key&&made.has(key)?key:undefined}
     const keys=renderAssets(model,renderCut,frameOf)
     const fresh=[...new Set(keys.filter(Boolean))]
     const slideFrames=!!cut.direction?.production&&!cut.direction.format
@@ -437,18 +450,21 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     // Keyframes, then the free rough cut, the voices, and the final video, which makes the clips that move.
     const nextStage=unmade.length?'keyframes':!pictureId?'picture':narration&&!voiceId?'voice':'final'
     const clipsUsd=(rate??0)*clipSeconds*fresh.length
-    const passLimit=Number(creditsFor(nextStage==='keyframes'?(keyframeUsd(keyframeModel)??0)*unmade.length:nextStage==='voice'?narration?.usd??0:
+    const passLimit=Number(creditsFor(nextStage==='keyframes'?keyframesUsd:nextStage==='voice'?narration?.usd??0:
       nextStage==='final'?clipsUsd:0).toFixed(6))
     const staged=!!cut.shots.length && (!voiced||!!narration)
     if(!action&&req.method==='GET'){
       const ready=job?.status===1?job:await getJob(row.lastVideo)
       const renderedVoice=ready?.narration?.model??(ready?.voiceId?ready.cut.direction?.voiceModel:undefined)??(ready?.cut.shots.some(s=>s.voice.trim())?(ready.cut.direction?.production?offlineVoice:'native'):undefined)
       const pass=staged&&files?{next:nextStage,limit:passLimit,pictureId,voiceId,
-        keyframes:{total:keyframes.length,missing:unmade.length,model:keyframeModel,estimate:Number(creditsFor((keyframeUsd(keyframeModel)??0)*unmade.length).toFixed(6))},
+        keyframes:{total:keyframes.length,missing:unmade.length,model:models.people,estimate:Number(creditsFor(keyframesUsd).toFixed(6))},
         clips:{count:fresh.length,credits:Number(creditsFor(clipsUsd).toFixed(6)),model,frames:profileFor(model)?.frames===1?1:-1},
         picture:pictureId?await files.readUrl(path+pictureId+'.mp4',1800):undefined,
+        // A rough cut the worker read aloud has its own sound; older ones are silent and the page reads them.
+        ...(pictureId&&(await getJob(pictureId))?.localVoice===1?{pictureVoiced:1}:{}),
         audio:voiceId?await files.readUrl(path+voiceId+'.m4a',1800):undefined}:undefined
-      return json({pass,speakers:people.map(({id,name,handle,kind})=>({id,name,handle,kind})),voiceLabels:cast.labels,castToken:cast.token,voiceModels,narration,studioEnabled:studioEnabled?1:-1,videoModels:{...videoModelView(choices),defaultModel:organizationModel},creditsPerUsd:creditsFor(1),recordingsEnabled:files?.recordings?1:-1,recordingId:row.recordingId,description:row.description,tags:row.tags,cuts,model,limit,targetSeconds:targetSeconds(cut.direction),duration:totalSeconds(cut),options:videoOptions,review:reviewCut(cut),issue,clipSeconds,studioShots:keys.filter(k=>!k).length,newClips:fresh.length,canRender:files?.render&&(!fresh.length||rate)&&!issue?1:-1,
+      // What the Cast card checks (Gary, 2026-12-30): a stated gender, and whether there is a picture to keep the face.
+      return json({pass,speakers:people.map(({id,name,handle,kind,gender,avatar,sheetId})=>({id,name,handle,kind,...(gender?{gender}:{}),picture:avatar||sheetId?1:-1})),voiceLabels:cast.labels,castToken:cast.token,voiceModels,narration,studioEnabled:studioEnabled?1:-1,videoModels:{...videoModelView(choices),defaultModel:organizationModel},creditsPerUsd:creditsFor(1),recordingsEnabled:files?.recordings?1:-1,recordingId:row.recordingId,description:row.description,tags:row.tags,cuts,model,limit,targetSeconds:targetSeconds(cut.direction),duration:totalSeconds(cut),options:videoOptions,review:reviewCut(cut),issue,clipSeconds,studioShots:keys.filter(k=>!k).length,newClips:fresh.length,canRender:files?.render&&(!fresh.length||rate)&&!issue?1:-1,
         ...(job?{job:{id:job.id,stage:job.stage,status:unavailable?-2:job.status,revision:job.cut.revision,started:job.createdAt,updated:job.updatedAt,
           ...(job.stage==='keyframes'?{made:job.made??0,keyframes:job.keyframes?.length??0}:{}),
           shots:job.studioDone===undefined?job.assets.filter(Boolean).length:job.cut.shots.length,sections:(job.cut.parts?.length??0)+(job.cut.shots.length?1:0),model:job.model,
@@ -499,7 +515,8 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       taskId:randomUUID(),status:0,cut:renderCut,stage,pictureId,voiceId,castToken:cast.token,timings:voiceId?job?.timings:undefined,
       narration:speech,bindings:(speech?cast.bindings:[]).map(b=>({...b,transcript:people.find(p=>p.id===b.id)?.transcript})),actionId,assets:keys,
       fresh:!stage||stage==='final'?fresh:[],rate:rate??0,model,clipSeconds,
-      ...(keyframes.length?{look,keyframeModel,castRefs:refs,anchor:keyframes[0]!.key,...(stage==='keyframes'?{keyframes:unmade}:{})}:{}),
+      ...(keyframes.length&&establishing?{look,keyframeModel:models.people,placeModel:models.place,bible,bibleModel:modelFor('standard',choices),
+        establishing,castRefs:refs,anchor:establishing.key,...(stage==='keyframes'?{keyframes:unmade}:{})}:{}),
       ...(portraits.length?{portraits}:{})}
     if(quote>0){
       const hold=await pay.hold(actionId,ACTION_OTHER,quote,quote,{entityName:'VideoRender',id:jobId})

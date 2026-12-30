@@ -967,15 +967,18 @@ test('review makes keyframes, a free rough cut, paid narration and the final vid
  const get=async()=>await (await alice(path)).json()
  const submit=async (v:any,extra={})=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
     stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,approved:true,...extra})
- // Every picture starts as a keyframe from the photo model: one paid pass, then the free rough cut.
+ // Every picture starts as a keyframe: one paid pass (the visual bible, the establishing shot, then the shots), then
+ // the free rough cut. A shot with nobody in it comes from the places model.
  const sketch=await get()
  assert.equal(sketch.pass.next,'keyframes')
- assert.deepEqual([sketch.pass.keyframes.total,sketch.pass.keyframes.missing,sketch.pass.keyframes.model],[1,1,'bytedance-seed/seedream-5-5'])
- assert.equal(sketch.pass.limit,35)
+ assert.deepEqual([sketch.pass.keyframes.total,sketch.pass.keyframes.missing,sketch.pass.keyframes.model],[1,1,'openai/gpt-image-2.6-flare'])
+ // The shot (35; nobody in it, so no references), the establishing shot (35) and the bible (20).
+ assert.equal(sketch.pass.limit,90)
  assert.equal(sketch.pass.keyframes.estimate,sketch.pass.limit)
  assert.equal((await submit(sketch,{approved:false})).status,409)
  assert.equal((await submit(sketch,{stage:'picture'})).status,409)
  let reads=0,made=0
+ const bibles:unknown[]=[]
  const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,async()=>{throw Error('no clips')},
    async(rows,load,signal,direction,progress,read,pass,slides)=>{
     assert.equal(pass?.stage,['keyframes','picture','voice','final'][i])
@@ -986,21 +989,23 @@ test('review makes keyframes, a free rough cut, paid narration and the final vid
     if(i===3){assert.equal(pass!.track!.toString(),'reviewed');assert.deepEqual(pass!.durations,[5])}
     return Buffer.from(i===2?'reviewed':'picture')
    },async()=>{reads++;return {bytes:Buffer.alloc(1024),rate:24000}},
-   async(model,frame,look,refs,anchored)=>{
+   async(model,prompt,aspect,refs)=>{
     made++
     assert.equal(model,'bytedance-seed/seedream-5-5')
-    assert.equal(frame.visual,shot.visual)
-    assert.equal(frame.aspect,2)
-    assert.equal(look.type,undefined)
-    assert.deepEqual([refs.length,anchored],[0,false])
+    assert.equal(aspect,2)
+    // The establishing shot comes first with no references; the shot follows it.
+    if(made===1){assert.match(prompt,/Establishing shot: A wide shot of the café\./);assert.equal(refs.length,0)}
+    else{assert.match(prompt,new RegExp('Shot: '+shot.visual));assert.match(prompt,/Setting: A café by the river\./);assert.equal(refs.length,0)}
     return {bytes:PNG,usd:.04}
-   })
+   },async(model,input)=>{bibles.push([model,input.cast]);return {bible:{setting:'A café by the river.',wardrobe:{},seating:'One table.',establishing:'A wide shot of the café.'},usd:.01}})
  assert.equal((await submit(sketch)).status,202)
  assert.ok(await play(0))
- assert.equal(made,1)
+ assert.equal(made,2)
+ assert.deepEqual(bibles,[['openai/gpt-6.1-terra',[]]])
  assert.ok([...files.keys()].some(k=>k.includes('/keyframes/')&&k.endsWith('.jpg')))
+ assert.ok([...files.keys()].some(k=>/\/keyframes\/bible-[0-9a-f]{64}\.json$/.test(k)))
  const invoice=[...f.rows.values()].find(row=>row.entityName==='CreditUsage'&&row.ownerId===queue[0])!
- assert.deepEqual((invoice.breakdown as any[]).map(({service,images,usd})=>[service,images,usd]),[[4,1,.04]])
+ assert.deepEqual((invoice.breakdown as any[]).map(({service,images,usd})=>[service,images,usd]),[[4,2,.08],[1,undefined,.01]])
  const first=await get()
  assert.equal(first.pass.next,'picture')
  assert.equal(first.pass.keyframes.missing,0)
@@ -1028,7 +1033,7 @@ test('review makes keyframes, a free rough cut, paid narration and the final vid
  assert.equal((await submit(final)).status,202)
  assert.ok(await play(3))
  assert.equal(reads,1)
- assert.equal(made,1)
+ assert.equal(made,2)
  assert.ok((await get()).preview)
  // A new revision with the same picture keeps its keyframe; a changed picture gets a new one.
  assert.equal((await alice(path,'PUT',{...start,revision:1,shots,direction:{production:1}})).status,200)
@@ -1053,14 +1058,15 @@ test('full motion makes no clips before the final video, and each clip starts fr
     if(pass?.stage==='final')for(const i of [0,1])assert.equal((await load(i)).toString(),'clip '+rows[i]!.id)
     return Buffer.from('video')
    },undefined,
-   async(model,frame,look,refs,anchored)=>{anchors.push(anchored);assert.equal(refs.length,anchored?1:0);return {bytes:PNG,usd:.035}})
+   async(model,prompt,aspect,refs)=>{anchors.push(/Establishing shot/.test(prompt));assert.equal(refs.length,0);return {bytes:PNG,usd:.035}},
+   async()=>({bible:{setting:'A café.',wardrobe:{},seating:'One table.',establishing:'A wide shot.'},usd:.01}))
  const sketch=await get()
  assert.equal(sketch.model,'tbc/mischief-2')
  assert.deepEqual([sketch.pass.next,sketch.pass.keyframes.missing,sketch.pass.keyframes.total],['keyframes',2,2])
  assert.equal((await submit(sketch)).status,202)
  assert.ok(await play(0))
- // The first keyframe is the anchor; the other follows it.
- assert.deepEqual(anchors,[false,true])
+ // The establishing shot comes first; both shots follow it.
+ assert.deepEqual(anchors,[true,false,false])
  const rough=await get()
  assert.equal(rough.pass.next,'picture')
  assert.equal(rough.pass.limit,0)

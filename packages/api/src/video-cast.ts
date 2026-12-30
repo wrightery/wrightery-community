@@ -5,8 +5,8 @@ import {owns,uuidPattern} from './credentials.js'
 import type {Cut,Shot} from './videos.js'
 import {heygen,VoiceError} from './video-voice.js'
 
-export type Speaker={id:string;name:string;handle?:string;kind:string;fileId:string;digest?:string;transcript?:string;avatar?:string;sheetId?:string}
-type Profile={id:string;entityName:string;entityType?:string;name?:string;firstName?:string;lastName?:string;handle?:string;avatar?:string;sheetId?:string;organizationId:string;partitionKey:string
+export type Speaker={id:string;name:string;handle?:string;kind:string;fileId:string;digest?:string;transcript?:string;avatar?:string;sheetId?:string;gender?:string}
+type Profile={id:string;entityName:string;entityType?:string;name?:string;firstName?:string;lastName?:string;handle?:string;avatar?:string;sheetId?:string;gender?:string;organizationId:string;partitionKey:string
   solutionId?:string;ownedBy?:string;createdBy?:string;pending?:boolean;garbageBinAt?:string}
 type Recording=Profile & {memberId:string;fileId:string;digest?:string;transcript?:string}
 export type Binding={key:string;id:string;fileId:string;transcript?:string}
@@ -28,7 +28,7 @@ export async function voiceDirectory(data:Container,org:string,owner:string,solu
     (c.id = @me AND (c.entityName = 'User' OR (c.entityName = 'Member' AND c.entityType = 'User'))) OR
     ((c.ownedBy = @me OR (NOT IS_DEFINED(c.ownedBy) AND c.createdBy = @me)) AND
     (c.entityName = 'Agent' OR c.entityName = 'Human' OR (c.entityName = 'Member' AND (c.entityType = 'Agent' OR c.entityType = 'Human'))))
-  )`,'c.name,c.firstName,c.lastName,c.handle,c.avatar,c.sheetId,c.pending')
+  )`,'c.name,c.firstName,c.lastName,c.handle,c.avatar,c.sheetId,c.gender,c.pending')
   const profiles=new Map(members.map(p=>[p.id,p]))
   // Optional local index for previously transcribed recordings. Keyed by immutable file ID, never a display name.
   const index:Record<string,{digest?:string;transcript?:string}>=process.env.VIDEO_SAMPLE_INDEX?
@@ -45,7 +45,7 @@ export async function voiceDirectory(data:Container,org:string,owner:string,solu
     const extra=index[sample.fileId]
     const name=m.name?.trim()||[m.firstName,m.lastName].filter(Boolean).join(' ').trim()||m.handle||(kind==='User'?'My voice':'')
     if(!name)continue
-    result.push({id:m.id,name,handle:m.handle,kind,fileId:sample.fileId,...(typeof m.avatar==='string'&&m.avatar?{avatar:m.avatar}:{}),...(kind==='Agent'&&typeof m.sheetId==='string'&&m.sheetId?{sheetId:m.sheetId}:{}),
+    result.push({id:m.id,name,handle:m.handle,kind,fileId:sample.fileId,...(typeof m.avatar==='string'&&m.avatar?{avatar:m.avatar}:{}),...(kind==='Agent'&&typeof m.sheetId==='string'&&m.sheetId?{sheetId:m.sheetId}:{}),...(typeof m.gender==='string'&&m.gender?{gender:m.gender}:{}),
       digest:sample.digest??extra?.digest,transcript:sample.transcript??extra?.transcript})
   }
   return result.sort((a,b)=>a.id.localeCompare(b.id))
