@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
 import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
 
+// The v2 marker also makes a legacy executor's strict v1 input parser fail closed.
+export function videoTaskContract(jobId:string, development:boolean) {
+  return development ? {typeVersion:2,input:{jobId,renderContract:2}} : {typeVersion:1,input:{jobId}}
+}
+
 export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
   const { STORAGE_URI: uri, STORAGE_KEY: key, STORAGE_PRIVATE_CONTAINER: container, WRIGHTERY_PROFILE: profile } = env
   if (!uri && !key && !container) return
@@ -42,9 +47,9 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         createdAt:new Date().toISOString(),type:'http.agent.visual',typeVersion:1,input:{jobId}}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
-    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
+    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {guardDevRenders:profile==='development',render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
       const task = {schemaVersion:1,id,entityName:'TaskRequest',organizationId,createdBy,
-        createdAt:new Date().toISOString(),type:'http.video.render',typeVersion:1,input:{jobId}}
+        createdAt:new Date().toISOString(),type:'http.video.render',...videoTaskContract(jobId,profile==='development')}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
     ...(socialQueue ? { social: (async (id: string, organizationId: string, createdBy: string) => {
@@ -59,6 +64,17 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         createdBy:userId, type:'rag.video.dna', typeVersion:1, input:{ sourceId,userId,documentId,indexTaskId } }
       await queue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal:AbortSignal.timeout(8000) })
     } : undefined,
+    // A reference video's pictures for the Video that asked (Gary, 2026-12-30). Same worker and switch as its DNA.
+    frames: queue && env.VIDEO_DNA_ENABLED === '1' ? async (id:string, organizationId:string, userId:string, sourceId:string, ownerId:string) => {
+      const task = { schemaVersion:1, id, entityName:'TaskRequest', organizationId, createdAt:new Date().toISOString(),
+        createdBy:userId, type:'rag.video.frames', typeVersion:1, input:{ sourceId,userId,ownerEntityName:'Video',ownerId } }
+      await queue.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'), { abortSignal:AbortSignal.timeout(8000) })
+    } : undefined,
+    /** Deletes every file under a folder: a record's own files when the record goes. */
+    async removePrefix(prefix: string) {
+      if (!prefix.endsWith('/') || prefix.split('/').length < 4) throw Error('Refusing to delete a broad folder')
+      for await (const blob of blobs.listBlobsFlat({ prefix })) await blobs.getBlobClient(blob.name).deleteIfExists()
+    },
     async putVideo(path:string, file:string, signal:AbortSignal) {
       await blobs.getBlockBlobClient(path).uploadFile(file,{abortSignal:signal,conditions:{ifNoneMatch:'*'},
         blobHTTPHeaders:{blobContentType:'video/mp4'}})

@@ -86,9 +86,56 @@ async function statuses(db: Database, org: string, rows: Source[]) {
   }
 }
 
+type VideoOwner = { id: string; entityName?: string; entityType?: string; draftVersion?: number; organizationId?: string; partitionKey?: string;
+  ownedBy?: string; createdBy?: string; solutionId?: string; garbageBinAt?: string; _etag: string
+  referenceFrames?: { taskId: string; sourceId: string; requestedAt: string } }
+
+/**
+ * Reference pictures (Gary, 2026-12-30): `frames: { ownerEntityName: 'Video', ownerId }` asks for one picture per shot
+ * besides the text analysis. They always belong to a record, so no file is left behind: the owner must be the
+ * member's own Video, its folder holds them, and deleting the video deletes them. Without `frames`, a link is analysed
+ * to text only, as before.
+ */
+async function videoOwner(db: Database, actor: Scope, frames: unknown): Promise<VideoOwner | Response> {
+  const wrong = () => json({error:'frames-owner-required',message:'Pictures need the video they belong to.'},400)
+  if (!objectWith(frames,['ownerEntityName','ownerId']) || frames.ownerEntityName !== 'Video' ||
+      typeof frames.ownerId !== 'string' || !uuidPattern.test(frames.ownerId)) return wrong()
+  const {resource:row} = await db.data.item(frames.ownerId,actor.organizationId).read<VideoOwner>()
+  if (!row || row.entityName !== 'Context' || row.entityType !== 'Video' || row.draftVersion !== 1 ||
+      row.organizationId !== actor.organizationId || row.partitionKey !== actor.organizationId || row.ownedBy !== actor.createdBy ||
+      row.createdBy !== actor.createdBy || row.solutionId !== actor.solutionId || 'garbageBinAt' in row)
+    return json({error:'frames-owner-not-found',message:'Save the video before analysing a link for it.'},404)
+  return row
+}
+
+/** Marks the run the owner wants (only its pictures are kept) and queues it. */
+async function requestFrames(db: Database, owner: VideoOwner, sourceId: string) {
+  const send = db.sourceFiles?.frames
+  if (!send) return {status:'unavailable'}
+  const taskId = randomUUID()
+  const item = db.data.item(owner.id,owner.organizationId!)
+  let row = owner
+  for (let attempt = 0; ; attempt++) {
+    try {
+      row = (await item.replace({...row,referenceFrames:{taskId,sourceId,requestedAt:new Date().toISOString()}},condition(row))).resource as unknown as VideoOwner
+      break
+    } catch (error) {
+      if ((error as {code?:number}).code !== 412 || attempt) throw error
+      row = (await item.read<VideoOwner>()).resource ?? row
+    }
+  }
+  try {
+    await send(taskId,owner.organizationId!,owner.createdBy!,sourceId,owner.id)
+    return {status:'pending'}
+  } catch {
+    return {status:'failed',message:'Pictures could not be queued. Analyze the link again.'}
+  }
+}
+
 async function create(db: Database, actor: Scope, input: unknown): Promise<Source | Response> {
-  if (!objectWith(input,['kind','name','mimeType','sizeBytes','title','description','markdown','authorized','url','hostedFallback','reuse']) ||
+  if (!objectWith(input,['kind','name','mimeType','sizeBytes','title','description','markdown','authorized','url','hostedFallback','reuse','frames']) ||
       input.authorized !== true) return badBody()
+  if ('frames' in input && input.kind !== 'video') return badBody()
   if ('reuse' in input && (input.kind !== 'video' || input.reuse !== 1)) return badBody()
   if ('hostedFallback' in input && (input.kind !== 'video' || input.hostedFallback !== 1 && input.hostedFallback !== -1)) return badBody()
   const { kind, name, sizeBytes, description, markdown = '', url } = input
@@ -101,6 +148,8 @@ async function create(db: Database, actor: Scope, input: unknown): Promise<Sourc
         input.title !== undefined && !validTitle(input.title)) return json({error:'invalid-video-url',
           message:'Enter a YouTube video, Instagram Reel or TikTok video link.'},400)
     if ('hostedFallback' in input && link.entityType === 'YouTube') return badBody()
+    const owner = 'frames' in input ? await videoOwner(db,actor,input.frames) : undefined
+    if (owner instanceof Response) return owner
     if (input.reuse === 1) {
       const {where,args} = scope(actor)
       const {resources} = await db.data.items.query<Source>({
@@ -108,13 +157,14 @@ async function create(db: Database, actor: Scope, input: unknown): Promise<Sourc
           ' AND c.createdBy = @owner AND c.url = @url AND c.videoVersion = 1 AND c.videoReady = 1 AND c.status != -1',
         parameters:[...args,{name:'@owner',value:actor.createdBy},{name:'@url',value:link.url}],
       },{partitionKey:actor.organizationId}).fetchAll()
-      if(resources[0])return json({source:{...describe(resources[0]),status:state.ready}})
+      if(resources[0])return json({source:{...describe(resources[0]),status:state.ready},
+        ...(owner ? {frames:await requestFrames(db,owner,resources[0].id)} : {})})
     }
     const source: Omit<Source,'_etag'> = { ...common,...link,
       ...(input.hostedFallback === 1 || input.hostedFallback === -1 ? {hostedFallback:input.hostedFallback} : {}),
       title:typeof input.title === 'string' ? input.title.trim() : link.url,
       videoVersion:1, documentId:randomUUID(), status:state.pending }
-    return queueVideo(db,source)
+    return queueVideo(db,source,undefined,owner && (id => requestFrames(db,owner,id)))
   }
   let data
   if (kind === 'file') {
@@ -138,7 +188,8 @@ async function create(db: Database, actor: Scope, input: unknown): Promise<Sourc
   return (await db.data.items.create(row)).resource as unknown as Source
 }
 
-async function queueVideo(db: Database, source: Omit<Source,'_etag'>, previous?: Source) {
+async function queueVideo(db: Database, source: Omit<Source,'_etag'>, previous?: Source,
+  frames?: (sourceId: string) => Promise<Record<string,unknown>>) {
   const send = db.sourceFiles?.video
   if (!send) return json({error:'video-unavailable',message:'Video analysis is not configured on this installation.'},503)
   const jobId = randomUUID()
@@ -147,7 +198,7 @@ async function queueVideo(db: Database, source: Omit<Source,'_etag'>, previous?:
   const queued = (previous ? await item.replace(doc,condition(previous)) : await db.data.items.create(doc)).resource as unknown as Source
   try {
     await send(jobId,doc.organizationId,doc.createdBy,doc.id,doc.documentId!,randomUUID())
-    return json({source:describe(queued),jobId},202)
+    return json({source:describe(queued),jobId,...(frames ? {frames:await frames(doc.id)} : {})},202)
   } catch {
     // A timeout can race a delivered job. Never overwrite a worker update.
     try { await item.replace({...queued,status:state.failed,videoError:'Could not queue video analysis.'},condition(queued)) }

@@ -213,7 +213,7 @@ test('provider receives a single shot, format, camera, language and continuity w
  for(const word of ['Stylized 3D','Close-up','Slow push in','Blue cabin in fog','Mandarin'])assert.ok(sent.prompt.includes(word))
 })
 
-test('retired defaults fall back to Muse and unsupported formats cannot queue or debit',async()=>{
+test('retired defaults fall back to the catalog default, Mischief 2, and unsupported formats cannot queue or debit',async()=>{
  const {alice,path,f,org,queue,render,run}=setup()
  const select=(video:string)=>f.rows.set('model-settings',{id:'model-settings',partitionKey:org,entityName:'Setting',entityType:'ModelSettings',models:{video}})
  await alice(path,'PUT',{...start,direction:{format:2},shots:[{...shot,voice:'Good morning.'}]})
@@ -222,10 +222,11 @@ test('retired defaults fall back to Muse and unsupported formats cannot queue or
  assert.equal((await render()).status,422)
  assert.equal(queue.length,0)
  assert.equal(balanceOf(f),100000)
+ await alice(path,'PUT',{...start,revision:1,direction:{format:1},shots:[{...shot,voice:'Good morning.'}]})
  select('bytedance/seedance-2.0')
  const quote=await (await alice(path)).json()
- assert.equal(quote.model,'meta/muse-video-2')
- assert.equal(quote.limit,400)
+ assert.equal(quote.model,'tbc/mischief-2')
+ assert.equal(quote.limit,100)
  assert.equal(quote.clipSeconds,5)
  assert.equal((await render()).status,202)
  assert.equal(await run(0),true)
@@ -526,7 +527,7 @@ test('short planning asks for length, preserves existing shots and fills the exa
  assert.equal((await ask({...voiceDraft,participants:randomUUID()})).status,409)
  generated=[{...shot,voice:'Welcome.'}]
  const story=await reply(voiceDraft)
- assert.match(prompt,/selected this voice cast.*Alex King/)
+ assert.match(prompt,/selected this cast in order.*Alex King/)
  assert.ok(!prompt.includes(narrator)&&!prompt.includes(fileId))
  const plan=await (await alice(path+'/'+story.match(/Edit #([0-9a-f-]{36})/)![1])).json()
  assert.equal(plan.shots[0].speaker,'Alex King')
@@ -633,14 +634,14 @@ test('the selected video model is scoped to a saved revision and drives the pric
  for(const videoModel of ['unknown','kwaivgi/kling-v4.0','heygen/heygen-avatar-6-turbo','google/gemini-omni-1.2-flash','openai/gpt-6.3-astra']){
    assert.equal((await alice(path,'PUT',{...start,direction:{videoModel}})).status,400)
  }
- const videoModel='tbc/mischief-2'
+ const videoModel='alibaba/happywan'
  assert.equal((await alice(path,'PUT',{...start,direction:{videoModel}})).status,200)
  const view=await (await alice(path)).json()
  assert.equal(view.model,videoModel)
- assert.equal(view.videoModels.defaultModel,'meta/muse-video-2')
- assert.equal(view.limit,view.creditsPerUsd*0.02*5)
+ assert.equal(view.videoModels.defaultModel,'tbc/mischief-2')
+ assert.equal(view.limit,view.creditsPerUsd*0.1*5)
  assert.deepEqual(view.videoModels.options.map((o:any)=>o.model),[
-   'meta/muse-video-2','tbc/mischief-2','alibaba/happywan','bytedance/seedance-2.6-flash','bytedance/seedance-2.6','kwaivgi/kling-v4.0'
+   'tbc/mischief-2','meta/muse-video-2','alibaba/happywan','bytedance/seedance-2.6-flash','bytedance/seedance-2.6','kwaivgi/kling-v4.0'
  ])
  assert.ok(view.videoModels.options.at(-1).unavailable)
  assert.equal((await alice(path+'/render','POST',{revision:1,model:view.videoModels.defaultModel,limit:view.limit})).status,409)
@@ -735,11 +736,11 @@ test('Studio and Hybrid select the same chargeable shots at quote and execution'
  const v=await get()
  assert.equal(v.newClips,1)
  assert.equal(v.studioShots,5)
- assert.equal(v.limit,400)
+ assert.equal(v.limit,100)
  assert.equal((await render()).status,202)
  assert.ok(await execute(1))
  assert.deepEqual(generated,['s3'])
- assert.equal(balanceOf(f),99600)
+ assert.equal(balanceOf(f),99900)
  assert.equal((await get()).newClips,0)
  assert.equal((await save(3,0,custom)).status,200)
  // A silent clip can be reused when narration is composed separately.
@@ -868,7 +869,7 @@ test('a mixed render charges one completed turn and one clip if a later turn fai
  const shots=[{...shot,voice:'Hello.',footage:1},{...shot,id:'two',voice:'Hi.',footage:-1}]
  assert.ok((await alice(path,'PUT',{...start,shots,direction:{production:2}})).ok)
  const view=await (await alice(path)).json()
- assert.equal(view.limit,400.135)
+ assert.equal(view.limit,100.135)
  assert.equal((await render()).status,202)
  const success=await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[0],t.signal,
   async()=>Buffer.from('clip'),async (rows,load,signal,direction,progress,read)=>{
@@ -880,8 +881,8 @@ test('a mixed render charges one completed turn and one clip if a later turn fai
   })
  assert.equal(success,false)
  const invoice=[...f.rows.values()].find(row=>row.entityName==='CreditUsage'&&row.ownerId===queue[0])!
- assert.deepEqual((invoice.breakdown as any[]).map(({service,calls,usd})=>[service,calls,usd]),[[9,1,.4],[10,1,.00009]])
- assert.equal(balanceOf(f),100000-400.09)
+ assert.deepEqual((invoice.breakdown as any[]).map(({service,calls,usd})=>[service,calls,usd]),[[9,1,.1],[10,1,.00009]])
+ assert.equal(balanceOf(f),100000-100.09)
  assert.match((await (await alice(path)).json()).job.error,/speech provider/)
 })
 
@@ -946,33 +947,71 @@ test('select the voice cast before writing, then bind an Agent, Human and my own
  assert.equal((await render()).status,422)
 })
 
-test('review separates silent picture, paid narration and free assembly, never exposes drafts as finished videos',async t=>{
+// A real 1 × 1 PNG: the worker makes each keyframe's preview with ffmpeg.
+const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64')
+const studio=(t:{after:(f:()=>void)=>void})=>{
  const previous=process.env.VIDEO_STUDIO_ENABLED
  process.env.VIDEO_STUDIO_ENABLED='1'
  t.after(()=>{if(previous===undefined)delete process.env.VIDEO_STUDIO_ENABLED;else process.env.VIDEO_STUDIO_ENABLED=previous})
+}
+
+test('review makes keyframes, a free rough cut, paid narration and the final video, never exposing drafts as finished videos',async t=>{
+ studio(t)
  const {f,path,alice,bob,org,member,queue,files}=setup()
  const shots=[{...shot,voice:'Hello.',speaker:'Sam'}]
  assert.equal((await alice(path,'PUT',{...start,shots,direction:{production:1}})).status,200)
  assert.equal((await bob(path+'/render','POST',{frame:0})).status,404)
- assert.match((await (await alice(path+'/render','POST',{frame:0})).json()).svg,/<svg/)
+ const preview=await (await alice(path+'/render','POST',{frame:0})).json()
+ assert.equal(preview.drawn,false)
+ assert.match(preview.svg,/Keyframe not made yet/)
  const get=async()=>await (await alice(path)).json()
  const submit=async (v:any,extra={})=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
     stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,approved:true,...extra})
+ // Every picture starts as a keyframe from the photo model: one paid pass, then the free rough cut.
+ const sketch=await get()
+ assert.equal(sketch.pass.next,'keyframes')
+ assert.deepEqual([sketch.pass.keyframes.total,sketch.pass.keyframes.missing,sketch.pass.keyframes.model],[1,1,'bytedance-seed/seedream-5-5'])
+ assert.equal(sketch.pass.limit,35)
+ assert.equal(sketch.pass.keyframes.estimate,sketch.pass.limit)
+ assert.equal((await submit(sketch,{approved:false})).status,409)
+ assert.equal((await submit(sketch,{stage:'picture'})).status,409)
+ let reads=0,made=0
+ const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,async()=>{throw Error('no clips')},
+   async(rows,load,signal,direction,progress,read,pass,slides)=>{
+    assert.equal(pass?.stage,['keyframes','picture','voice','final'][i])
+    assert.notEqual(i,0)
+    if(i!==2){assert.ok(slides!.keyframe(rows[0])!.bytes.equals(PNG));assert.equal(slides!.animatic,i===1)}
+    if(i===2){await read!(rows[0]);pass!.durations=[5]}
+    else assert.equal(read,undefined)
+    if(i===3){assert.equal(pass!.track!.toString(),'reviewed');assert.deepEqual(pass!.durations,[5])}
+    return Buffer.from(i===2?'reviewed':'picture')
+   },async()=>{reads++;return {bytes:Buffer.alloc(1024),rate:24000}},
+   async(model,frame,look,refs,anchored)=>{
+    made++
+    assert.equal(model,'bytedance-seed/seedream-5-5')
+    assert.equal(frame.visual,shot.visual)
+    assert.equal(frame.aspect,2)
+    assert.equal(look.type,undefined)
+    assert.deepEqual([refs.length,anchored],[0,false])
+    return {bytes:PNG,usd:.04}
+   })
+ assert.equal((await submit(sketch)).status,202)
+ assert.ok(await play(0))
+ assert.equal(made,1)
+ assert.ok([...files.keys()].some(k=>k.includes('/keyframes/')&&k.endsWith('.jpg')))
+ const invoice=[...f.rows.values()].find(row=>row.entityName==='CreditUsage'&&row.ownerId===queue[0])!
+ assert.deepEqual((invoice.breakdown as any[]).map(({service,images,usd})=>[service,images,usd]),[[4,1,.04]])
  const first=await get()
+ assert.equal(first.pass.next,'picture')
+ assert.equal(first.pass.keyframes.missing,0)
  assert.equal(first.pass.limit,0)
+ const ready=await (await alice(path+'/render','POST',{frame:0})).json()
+ assert.equal(ready.drawn,true)
+ assert.match(ready.svg,/<image href="data:image\/jpeg;base64,/)
  assert.equal((await submit(first,{stage:'final'})).status,409)
  assert.equal((await submit(first,{approved:false})).status,409)
- let reads=0
- const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,async()=>{throw Error('no clips')},
-   async(rows,load,signal,direction,progress,read,pass)=>{
-    assert.equal(pass?.stage,['picture','voice','final'][i])
-    if(i===1){await read!(rows[0]);pass!.durations=[5]}
-    else assert.equal(read,undefined)
-    if(i===2){assert.equal(pass!.track!.toString(),'reviewed');assert.deepEqual(pass!.durations,[5])}
-    return Buffer.from(i===1?'reviewed':'picture')
-   },async()=>{reads++;return {bytes:Buffer.alloc(1024),rate:24000}})
  assert.equal((await submit(first)).status,202)
- assert.ok(await play(0))
+ assert.ok(await play(1))
  assert.equal(reads,0)
  const voice=await get()
  assert.equal(voice.pass.next,'voice')
@@ -980,16 +1019,126 @@ test('review separates silent picture, paid narration and free assembly, never e
  assert.ok(voice.pass.limit>0)
  assert.equal((await submit(first)).status,409)
  assert.equal((await submit(voice)).status,202)
- assert.ok(await play(1))
+ assert.ok(await play(2))
  const final=await get()
  assert.equal(final.pass.next,'final')
  assert.equal(final.pass.limit,0)
  assert.ok(final.pass.audio && !final.preview)
  assert.equal((await submit(final,{voiceId:randomUUID()})).status,409)
  assert.equal((await submit(final)).status,202)
- assert.ok(await play(2))
+ assert.ok(await play(3))
  assert.equal(reads,1)
+ assert.equal(made,1)
  assert.ok((await get()).preview)
+ // A new revision with the same picture keeps its keyframe; a changed picture gets a new one.
  assert.equal((await alice(path,'PUT',{...start,revision:1,shots,direction:{production:1}})).status,200)
  assert.equal((await get()).pass.next,'picture')
+ assert.equal((await alice(path,'PUT',{...start,revision:2,shots:[{...shots[0],visual:'A paper receipt'}],direction:{production:1}})).status,200)
+ assert.equal((await get()).pass.next,'keyframes')
+})
+
+test('full motion makes no clips before the final video, and each clip starts from its keyframe',async t=>{
+ studio(t)
+ const {f,path,alice,org,member,queue,files}=setup()
+ const shots=[{...shot,id:'s1',visual:'A green gift card on a café table'},{...shot,id:'s2',visual:'A ledger page with one new line'}]
+ assert.equal((await alice(path,'PUT',{...start,shots})).status,200)
+ const get=async()=>await (await alice(path)).json()
+ const submit=async (v:any)=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration?.model,castToken:v.castToken,
+    stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,approved:true})
+ const anchors:boolean[]=[], starts:(Buffer|undefined)[]=[], cuts:boolean[]=[]
+ const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,
+   async(model,shot,signal,direction,frame)=>{starts.push(frame);return Buffer.from('clip '+shot.id)},
+   async(rows,load,signal,direction,progress,read,pass,slides)=>{
+    cuts.push(!!slides?.animatic)
+    if(pass?.stage==='final')for(const i of [0,1])assert.equal((await load(i)).toString(),'clip '+rows[i]!.id)
+    return Buffer.from('video')
+   },undefined,
+   async(model,frame,look,refs,anchored)=>{anchors.push(anchored);assert.equal(refs.length,anchored?1:0);return {bytes:PNG,usd:.035}})
+ const sketch=await get()
+ assert.equal(sketch.model,'tbc/mischief-2')
+ assert.deepEqual([sketch.pass.next,sketch.pass.keyframes.missing,sketch.pass.keyframes.total],['keyframes',2,2])
+ assert.equal((await submit(sketch)).status,202)
+ assert.ok(await play(0))
+ // The first keyframe is the anchor; the other follows it.
+ assert.deepEqual(anchors,[false,true])
+ const rough=await get()
+ assert.equal(rough.pass.next,'picture')
+ assert.equal(rough.pass.limit,0)
+ assert.deepEqual([rough.pass.clips.count,rough.pass.clips.credits,rough.pass.clips.frames],[2,200,1])
+ assert.equal((await submit(rough)).status,202)
+ assert.ok(await play(1))
+ assert.deepEqual([starts.length,cuts],[0,[true]])
+ const final=await get()
+ assert.equal(final.pass.next,'final')
+ assert.equal(final.pass.limit,200)
+ assert.equal((await submit(final)).status,202)
+ assert.ok(await play(2))
+ assert.equal(starts.length,2)
+ assert.ok(starts.every(frame=>frame?.equals(PNG)))
+ assert.deepEqual(cuts,[true,false])
+ assert.equal([...files.keys()].filter(k=>/\/[0-9a-f]{64}\.mp4$/.test(k)).length,2)
+ assert.equal((await get()).newClips,0)
+})
+
+test('an edit reply lists only the shots it changes and says how many stayed the same',async t=>{
+  const {f,org,path,alice}=setup()
+  const agentId=randomUUID(),teamId=randomUUID()
+  for(const [name,value] of Object.entries({VIDEO_TEAM_ID:teamId,VIDEO_TEAM_SITE:'example.org'})){
+    const previous=process.env[name];process.env[name]=value
+    t.after(()=>{if(previous)process.env[name]=previous;else delete process.env[name]})
+  }
+  const scope={organizationId:org,partitionKey:org,ownedBy:f.ownerId}
+  f.rows.set(teamId,{...scope,id:teamId,entityName:'Team',members:[{entityName:'Agent',id:agentId}],webSites:['example.org'],visibility:1,publishAudience:1})
+  f.rows.set('setting-web-sites',{...scope,id:'setting-web-sites',entityName:'Setting',entityType:'WebSites',value:{domains:['example.org']}})
+  f.rows.set(agentId,{...scope,id:agentId,entityName:'Member',entityType:'Agent',agentVersion:1,status:1,name:'Director',instruction:'Test direction',defaultModel:'@default:standard'})
+  const rows=[{...shot,id:'s1',seconds:3,voice:'Sales went up.'},{...shot,id:'s2',seconds:3,voice:'But profit fell.'},{...shot,id:'s3',seconds:3,voice:'Why?'}]
+  assert.equal((await alice(path,'PUT',{...start,shots:rows,direction:{shortForm:1,production:1}})).status,200)
+  f.db.gateway={url:'https://router.example/v1',key:'router'}
+  let summary='Moved the chart lower on slide 2.'
+  f.db.fetch=async(_,init)=>{
+    assert.match(String(init?.body),/becomes one keyframe picture and, when the shot moves, the first frame of its clip/)
+    return Response.json({choices:[{message:{content:JSON.stringify({summary,shots:[rows[0],{...rows[1],visual:'A falling bar chart'},rows[2]]})}}],usage:{cost:0.001}})
+  }
+  const ask=async()=>await (await alice(path+'/chat','POST',{messages:[{role:'user',content:'Change slide 2'}],agentId})).text()
+  const text=await ask()
+  assert.match(text,/0:03–0:06\*\* But profit fell\. · A falling bar chart/)
+  assert.doesNotMatch(text,/Sales went up|Why\?/)
+  assert.match(text,/2 other shots unchanged\./)
+  summary='把第 2 页的图表往下移。'
+  assert.match(await ask(),/其余 2 个镜头不变。/)
+})
+
+test('dev renders require a live compatible worker before reserving keyframe credits. A version refusal can be released',async t=>{
+ studio(t)
+ const {videoTaskContract}=await import('../packages/api/dist/source-storage.js')
+ assert.deepEqual(videoTaskContract('job',true),{typeVersion:2,input:{jobId:'job',renderContract:2}})
+ assert.deepEqual(videoTaskContract('job',false),{typeVersion:1,input:{jobId:'job'}})
+ const {alice,path,f,queue,member,org}=setup()
+ Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
+ assert.equal((await alice(path,'PUT',start)).status,200)
+ const v=await (await alice(path)).json()
+ assert.equal(v.pass.next,'keyframes')
+ const submit=()=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration?.model,castToken:v.castToken,
+    stage:'keyframes',limit:v.pass.limit,approved:true})
+ const key='wrightery-worker-development'
+ // The fixture normally serves only the test tenant. Model the separate worker metadata partition.
+ const item=f.db.data.item.bind(f.db.data)
+ Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
+ const lease={id:key,partitionKey:key,organizationId:key,entityName:'WorkerDevLease',session:'owner',
+    expiresAt:new Date(Date.now()+90000).toISOString(),handlers:{'http.video.render':2}}
+ for(const state of [undefined,{...lease,session:null},{...lease,expiresAt:new Date().toISOString()},
+    {...lease,handlers:{'http.video.render':1}}]){
+   if(state)f.rows.set(key,state)
+   assert.equal((await submit()).status,503)
+   assert.equal(queue.length,0)
+   assert.equal(balanceOf(f),100000)
+ }
+ f.rows.set(key,lease)
+ assert.equal((await submit()).status,202)
+ assert.ok(Number(balanceOf(f))<100000)
+ const taskId=String(f.rows.get(queue[0])!.taskId)
+ f.rows.set(taskId,{id:taskId,entityName:'WorkerTask',organizationId:org,submittedBy:member,type:'http.video.render',
+   input:{jobId:queue[0],renderContract:2},status:'failed',lastError:{code:'type-version-unsupported'},executionAttemptCount:0})
+ assert.equal((await alice(path+'/render','POST',{failedJobId:queue[0]})).status,200)
+ assert.equal(balanceOf(f),100000)
 })

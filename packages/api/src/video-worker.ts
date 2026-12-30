@@ -12,14 +12,16 @@ import {credits,FAILED,HELD,SETTLED,SUCCEEDED} from './credits.js'
 import {condition} from './responses.js'
 import {loadCast,speakerKey} from './video-cast.js'
 import {speakLine,units,VoiceError,speechCost,offlineVoice,planVoice,type Reader,type Sample} from './video-voice.js'
-import {renderStudio,type ReviewPass} from './video-studio.js'
+import {renderStudio,type ReviewPass,type Slides} from './video-studio.js'
+import {keyframeFor,keyframePath,keyframePreview,makeKeyframe,type Keyframe,type Look,type Made} from './video-keyframes.js'
 import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
 import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
-import {renderAssets,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
+import {clipKey,renderAssets,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
 
 const exec=promisify(execFile)
 const origin='https://openrouter.ai/api/v1/videos'
-export async function makeClip(key:string,model:string,shot:Shot,signal:AbortSignal,send=fetch,direction?:Direction){
+/** One clip from the video model; with `frame` (a keyframe PNG) the clip starts from that exact picture. */
+export async function makeClip(key:string,model:string,shot:Shot,signal:AbortSignal,send=fetch,direction?:Direction,frame?:Buffer){
   const request=async(url:string,body?:object)=>{
     if(!url.startsWith(origin+'/') && url!==origin)throw Error('Unexpected provider link')
     const res=await send(url,{redirect:'error',signal,method:body?'POST':'GET',
@@ -27,8 +29,10 @@ export async function makeClip(key:string,model:string,shot:Shot,signal:AbortSig
     if(!res.ok)throw Error('Video provider refused the request')
     return res
   }
-  const spec=clipRequest(model,shot,direction)
-  if(!spec.duration)throw Error('Unsupported video model')
+  const base=clipRequest(model,shot,direction)
+  if(!base.duration)throw Error('Unsupported video model')
+  const spec=frame?{...base,prompt:base.prompt+'\nStart from the given first frame. Keep its people, clothes, setting and light.',
+    frame_images:[{type:'image_url',image_url:{url:'data:image/png;base64,'+frame.toString('base64')},frame_type:'first_frame'}]}:base
   const task=await (await request(origin,spec)).json()
   if(!task.id||typeof task.polling_url!=='string')throw Error('No video job')
   for(let n=0;n<180;n++){
@@ -77,14 +81,14 @@ export function subtitles(text:string,seconds:number){
 }
 
 // All file names and filter parameters are generated here. User text is data in an SRT, never a command.
-export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass){
+export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides){
   const [width,height]=dimensions(direction)
   const dir=await mkdtemp(join(tmpdir(),'video-cut-'))
   const options={cwd:dir,signal,timeout:120000,maxBuffer:500000}
   const run=(args:string[])=>exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe',...args],options)
   try{
-    const separate=direction?.production||direction?.voiceModel
-    const durations=separate?await renderStudio(dir,shots,load,signal,direction!,run,progress,read,pass):shots.map(s=>s.seconds)
+    const separate=direction?.production||direction?.voiceModel||pass?.stage==='picture'
+    const durations=separate?await renderStudio(dir,shots,load,signal,direction!,run,progress,read,pass,slides):shots.map(s=>s.seconds)
     if(!separate)for(const [i,s] of shots.entries()){
       const input=i+'.mp4'
       await writeFile(join(dir,input),await load(i))
@@ -154,8 +158,38 @@ async function mp3(bytes:Buffer,signal:AbortSignal){
 }
 
 type Files=Pick<NonNullable<ReturnType<typeof sourceStorage>>,'put'|'read'|'putVideo'>
+
+/** The keyframes and the cast's photos a render shows, read from the draft's private files. */
+async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|undefined>{
+  if(!job.keyframeModel||!job.look)return
+  const {keyframeModel:model,look}=job, cast=job.castRefs??[], d=job.cut.direction
+  const faces=new Map<string,string>(), pictures=new Map<string,Buffer|undefined>()
+  for(const p of job.portraits??[]){
+    const bytes=await files.read(p.file,2*1024*1024)
+    if(bytes?.length)faces.set(p.key,'data:image/jpeg;base64,'+bytes.toString('base64'))
+  }
+  for(const shot of job.cut.shots){
+    const key=keyframeFor(shot,d,model,look,cast)
+    if(key&&!pictures.has(key))pictures.set(key,await files.read(keyframePath(path,key),16*1024*1024))
+  }
+  return {faces,animatic:job.stage==='picture',keyframe:shot=>{
+    const key=keyframeFor(shot,d,model,look,cast), bytes=key?pictures.get(key):undefined
+    return bytes?{bytes,type:'png'}:undefined
+  }}
+}
+
+const shrink=async(bytes:Buffer,width:number,signal:AbortSignal)=>{
+  const dir=await mkdtemp(join(tmpdir(),'keyframe-'))
+  try{
+    await writeFile(join(dir,'in'),bytes)
+    await exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file','-i','in','-vf',"scale='min("+width+",iw)':-2",'-q:v','4','out.jpg'],{cwd:dir,signal,timeout:30000})
+    return await readFile(join(dir,'out.jpg'))
+  }finally{await rm(dir,{recursive:true,force:true})}
+}
+
 export async function runVideo(data:Container,files:Files,org:string,member:string,id:string,signal:AbortSignal,
- generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction)=>Promise<Buffer>,compose=assemble,voice?:(model:string,shot:Shot,sample?:Sample)=>ReturnType<Reader>){
+ generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction,frame?:Buffer)=>Promise<Buffer>,compose=assemble,voice?:(model:string,shot:Shot,sample?:Sample)=>ReturnType<Reader>,
+ picture?:(model:string,frame:Keyframe,look:Look,refs:Buffer[],anchored:boolean,signal:AbortSignal)=>Promise<Made>){
   if(![org,member,id].every(v=>uuidPattern.test(v)))return false
   const item=data.item(id,org)
   const first=(await item.read<VideoJob>()).resource
@@ -172,7 +206,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     job=resource
   }
   const pay=credits(data,org,member,job.solutionId)
-  const paid=job.fresh.length||job.narration?.usd
+  const paid=job.fresh.length||job.narration?.usd||job.keyframes?.length
   const invoice=paid?await pay.read(job.actionId):undefined
   if(paid&&(!invoice||invoice.actorUserId!==member||invoice.ownerId!==id||invoice.ownerEntityName!=='VideoRender'))return false
   if(job.status===2){
@@ -194,9 +228,39 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     }
     await save({status:2,completed:0})
     const path=folder(org,job.workId)
-    const assets=renderAssets(job.model,job.cut)
+    // The clip names the quote used (they name each shot's keyframe once it exists).
+    const assets=job.assets.length===job.cut.shots.length?job.assets:renderAssets(job.model,job.cut)
     let cost=0
     try{
+      if(job.stage==='keyframes'){
+        // The anchor (the video's first keyframe) comes first; the others follow it a few at a time. Made ones are kept.
+        if(!picture||!invoice||!job.keyframeModel||!job.look)throw Error('Keyframes unavailable')
+        const todo:Keyframe[]=[]
+        for(const frame of job.keyframes??[])if(!await files.read(keyframePath(path,frame.key),1))todo.push(frame)
+        todo.sort((a,b)=>Number(b.key===job.anchor)-Number(a.key===job.anchor))
+        let made=(job.keyframes?.length??0)-todo.length, used={usd:0,images:0}
+        await save({made})
+        const refs=new Map<string,Buffer>()
+        for(const ref of job.castRefs??[]){
+          const bytes=ref.file?await files.read(ref.file,12*1024*1024):undefined
+          if(bytes?.length)refs.set(ref.key,await shrink(bytes,768,signal))
+        }
+        const one=async(frame:Keyframe)=>{
+          const anchor=frame.key===job.anchor?undefined:await files.read(keyframePreview(path,job.anchor!),4*1024*1024)
+          const people=frame.people.flatMap(key=>refs.get(key)??[])
+          const result=await picture(job.keyframeModel!,{...frame,people:frame.people.filter(key=>refs.has(key))},job.look!,anchor?[...people,anchor]:people,!!anchor,signal)
+          await files.put(keyframePath(path,frame.key),result.bytes)
+          await files.put(keyframePreview(path,frame.key),await shrink(result.bytes,720,signal))
+          return result
+        }
+        while(todo.length){
+          const batch=await Promise.all(todo.splice(0,todo[0]?.key===job.anchor?1:3).map(one))
+          for(const r of batch)used={usd:used.usd+r.usd,images:used.images+1}
+          made+=batch.length
+          await save({made,keyframeUsage:used})
+        }
+        await save({status:3,cost:0})
+      }else{
       const pass:ReviewPass|undefined=job.stage?{stage:job.stage}:undefined
       const plan=job.narration
       if(pass?.stage==='final' && job.voiceId){
@@ -221,12 +285,17 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           return audio
         }
       }
-      if(pass?.stage!=='voice')for(const [i,asset] of assets.entries()){
+      const slides=await slidesOf(files,path,job)
+      // The rough cut shows keyframes; only the final video (or a single full render) makes the clips that move.
+      if(!pass||pass.stage==='final')for(const [i,asset] of assets.entries()){
         if(!asset)continue
         const file=path+asset+'.mp4'
         if(!await files.read(file,1)){
           if(!job.fresh.includes(asset)||!invoice)throw Error('Missing cached clip')
-          const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction)
+          // Start from the keyframe only when the quote named it, so the file always matches what made it.
+          const shot=job.cut.shots[i]!, frame=job.keyframeModel&&job.look?keyframeFor(shot,job.cut.direction,job.keyframeModel,job.look,job.castRefs??[]):undefined
+          const start=frame&&asset===clipKey(job.model,shot,job.cut.direction,frame)?slides?.keyframe(shot)?.bytes:undefined
+          const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction,start)
           cost+=job.rate*job.clipSeconds
           await files.put(file,bytes)
         }
@@ -240,7 +309,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const bytes=await files.read(path+assets[i]+'.mp4',64*1024*1024)
           if(!bytes)throw Error('Missing clip')
           return bytes
-        },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass)
+        },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass,slides)
         if(pass?.stage==='voice')await save({timings:pass.durations})
         await files.put(parts.length&&pass?.stage!=='voice'?section:result,video)
       }
@@ -253,8 +322,9 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
         },job.cut.direction,signal,file=>files.putVideo(result,file,signal),joined=>save({joined}))
       }
       await save({status:3,cost})
+      }
     }catch(e){
-      await save({status:3,cost,error:e instanceof VoiceError?e.message:(job.completed??0)===assets.filter(Boolean).length?'MP4 assembly failed. Saved footage can be reused.':
+      await save({status:3,cost,error:e instanceof VoiceError?e.message:job.stage==='keyframes'?'Could not make every keyframe. Finished ones are kept; try again to make the rest.':(job.completed??0)===assets.filter(Boolean).length?'MP4 assembly failed. Saved footage can be reused.':
         'Could not finish shot '+((job.completed??0)+1)+' of '+assets.length+'. Saved shots can be reused.'})
     }
   }
@@ -269,13 +339,15 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       usage.push({service:9,model:job.model,gateway:2,calls:Math.round(seconds/job.clipSeconds),seconds,usd:cost})
     }
     if(speech&&job.characters)usage.push({service:10,model:speech.model,gateway:2,calls:job.spoken,characters:job.characters,usd:speechCost(job.characters,speech.rate)})
+    const pictures=job.keyframeUsage
+    if(job.keyframeModel&&pictures?.usd)usage.push({service:4,model:job.keyframeModel,gateway:2,images:pictures.images,usd:Number(pictures.usd.toFixed(6))})
     if(usage.length){
       const charge=await pay.settle(job.actionId,usage,job.error?FAILED:SUCCEEDED)
       if('status' in charge)throw Error('Settlement pending')
     }else await pay.release(job.actionId)
   }
   // Review media is private to the draft. Only status 1 can enter the video library.
-  await save({status:job.error?-1:job.stage==='voice'||job.stage==='picture'?4:1})
+  await save({status:job.error?-1:job.stage==='voice'||job.stage==='picture'||job.stage==='keyframes'?4:1})
   return !job.error
 }
 
@@ -287,8 +359,9 @@ export function videoRunner(env:Record<string,string|undefined>){
     !endpoint.includes(env.WRIGHTERY_PROFILE==='production'?'-prod.':'-dev.'))throw Error('Invalid video worker configuration')
   const data=new CosmosClient({endpoint,key}).database(db).container(container)
   return (org:string,member:string,id:string,signal:AbortSignal)=>runVideo(data,files,org,member,id,signal,
-    (model,shot,signal,direction)=>makeClip(token,model,shot,signal,fetch,direction),assemble,
-    (model,shot,sample)=>speakLine(token,model,shot,signal,sample))
+    (model,shot,signal,direction,frame)=>makeClip(token,model,shot,signal,fetch,direction,frame),assemble,
+    (model,shot,sample)=>speakLine(token,model,shot,signal,sample),
+    (model,frame,look,refs,anchored,signal)=>makeKeyframe(token,model,frame,look,refs,anchored,signal))
 }
 export {recordingRunner,runRecording} from './recording-worker.js'
 export { visualRunner, runVisual, generateVisual } from './agent-visual-worker.js'
