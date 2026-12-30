@@ -12,6 +12,18 @@ export const LAYOUT={label:168,title:318,art:{x:90,y:400,size:900},portrait:{y:1
 /** Subtitle text as the video's subtitle card sets it: wrapped by width units, a CJK character counting twice. */
 export const safe=(s:string)=>s.replace(/[{}\\\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim()
 export const units=(s:string)=>Array.from(s).reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?2:1),0)
+/**
+ * On-screen text on full-screen shots (Gary, 2026-12-30, from the short-video research): the dialogue captions sit
+ * inside the TikTok/Reels/Shorts safe zone (above y ≈ 1260 of 1920, 120 px from the sides), two lines at most and about
+ * 76 px tall on a vertical video; the shot's caption is a 1–4 word keyword, larger, near the top (above the heads of
+ * people in a medium shot, below the apps' top bar).
+ */
+export const SAFE={side:120,captionY:.625,keywordY:.22}
+/** Line length for dialogue captions: about 20 Latin characters on a vertical video. */
+export const captionChars=(format:number)=>format===1?40:format===2?24:20
+export const captionSize=(page:string[],w:number,h:number)=>
+  Math.round(Math.min(h>w?h*.04:h*.06,(w-2*SAFE.side)/(Math.max(...page.map(units),1)*.56)))
+export const keywordSize=(text:string,w:number,h:number)=>Math.round(Math.min(h>w?h*.0625:h*.09,(w-2*SAFE.side)/(Math.max(units(text),1)*.6)))
 export function wrap(text:string,limit:number){
   const result:string[]=[]
   let line=''
@@ -60,9 +72,12 @@ export const keyframeArt=(image:string)=>`<image href="${image}" x="0" y="0" wid
  */
 export function filmFrame({shot,image,subtitle,format=0}:{shot:Shot; image?:string; subtitle?:string; format?:number}){
   const [w,h]=[[1080,1920],[1920,1080],[1080,1080]][format]!
-  const page=wrap(subtitle??'',format===1?49:30).slice(0,2)
-  const size=Math.round(Math.min(w*1.46/Math.max(...page.map(units),1),h*.055,w*.054)), gap=Math.round(size*1.22)
-  const words=page.map((line,i)=>`<text x="${w/2}" y="${Math.round(h*.79-(page.length-1)*gap/2+i*gap+size*.36)}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${size}" font-weight="bold" fill="#f9f8f7" stroke="#101218" stroke-width="${Math.max(3,Math.round(size*.08))}" paint-order="stroke">${esc(line)}</text>`).join('')
+  // The same text as the video (SAFE): the dialogue in the safe zone, the caption as a keyword above it.
+  const page=wrap(subtitle??'',captionChars(format)).slice(0,2)
+  const size=captionSize(page,w,h), gap=Math.round(size*1.22)
+  const outlined=(x:number,y:number,text:string,px:number)=>`<text x="${x}" y="${y}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${px}" font-weight="bold" fill="#f9f8f7" stroke="#101218" stroke-width="${Math.max(4,Math.round(px*.1))}" paint-order="stroke">${esc(text)}</text>`
+  const keyword=image&&shot.caption.trim()&&units(safe(shot.caption))<=28?outlined(w/2,Math.round(h*SAFE.keywordY),safe(shot.caption),keywordSize(safe(shot.caption),w,h)):''
+  const words=keyword+page.map((line,i)=>outlined(w/2,Math.round(h*SAFE.captionY-(page.length-1)*gap/2+i*gap+size*.36),line,size)).join('')
   const missing=lines(shot.visual||shot.caption||shot.voice,format===1?44:28,5)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
  <rect width="${w}" height="${h}" fill="#0b1d29"/>

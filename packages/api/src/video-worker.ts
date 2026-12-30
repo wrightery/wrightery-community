@@ -13,7 +13,7 @@ import {condition} from './responses.js'
 import {loadCast,speakerKey} from './video-cast.js'
 import {speakLine,units,VoiceError,speechCost,offlineVoice,planVoice,type Reader,type Sample} from './video-voice.js'
 import {renderStudio,type ReviewPass,type Slides} from './video-studio.js'
-import {keyframeFor,keyframePath,keyframePreview,makeKeyframe,type Keyframe,type Look,type Made} from './video-keyframes.js'
+import {biblePath,followsEstablishing,keyframeFor,keyframePath,keyframePreview,keyframePrompt,makeBible,makeKeyframe,readBible,type Bible,type BibleInput,type KeyframeModels,type Made} from './video-keyframes.js'
 import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
 import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
 import {clipKey,renderAssets,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
@@ -162,7 +162,7 @@ type Files=Pick<NonNullable<ReturnType<typeof sourceStorage>>,'put'|'read'|'putV
 /** The keyframes and the cast's photos a render shows, read from the draft's private files. */
 async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|undefined>{
   if(!job.keyframeModel||!job.look)return
-  const {keyframeModel:model,look}=job, cast=job.castRefs??[], d=job.cut.direction
+  const look=job.look, model=modelsOf(job), cast=job.castRefs??[], d=job.cut.direction
   const faces=new Map<string,string>(), pictures=new Map<string,Buffer|undefined>()
   for(const p of job.portraits??[]){
     const bytes=await files.read(p.file,2*1024*1024)
@@ -178,6 +178,9 @@ async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|und
   }}
 }
 
+/** The job's two picture models; older jobs used one for both. */
+const modelsOf=(job:Pick<VideoJob,'keyframeModel'|'placeModel'>):KeyframeModels=>({people:job.keyframeModel!,place:job.placeModel??job.keyframeModel!})
+
 const shrink=async(bytes:Buffer,width:number,signal:AbortSignal)=>{
   const dir=await mkdtemp(join(tmpdir(),'keyframe-'))
   try{
@@ -189,7 +192,8 @@ const shrink=async(bytes:Buffer,width:number,signal:AbortSignal)=>{
 
 export async function runVideo(data:Container,files:Files,org:string,member:string,id:string,signal:AbortSignal,
  generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction,frame?:Buffer)=>Promise<Buffer>,compose=assemble,voice?:(model:string,shot:Shot,sample?:Sample)=>ReturnType<Reader>,
- picture?:(model:string,frame:Keyframe,look:Look,refs:Buffer[],anchored:boolean,signal:AbortSignal)=>Promise<Made>){
+ picture?:(model:string,prompt:string,aspect:number,refs:Buffer[],signal:AbortSignal)=>Promise<Made>,
+ plan?:(model:string,input:BibleInput,signal:AbortSignal)=>Promise<{bible:Bible;usd:number}>){
   if(![org,member,id].every(v=>uuidPattern.test(v)))return false
   const item=data.item(id,org)
   const first=(await item.read<VideoJob>()).resource
@@ -233,29 +237,57 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     let cost=0
     try{
       if(job.stage==='keyframes'){
-        // The anchor (the video's first keyframe) comes first; the others follow it a few at a time. Made ones are kept.
-        if(!picture||!invoice||!job.keyframeModel||!job.look)throw Error('Keyframes unavailable')
-        const todo:Keyframe[]=[]
+        // The bible (written once per look and cast, then kept), the establishing shot, then the shots a few at a time,
+        // each following the establishing shot. Made ones are kept; a retry only makes what is missing.
+        if(!picture||!plan||!invoice||!job.keyframeModel||!job.look||!job.bible||!job.bibleModel||!job.establishing)throw Error('Keyframes unavailable')
+        const look=job.look, establishing=job.establishing
+        const todo=[] as NonNullable<VideoJob['keyframes']>
         for(const frame of job.keyframes??[])if(!await files.read(keyframePath(path,frame.key),1))todo.push(frame)
-        todo.sort((a,b)=>Number(b.key===job.anchor)-Number(a.key===job.anchor))
-        let made=(job.keyframes?.length??0)-todo.length, used={usd:0,images:0}
+        let made=(job.keyframes?.length??0)-todo.length
+        const used:NonNullable<VideoJob['keyframeUsage']>={usd:0,images:0,byModel:{},...job.keyframeUsage}
+        const count=(model:string,usd:number)=>{
+          used.usd+=usd; used.images+=1
+          const m=used.byModel![model]??{usd:0,images:0}
+          used.byModel![model]={usd:m.usd+usd,images:m.images+1}
+        }
         await save({made})
         const refs=new Map<string,Buffer>()
         for(const ref of job.castRefs??[]){
           const bytes=ref.file?await files.read(ref.file,12*1024*1024):undefined
           if(bytes?.length)refs.set(ref.key,await shrink(bytes,768,signal))
         }
-        const one=async(frame:Keyframe)=>{
-          const anchor=frame.key===job.anchor?undefined:await files.read(keyframePreview(path,job.anchor!),4*1024*1024)
-          const people=frame.people.flatMap(key=>refs.get(key)??[])
-          const result=await picture(job.keyframeModel!,{...frame,people:frame.people.filter(key=>refs.has(key))},job.look!,anchor?[...people,anchor]:people,!!anchor,signal)
+        const cast=(job.castRefs??[]).map(c=>c.key)
+        let bible:Bible|undefined
+        const kept=await files.read(biblePath(path,job.bible),256*1024)
+        try{bible=kept?readBible(JSON.parse(kept.toString('utf8')),cast)??undefined:undefined}catch{bible=undefined}
+        if(!bible){
+          const written=await plan(job.bibleModel,{brief:job.cut.brief,look,cast,
+            shots:job.cut.shots.map(s=>({visual:s.visual,...(s.voice?{line:(s.speaker?s.speaker+': ':'')+s.voice}:{})}))},signal)
+          bible=written.bible
+          used.usd+=written.usd
+          used.text={model:job.bibleModel,usd:(used.text?.usd??0)+written.usd}
+          await files.put(biblePath(path,job.bible),Buffer.from(JSON.stringify(bible)))
+          await save({keyframeUsage:used})
+        }
+        const draw=async(frame:typeof establishing,reference?:Buffer)=>{
+          const people=frame.people.filter(key=>refs.has(key))
+          const model=frame.model??job.keyframeModel!
+          const follows=reference&&followsEstablishing({...frame,people})
+          const result=await picture(model,keyframePrompt({...frame,people},look,bible),frame.aspect,
+            [...people.map(key=>refs.get(key)!),...(follows?[reference]:[])],signal)
           await files.put(keyframePath(path,frame.key),result.bytes)
           await files.put(keyframePreview(path,frame.key),await shrink(result.bytes,720,signal))
-          return result
+          count(model,result.usd)
         }
+        if(!await files.read(keyframePath(path,establishing.key),1)){
+          await draw(establishing)
+          await save({keyframeUsage:used})
+        }
+        const reference=await files.read(keyframePreview(path,establishing.key),4*1024*1024)
+        if(!reference)throw Error('Missing establishing shot')
         while(todo.length){
-          const batch=await Promise.all(todo.splice(0,todo[0]?.key===job.anchor?1:3).map(one))
-          for(const r of batch)used={usd:used.usd+r.usd,images:used.images+1}
+          const batch=todo.splice(0,3)
+          await Promise.all(batch.map(frame=>draw(frame,reference)))
           made+=batch.length
           await save({made,keyframeUsage:used})
         }
@@ -293,7 +325,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
         if(!await files.read(file,1)){
           if(!job.fresh.includes(asset)||!invoice)throw Error('Missing cached clip')
           // Start from the keyframe only when the quote named it, so the file always matches what made it.
-          const shot=job.cut.shots[i]!, frame=job.keyframeModel&&job.look?keyframeFor(shot,job.cut.direction,job.keyframeModel,job.look,job.castRefs??[]):undefined
+          const shot=job.cut.shots[i]!, frame=job.keyframeModel&&job.look?keyframeFor(shot,job.cut.direction,modelsOf(job),job.look,job.castRefs??[]):undefined
           const start=frame&&asset===clipKey(job.model,shot,job.cut.direction,frame)?slides?.keyframe(shot)?.bytes:undefined
           const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction,start)
           cost+=job.rate*job.clipSeconds
@@ -311,6 +343,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           return bytes
         },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass,slides)
         if(pass?.stage==='voice')await save({timings:pass.durations})
+        if(pass?.stage==='picture'&&job.cut.shots.some(s=>s.voice.trim()))await save({localVoice:1})
         await files.put(parts.length&&pass?.stage!=='voice'?section:result,video)
       }
       if(parts.length && pass?.stage!=='voice'){
@@ -340,7 +373,12 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     }
     if(speech&&job.characters)usage.push({service:10,model:speech.model,gateway:2,calls:job.spoken,characters:job.characters,usd:speechCost(job.characters,speech.rate)})
     const pictures=job.keyframeUsage
-    if(job.keyframeModel&&pictures?.usd)usage.push({service:4,model:job.keyframeModel,gateway:2,images:pictures.images,usd:Number(pictures.usd.toFixed(6))})
+    if(job.keyframeModel&&pictures?.usd){
+      // One line per picture model, and one for the bible's words.
+      const byModel=pictures.byModel&&Object.keys(pictures.byModel).length?pictures.byModel:{[job.keyframeModel]:{usd:pictures.usd-(pictures.text?.usd??0),images:pictures.images}}
+      for(const [model,m] of Object.entries(byModel))if(m.usd>0)usage.push({service:4,model,gateway:2,images:m.images,usd:Number(m.usd.toFixed(6))})
+      if(pictures.text?.usd)usage.push({service:1,model:pictures.text.model,gateway:2,calls:1,usd:Number(pictures.text.usd.toFixed(6))})
+    }
     if(usage.length){
       const charge=await pay.settle(job.actionId,usage,job.error?FAILED:SUCCEEDED)
       if('status' in charge)throw Error('Settlement pending')
@@ -361,7 +399,8 @@ export function videoRunner(env:Record<string,string|undefined>){
   return (org:string,member:string,id:string,signal:AbortSignal)=>runVideo(data,files,org,member,id,signal,
     (model,shot,signal,direction,frame)=>makeClip(token,model,shot,signal,fetch,direction,frame),assemble,
     (model,shot,sample)=>speakLine(token,model,shot,signal,sample),
-    (model,frame,look,refs,anchored,signal)=>makeKeyframe(token,model,frame,look,refs,anchored,signal))
+    (model,prompt,aspect,refs,signal)=>makeKeyframe(token,model,prompt,aspect,refs,signal),
+    (model,input,signal)=>makeBible(token,model,input,signal))
 }
 export {recordingRunner,runRecording} from './recording-worker.js'
 export { visualRunner, runVisual, generateVisual } from './agent-visual-worker.js'

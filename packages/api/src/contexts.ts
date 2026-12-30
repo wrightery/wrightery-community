@@ -419,7 +419,9 @@ export function contexts(db: Database, organizationId: string, userId: string, s
           summary: `Uses the model the organization chose for ${useCase.title}${current ? `, now ${current.name}` : ''}.` }
       })
       const writing = [...doing('content.generate').map(option), ...follow]
-      return json({ authPlacements: AUTH_PLACEMENTS, parameterKinds: PARAMETER_KINDS,
+      // Genders tell the Agent form it may ask for one (an API that stores it); older APIs leave the field out.
+      return json({ genders: [{ value: 'woman', label: 'Woman' }, { value: 'man', label: 'Man' }, { value: 'nonbinary', label: 'Non-binary' }],
+        authPlacements: AUTH_PLACEMENTS, parameterKinds: PARAMETER_KINDS,
         databaseEngines: DATABASE_ENGINES.map(e => ({ ...e, canQuery: e.code === 0 || hasRunner(e.code) ? 1 : -1 })),
         storageEngines: STORAGE_ENGINES, platformRecordTypes: PLATFORM_RECORD_TYPES, normalizeSteps: NORMALIZE_STEPS,
         outputs: OUTPUTS, cacheLevels: CACHE_LEVELS, webSearchModes: WEB_SEARCH_MODES, searchDepths: SEARCH_DEPTHS,

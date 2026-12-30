@@ -1,9 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {shotLook,spokenTurns,studioArt,studioTiming} from '../packages/api/dist/video-studio.js'
+import {renderStudio,shotLook,spokenTurns,studioArt,studioTiming} from '../packages/api/dist/video-studio.js'
 import {filmFrame,keyframeArt,slideFrame} from '../packages/api/dist/video-art.js'
 import {castMembers} from '../packages/api/dist/video-cast.js'
-import {keyframeAspect,keyframeFor,keyframeKey,keyframePrompt,keyframesOf,lookOf,makeKeyframe,peopleIn} from '../packages/api/dist/video-keyframes.js'
+import {bibleKey,biblePrompt,establishingOf,followsEstablishing,keyframeAspect,keyframeFor,keyframeKey,keyframePrompt,keyframeQuote,keyframesOf,lookOf,makeBible,makeKeyframe,peopleIn,readBible} from '../packages/api/dist/video-keyframes.js'
 
 const first={id:'one',voice:'Can I',speaker:'Kim',presenter:1,seconds:3,caption:'',visual:'cup'}
 const shots=[first,{...first,id:'two',voice:'use the card?'},{...first,id:'three',voice:'Yes!',speaker:'Zoe',presenter:2}]
@@ -51,7 +51,8 @@ test('a shot that moves fills the screen with its keyframe and the video\'s subt
  const frame=filmFrame({shot:{...first,visual:'A café'},image:'data:image/jpeg;base64,QUJD',subtitle:'Can I use <the> card?'})
  assert.match(frame,/viewBox="0 0 1080 1920"/)
  assert.match(frame,/<image href="data:image\/jpeg;base64,QUJD" x="0" y="0" width="1080" height="1920"/)
- assert.match(frame,/Can I use &lt;the&gt; card\?/)
+ // Captions sit in the safe zone, about 76 px, two short lines at most (SAFE in video-art.ts).
+ assert.match(frame,/y="1181"[^>]*font-size="77"[^>]*>Can I use &lt;the&gt;<\/text><text[^>]*>card\?<\/text>/)
  assert.match(filmFrame({shot:{...first,visual:'A café'},format:1}),/Keyframe not made yet[\s\S]*A café/)
 })
 
@@ -77,8 +78,9 @@ test('speakers are the cast: named first, then in speaking order, and a preset v
  assert.equal(preset.get('Host'),undefined)
 })
 
-test('keyframes: one per distinct picture, people found by name, and a new key when the picture or a reference changes',()=>{
+test('keyframes: one per distinct picture, people found by name, its model by who is in it, and a new key when the picture, a reference or the look changes',()=>{
  const cast=[{key:'Adrian Vale',stamp:'sheet:1'},{key:'Rachel Stein',stamp:'photo:r'},{key:'Al',stamp:'photo:al'}]
+ const models={people:'ref-model',place:'place-model'}
  assert.deepEqual(peopleIn('Adrian holds the card while RACHEL STEIN listens',cast),['Adrian Vale','Rachel Stein'])
  assert.deepEqual(peopleIn('A tablet on the table',cast),[])
  assert.deepEqual(peopleIn('Alex waves',cast),[])
@@ -87,40 +89,85 @@ test('keyframes: one per distinct picture, people found by name, and a new key w
  // The chosen language is part of the look: text in the scene follows it, and changing it makes new keyframes.
  const english=lookOf({language:' English '},{})
  assert.equal(english.language,'English')
- assert.match(keyframePrompt({key:'k',visual:'A sign',people:[],aspect:0},english,false),/written in English\./)
- assert.notEqual(keyframeKey('m','A sign',english,[],0),keyframeKey('m','A sign',{},[],0))
- const rows=[{...first,visual:'Adrian holds the card'},{...first,id:'b',visual:'Adrian holds the card'},{...first,id:'c',visual:'A ledger page'}]
- const frames=keyframesOf(rows,{},'m',look,cast)
- assert.deepEqual(frames.map(f=>[f.visual,f.people,f.aspect]),[['Adrian holds the card',['Adrian Vale'],0],['A ledger page',[],0]])
- assert.equal(keyframeFor(rows[1],{},'m',look,cast),frames[0].key)
+ assert.match(keyframePrompt({key:'k',visual:'A sign',people:[],aspect:0},english,undefined),/written in English\./)
+ assert.notEqual(keyframeKey('m','A sign',english,[],[],0),keyframeKey('m','A sign',{},[],[],0))
+ const rows=[{...first,visual:'Adrian holds the card',voice:'Four dollars left.',speaker:'Adrian Vale'},{...first,id:'b',visual:'Adrian holds the card'},
+  {...first,id:'c',visual:'A ledger page',voice:'',speaker:undefined}]
+ const frames=keyframesOf(rows,{},models,look,cast)
+ assert.deepEqual(frames.map(f=>[f.visual,f.people,f.model,f.line,f.previous]),
+  [['Adrian holds the card',['Adrian Vale'],'ref-model','Adrian Vale: Four dollars left.',undefined],['A ledger page',[],'place-model',undefined,'Adrian holds the card']])
+ assert.equal(keyframeFor(rows[1],{},models,look,cast),frames[0].key)
  assert.equal(keyframeAspect({production:1}),2)
  assert.equal(keyframeAspect({production:1,format:1}),2)
  assert.equal(keyframeAspect({format:1}),1)
- assert.notEqual(keyframeKey('m','Adrian holds the card',look,[{key:'Adrian Vale',stamp:'sheet:2'}],0),frames[0].key)
- assert.notEqual(keyframeKey('m','Adrian holds the card',{...look,mood:'Calm'},[cast[0]],0),frames[0].key)
- assert.equal(keyframeKey('m','Adrian holds the card',look,[cast[0]],0),frames[0].key)
- const prompt=keyframePrompt({key:'k',visual:'Adrian holds the card',people:['Adrian Vale'],aspect:0},look,true)
+ // Any cast picture or the look belongs to the bible, so changing one makes new keyframes everywhere.
+ assert.notEqual(keyframeKey('ref-model','Adrian holds the card',look,[cast[0],{...cast[1],stamp:'photo:new'},cast[2]],[cast[0]],0),frames[0].key)
+ assert.notEqual(keyframeKey('ref-model','Adrian holds the card',{...look,mood:'Calm'},cast,[cast[0]],0),frames[0].key)
+ assert.equal(keyframeKey('ref-model','Adrian holds the card',look,cast,[cast[0]],0),frames[0].key)
+ assert.notEqual(bibleKey(look,cast),bibleKey(look,cast.slice(0,2)))
+ const establishing=establishingOf(models,look,cast,0)
+ assert.deepEqual([establishing.people,establishing.model,establishing.establishing],[['Adrian Vale','Rachel Stein','Al'],'ref-model',true])
+ assert.equal(establishingOf({people:'ref-model',place:'place-model'},look,[],0).model,'place-model')
+ const bible={setting:'A corner café over the river at golden hour.',wardrobe:{'Adrian Vale':'a cream sweater'},seating:'Adrian left, Rachel right.',establishing:'A wide two-shot of the café.'}
+ const prompt=keyframePrompt(frames[0],look,bible)
  assert.match(prompt,/Vertical 9:16/)
+ assert.match(prompt,/Setting: A corner café over the river/)
+ assert.match(prompt,/Adrian Vale wears a cream sweater/)
  assert.match(prompt,/Adrian Vale \(reference 1\)/)
- assert.match(prompt,/last reference is this video's first shot/)
+ assert.match(prompt,/last reference is the establishing shot: keep its set[\s\S]*do not copy its framing/)
+ // The line is context, never text to draw.
+ assert.match(prompt,/dialogue is about: Four dollars left\. Show that[\s\S]*Never write these words/)
+ assert.doesNotMatch(prompt,/Adrian Vale: Four dollars/)
+ assert.match(prompt,/Leave out any chart, diagram, number or words/)
  assert.match(prompt,/style and structure only; the content comes from the shot\): Large figures\./)
  assert.match(prompt,/Shot: Adrian holds the card/)
+ const place=keyframePrompt(frames[1],look,bible)
+ assert.match(place,/picture before showed: Adrian holds the card Use a clearly different framing/)
+ // A picture without people gets the establishing shot's words, not its image.
+ assert.match(place,/No people in this picture\./)
+ assert.doesNotMatch(place,/last reference is the establishing shot/)
+ assert.deepEqual([followsEstablishing(frames[0]),followsEstablishing(frames[1]),followsEstablishing(establishing)],[true,false,false])
+ const opening=keyframePrompt(establishing,look,bible)
+ assert.match(opening,/Establishing shot: A wide two-shot of the café\./)
+ assert.doesNotMatch(opening,/last reference is the establishing shot/)
+ // Quotes hold what references usually add; the catalog price is per bare picture.
+ assert.ok(keyframeQuote({model:'openai/gpt-image-2.6-flare',people:['Adrian Vale']},'x')>0.15)
+ assert.ok(Math.abs(keyframeQuote({model:'bytedance-seed/seedream-5-5',people:[]},'x')-0.035)<1e-9)
 })
 
-test('a keyframe comes from the photo model with its references, and a broken image is refused',async()=>{
+test('the visual bible is read only when complete, and only for the cast',()=>{
+ assert.equal(readBible({setting:'',establishing:'x'},[]),null)
+ assert.equal(readBible('nope',[]),null)
+ const bible=readBible({setting:' A café ',seating:'Left and right.',establishing:'Wide.',wardrobe:{'Adrian Vale':'cream sweater','Stranger':'coat'}},['Adrian Vale','Rachel Stein'])
+ assert.deepEqual(bible,{setting:'A café',seating:'Left and right.',establishing:'Wide.',wardrobe:{'Adrian Vale':'cream sweater'}})
+ const asked=biblePrompt({brief:'Two friends talk about a gift card.',look:{continuity:'A café.'},cast:['Adrian Vale'],shots:[{visual:'A card',line:'Adrian Vale: Four dollars.'}]})
+ assert.match(asked,/only they sit at their table/)
+ assert.match(asked,/beautiful and specific, not generic/)
+ assert.match(asked,/1\. A card \(Adrian Vale: Four dollars\.\)/)
+})
+
+test('a keyframe comes from its picture model with its references, the bible from the standard model, and broken answers are refused',async()=>{
  const sent:any[]=[]
  const send=(async(_:string,init:RequestInit)=>{
   sent.push(JSON.parse(String(init.body)))
   return Response.json({data:[{b64_json:sent.length===1?PNG.toString('base64'):'bm90IGFuIGltYWdl'}],usage:{cost:.044}})
  }) as typeof fetch
- const frame={key:'k',visual:'A café table',people:['Adrian Vale'],aspect:0}
- const made=await makeKeyframe('key','bytedance-seed/seedream-5-5',frame,{},[Buffer.from('ref')],false,AbortSignal.timeout(1000),send)
+ const made=await makeKeyframe('key','bytedance-seed/seedream-5-5','A café table',0,[Buffer.from('ref')],AbortSignal.timeout(1000),send)
  assert.ok(made.bytes.equals(PNG))
  assert.equal(made.usd,.044)
- assert.deepEqual([sent[0].model,sent[0].aspect_ratio,sent[0].output_format],['bytedance-seed/seedream-5-5','9:16','png'])
+ assert.deepEqual([sent[0].model,sent[0].prompt,sent[0].aspect_ratio,sent[0].output_format],['bytedance-seed/seedream-5-5','A café table','9:16','png'])
  assert.equal(sent[0].input_references[0].image_url.url,'data:image/jpeg;base64,'+Buffer.from('ref').toString('base64'))
- await assert.rejects(makeKeyframe('key','bytedance-seed/seedream-5-5',frame,{},[],false,AbortSignal.timeout(1000),send),/no usable keyframe/)
+ await assert.rejects(makeKeyframe('key','bytedance-seed/seedream-5-5','A café table',0,[],AbortSignal.timeout(1000),send),/no usable keyframe/)
  assert.equal(sent[1].input_references,undefined)
+ const answers=[JSON.stringify({setting:'A café',seating:'Left, right',establishing:'Wide',wardrobe:{'Adrian Vale':'cream sweater'}}),'not json']
+ const chat=(async(_:string,init:RequestInit)=>{
+  sent.push(JSON.parse(String(init.body)))
+  return Response.json({choices:[{message:{content:answers.shift()}}],usage:{cost:.008}})
+ }) as typeof fetch
+ const written=await makeBible('key','openai/gpt-6.1-terra',{brief:'b',look:{},cast:['Adrian Vale'],shots:[]},AbortSignal.timeout(1000),chat)
+ assert.deepEqual([written.bible.wardrobe['Adrian Vale'],written.usd],['cream sweater',.008])
+ assert.equal(sent[2].response_format.type,'json_object')
+ await assert.rejects(makeBible('key','openai/gpt-6.1-terra',{brief:'b',look:{},cast:[],shots:[]},AbortSignal.timeout(1000),chat),/incomplete/)
 })
 
 test('a chosen language decides every word the director writes, whatever the brief or chat uses',async()=>{
@@ -130,4 +177,26 @@ test('a chosen language decides every word the director writes, whatever the bri
  assert.match(text,/Translate a supplied script faithfully into English/)
  assert.match(text,/summary in the language the creator writes to you/)
  assert.match(directionText({}),/Use the language of the brief\./)
+})
+
+test('the free rough cut speaks with the worker\'s own voices, even when the final video uses real voices',async t=>{
+ const {mkdtemp,writeFile,rm,readFile}=await import('node:fs/promises')
+ const {tmpdir}=await import('node:os')
+ const {join}=await import('node:path')
+ const dir=await mkdtemp(join(tmpdir(),'rough-'))
+ const script=join(dir,'voice.cjs')
+ // A stand-in for the Kokoro script: one second of silence per line it is asked to read.
+ await writeFile(script,`const fs=require('fs');const lines=JSON.parse(fs.readFileSync('speech.json','utf8'));fs.writeFileSync('asked.json',JSON.stringify(lines));
+lines.forEach((l,i)=>{if(!l)return;const n=48000,b=Buffer.alloc(44+n);b.write('RIFF',0);b.writeUInt32LE(36+n,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n,40);fs.writeFileSync('voice'+i+'.wav',b)})`)
+ const previous=process.env.VIDEO_STUDIO_VOICE
+ process.env.VIDEO_STUDIO_VOICE=script
+ t.after(async()=>{if(previous)process.env.VIDEO_STUDIO_VOICE=previous;else delete process.env.VIDEO_STUDIO_VOICE;await rm(dir,{recursive:true,force:true})})
+ const runs:string[][]=[]
+ const pass={stage:'picture' as const}
+ const durations=await renderStudio(dir,[{...first,voice:'Four dollars left.'}],async()=>PNG,AbortSignal.timeout(5000),
+  {production:1,voiceModel:'heygen/heygen-voice-1'},async(args:string[])=>{runs.push(args)},undefined,undefined,pass,
+  {faces:new Map(),keyframe:()=>({bytes:PNG,type:'png' as const}),animatic:true})
+ assert.deepEqual(JSON.parse(await readFile(join(dir,'asked.json'),'utf8')),[{text:'Four dollars left.',voice:1}])
+ assert.equal(durations.length,1)
+ assert.ok(runs.some(args=>args.includes('voice0.wav')),'the spoken line is mixed into the shot')
 })

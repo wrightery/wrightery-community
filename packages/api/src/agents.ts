@@ -15,6 +15,9 @@ import type { Database } from './store.js'
 type Row = Record<string, unknown> & { id: string; name: string; updatedAt: string; _etag: string }
 type Reference = { id: string; name: string; kind?: string; title?: string }
 const choice = (...values: number[]) => code(new Set(values))
+/** An agent's gender, for casting it in videos (Gary, 2026-12-30): stated in its form, never guessed. */
+export const GENDERS = ['woman', 'man', 'nonbinary'] as const
+const gender: Check = v => typeof v === 'string' && (GENDERS as readonly string[]).includes(v) ? v : BAD
 const number = (max: number): Check => v => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= max ? v : BAD
 const id: Check = v => typeof v === 'string' && uuidPattern.test(v) ? v : BAD
 const links = list(id, 50)
@@ -32,7 +35,7 @@ const input: Check = v => {
   return field?.name && field.label && field.kind !== undefined && field.required !== undefined ? field : BAD
 }
 const checks: Record<string, Check> = {
-  age: number(120), sheetId: id, illustrationId: id, name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
+  age: number(120), gender, sheetId: id, illustrationId: id, name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
   avatar: text(2048), instruction: text(50000), triggerPrompt: text(10000), greeting: text(4000), webSearch: mode,
   webSearchOptions, useDocuments: mode, contextIds: links, fileIds: links, sourceSearch: mode, sourceScope: choice(0,1),
   sourceIds: links, userOrgSources: onOff, capabilityIds: links, agentIds: links, instructionContextIds: links,
