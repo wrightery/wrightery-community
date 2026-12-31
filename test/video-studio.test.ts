@@ -179,7 +179,7 @@ test('a chosen language decides every word the director writes, whatever the bri
  assert.match(directionText({}),/Use the language of the brief\./)
 })
 
-test('the free rough cut speaks with the worker\'s own voices, even when the final video uses real voices',async t=>{
+test('a preview without a cast uses temporary voices',async t=>{
  const {mkdtemp,writeFile,rm,readFile}=await import('node:fs/promises')
  const {tmpdir}=await import('node:os')
  const {join}=await import('node:path')
@@ -199,4 +199,28 @@ lines.forEach((l,i)=>{if(!l)return;const n=48000,b=Buffer.alloc(44+n);b.write('R
  assert.deepEqual(JSON.parse(await readFile(join(dir,'asked.json'),'utf8')),[{text:'Four dollars left.',voice:1}])
  assert.equal(durations.length,1)
  assert.ok(runs.some(args=>args.includes('voice0.wav')),'the spoken line is mixed into the shot')
+})
+
+test('a recorded preview never invokes local voices or the speech provider again',async t=>{
+ const {mkdtemp,rm,readdir}=await import('node:fs/promises')
+ const {tmpdir}=await import('node:os')
+ const {join}=await import('node:path')
+ const dir=await mkdtemp(join(tmpdir(),'cast-preview-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const runs:string[][]=[]
+ const pass={stage:'picture' as const,track:Buffer.from('reviewed'),durations:[5.5,3.5]}
+ const durations=await renderStudio(dir,shots,async()=>PNG,t.signal,{production:1,voiceModel:'heygen/heygen-voice-1'},
+  async args=>{runs.push(args)},undefined,async()=>{throw Error('unexpected narration')},pass,
+  {faces:new Map(),keyframe:()=>({bytes:PNG,type:'png' as const}),animatic:true})
+ assert.deepEqual(durations,pass.durations)
+ assert.equal(runs.length,2)
+ assert.ok(!(await readdir(dir)).includes('speech.json'))
+ assert.ok(runs.every(args=>!args.some(a=>/^voice/.test(a))))
+})
+
+test('keep shot transitions within one sentence and disambiguate shared first names',()=>{
+ assert.equal(spokenTurns([first,{...shots[1],visual:'Office',caption:'Office'}],{production:1}).length,2)
+ const cast=['Rae Lin','Rae Clark'].map(key=>({key,stamp:key}))
+ assert.deepEqual(peopleIn('Rae Lin at the door',cast),['Rae Lin'])
+ assert.deepEqual(peopleIn('Rae at the door',cast),[])
 })

@@ -106,8 +106,9 @@ export function spokenTurns(shots:Shot[],d:Direction){
     const film=usesFootage(d,s,i)
     if(previous&&last&&!film&&!previous.film&&s.voice&&last.voice&&s.speaker&&last.speaker===s.speaker&&last.presenter===s.presenter&&
       last.voice.length+s.voice.length<350&&last.seconds+s.seconds<=21&&
-      ((!s.caption&&last.visual===s.visual)||!/[.!?。！？]$/.test(last.voice))){
+      !s.caption&&last.visual===s.visual&&last.framing===s.framing&&last.camera===s.camera){
       last.voice+=((/\p{Script=Han}$/u.test(last.voice)&&/^\p{Script=Han}/u.test(s.voice))?'':' ')+s.voice
+      if(s.retake)last.retake=(last.retake??'')+'+'+s.retake
       last.seconds+=s.seconds
       previous.to=i
     }else groups.push({shot:{...s},from:i,to:i,film})
@@ -157,11 +158,16 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
   run:(args:string[])=>Promise<unknown>,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides){
   const [w,h]=dimensions(d)
   const turns=spokenTurns(shots,d)
-  // The free rough cut speaks with the worker's own voices (Kokoro, Gary 2026-12-30), whatever the final voices are;
-  // the final video uses the reviewed track instead.
-  const local=pass?.stage==='picture'
+  // Only a preview without a recorded track needs temporary local speech.
+  const local=pass?.stage==='picture'&&!pass.track
   const mute=pass && pass.stage!=='voice' && !local
-  const speech=turns.map(t=>t.shot).map(s=>!mute&&s.voice.trim()?{text:s.voice,voice:s.presenter??1}:null)
+  const defaults=new Map<string,number>()
+  for(const {shot} of turns)if(shot.speaker&&shot.presenter&&!defaults.has(shot.speaker))defaults.set(shot.speaker,shot.presenter)
+  const speech=turns.map(({shot:s})=>{
+    if(mute||!s.voice.trim())return null
+    if(s.speaker&&!defaults.has(s.speaker))defaults.set(s.speaker,defaults.size%2+1)
+    return {text:s.voice,voice:s.presenter??(s.speaker&&defaults.get(s.speaker)||1)}
+  })
   if(read&&!local){
     for(const [i,{shot}] of turns.entries()){
       if(!speech[i])continue
