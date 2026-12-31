@@ -55,7 +55,8 @@ export function peopleIn(visual:string,cast:CastRef[]){
   const text=normal(visual)
   return cast.filter(c=>{
     const name=normal(c.key).trim(), first=name.split(/\s+/)[0]!
-    return names(text,name)||first!==name&&[...first].length>1&&names(text,first)
+    return names(text,name)||first!==name&&[...first].length>1&&names(text,first)&&
+      cast.filter(p=>normal(p.key).trim().split(/\s+/)[0]===first).length===1
   }).map(c=>c.key)
 }
 

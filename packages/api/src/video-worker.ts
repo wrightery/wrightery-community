@@ -1,4 +1,5 @@
 // The queue carries a job ID only. All identity, prices and media paths come from the authorized work.
+import {createHash} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
@@ -8,10 +9,11 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {CosmosClient, type Container} from '@azure/cosmos'
 import {sourceStorage} from './source-storage.js'
 import {active,isUser,uuidPattern,type RecordHeader} from './credentials.js'
-import {credits,FAILED,HELD,SETTLED,SUCCEEDED} from './credits.js'
+import {settleRender,renderResult} from './video-settlement.js'
+import {credits,HELD} from './credits.js'
 import {condition} from './responses.js'
-import {loadCast,speakerKey} from './video-cast.js'
-import {speakLine,units,VoiceError,speechCost,offlineVoice,planVoice,type Reader,type Sample} from './video-voice.js'
+import {loadCast,speakerKey,missingRoles} from './video-cast.js'
+import {speakLine,validatePcm,units,VoiceError,heygen,offlineVoice,planVoice,takeKey,takePath,type Reader,type Sample} from './video-voice.js'
 import {renderStudio,type ReviewPass,type Slides} from './video-studio.js'
 import {biblePath,followsEstablishing,keyframeFor,keyframePath,keyframePreview,keyframePrompt,makeBible,makeKeyframe,readBible,type Bible,type BibleInput,type KeyframeModels,type Made} from './video-keyframes.js'
 import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
@@ -256,6 +258,10 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const bytes=ref.file?await files.read(ref.file,12*1024*1024):undefined
           if(bytes?.length)refs.set(ref.key,await shrink(bytes,768,signal))
         }
+        const needEstablishing=!await files.read(keyframePath(path,establishing.key),1)
+        const needed=needEstablishing?[...todo,establishing]:todo
+        if(needed.some(frame=>frame.people.some(key=>!refs.has(key))))
+          throw new VoiceError('A cast picture is missing. Check the selected pictures before retrying.')
         const cast=(job.castRefs??[]).map(c=>c.key)
         let bible:Bible|undefined
         const kept=await files.read(biblePath(path,job.bible),256*1024)
@@ -267,55 +273,127 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           used.usd+=written.usd
           used.text={model:job.bibleModel,usd:(used.text?.usd??0)+written.usd}
           await files.put(biblePath(path,job.bible),Buffer.from(JSON.stringify(bible)))
-          await save({keyframeUsage:used})
+          await save({keyframeUsage:structuredClone(used)})
         }
+        let checkpoint=Promise.resolve()
         const draw=async(frame:typeof establishing,reference?:Buffer)=>{
           const people=frame.people.filter(key=>refs.has(key))
           const model=frame.model??job.keyframeModel!
           const follows=reference&&followsEstablishing({...frame,people})
           const result=await picture(model,keyframePrompt({...frame,people},look,bible),frame.aspect,
             [...people.map(key=>refs.get(key)!),...(follows?[reference]:[])],signal)
+          count(model,result.usd)
+          // Serialize concurrent invoice updates and keep each saved snapshot immutable.
+          const snapshot=structuredClone(used)
+          checkpoint=checkpoint.then(()=>save({keyframeUsage:snapshot}))
+          await checkpoint
           await files.put(keyframePath(path,frame.key),result.bytes)
           await files.put(keyframePreview(path,frame.key),await shrink(result.bytes,720,signal))
-          count(model,result.usd)
         }
-        if(!await files.read(keyframePath(path,establishing.key),1)){
+        if(needEstablishing){
           await draw(establishing)
-          await save({keyframeUsage:used})
         }
-        const reference=await files.read(keyframePreview(path,establishing.key),4*1024*1024)
-        if(!reference)throw Error('Missing establishing shot')
+        const preview=keyframePreview(path,establishing.key)
+        let reference=await files.read(preview,4*1024*1024)
+        if(!reference){
+          const master=await files.read(keyframePath(path,establishing.key),32*1024*1024)
+          if(!master)throw Error('Missing establishing shot')
+          reference=await shrink(master,720,signal)
+          await files.put(preview,reference)
+        }
         while(todo.length){
           const batch=todo.splice(0,3)
-          await Promise.all(batch.map(frame=>draw(frame,reference)))
-          made+=batch.length
-          await save({made,keyframeUsage:used})
+          const results=await Promise.allSettled(batch.map(frame=>draw(frame,reference)))
+          made+=results.filter(r=>r.status==='fulfilled').length
+          await save({made,keyframeUsage:structuredClone(used)})
+          const failed=results.find(r=>r.status==='rejected')
+          if(failed)throw failed.reason
         }
         await save({status:3,cost:0})
       }else{
       const pass:ReviewPass|undefined=job.stage?{stage:job.stage}:undefined
       const plan=job.narration
-      if(pass?.stage==='final' && job.voiceId){
+      if((pass?.stage==='final'||pass?.stage==='picture') && job.voiceId){
         const bytes=await files.read(path+job.voiceId+'.m4a',32*1024*1024)
-        if(!bytes || !job.timings)throw Error('Reviewed track unavailable')
+        if(!bytes||!job.timings||job.trackDigest&&createHash('sha256').update(bytes).digest('hex')!==job.trackDigest){
+          await save({voiceId:undefined,trackDigest:undefined,timings:undefined})
+          throw new VoiceError('The reviewed recording is missing or changed. Rebuild and check the preview before export.')
+        }
         pass.track=bytes
         pass.durations=job.timings
       }
+      const needsSample=(key:string)=>{
+        const choice=job.cut.direction?.voices?.find(v=>v.key===key)
+        return choice?choice.id!=='preset':!!job.cut.direction?.participants?.length
+      }
+      // Validate the entire roster before the first provider call, including late speakers.
+      if(!pass?.track){
+        if(missingRoles(job.cut,job.bindings??[]).length)
+          throw new VoiceError('Check the selected voices before rendering. A cast member has no dialogue.')
+        const required=job.cut.shots.filter(s=>s.voice.trim()&&needsSample(speakerKey(s)))
+        for(const shot of required){
+          const key=speakerKey(shot),choices=job.cut.direction?.voices,ids=job.cut.direction?.participants
+          const choice=choices?.find(v=>v.key===key)
+          const assigned=job.bindings?.filter(b=>b.key===key)??[]
+          if(!plan||plan.model!==heygen||assigned.length!==1||ids?.length&&!ids.includes(assigned[0].id)||
+            choice&&choice.id!==assigned[0].id||ids&&ids.length>2&&!shot.speaker?.trim())
+            throw new VoiceError('Check the selected voice for '+key+' before rendering.')
+        }
+      }
       let read:Reader|undefined
       if(plan&&plan.model!==offlineVoice){
-        const expected=planVoice(job.cut,plan.model)
-        if(!invoice||!voice||!expected||job.cut.direction?.voiceModel!==plan.model||expected.usd!==plan.usd||
-          expected.characters!==plan.characters||expected.rate!==plan.rate)throw new VoiceError('The narration quote changed. Refresh before rendering.')
+        const bindings=job.bindings??[]
+        const expected=planVoice(job.cut,plan.model,bindings,job.takes)
+        if((plan.usd>0&&!invoice)||!voice||!expected||job.cut.direction?.voiceModel!==plan.model||expected.usd!==plan.usd||
+          expected.turns!==plan.turns||expected.reused!==plan.reused||expected.characters!==plan.characters||expected.rate!==plan.rate)throw new VoiceError('The narration quote changed. Refresh before rendering.')
         const cast=await loadCast(data,org,member,job.solutionId,job.bindings??[],files.read,bytes=>mp3(bytes,signal))
+        const prior=job.takes
         read=async shot=>{
+          const hash=prior&&takeKey(plan.model,shot,bindings)
+          const take=hash&&prior?.[hash]
+          if(hash&&take){
+            const bytes=await files.read(takePath(path,take.job,hash),take.size+1)
+            let valid=!!bytes&&bytes.length===take.size&&(!take.digest||take.digest===createHash('sha256').update(bytes).digest('hex'))
+            if(valid&&bytes)try{validatePcm(bytes,take.rate)}catch{valid=false}
+            if(!bytes||!valid){
+              const takes={...job.takes}
+              delete takes[hash]
+              await save({takes})
+              throw new VoiceError('A saved recording is unavailable. Review the updated narration price before retrying.')
+            }
+            return {bytes,rate:take.rate}
+          }
           const characters=(job.characters??0)+units(shot.voice)
           if(characters>plan.characters)throw new VoiceError('Narration exceeded the approved quote.')
           let audio
-          try{audio=await voice(plan.model,shot,cast.get(speakerKey(shot)))}
+          const key=speakerKey(shot),sample=cast.get(key)
+          if(!sample&&needsSample(key))
+            throw new VoiceError('No selected voice for '+key+'. Check Cast before retrying.')
+          try{audio=await voice(plan.model,shot,sample)}
           catch(e){throw e instanceof VoiceError?e:new VoiceError('The speech provider could not complete narration. Check your connection and try again.')}
-          await save({characters,spoken:(job.spoken??0)+1})
+          if(plan.model===heygen)validatePcm(audio.bytes,audio.rate??0)
+          const usage={characters,spoken:(job.spoken??0)+1}
+          if(hash&&audio.rate){
+            try{await files.put(takePath(path,id,hash),audio.bytes)}
+            catch{await save(usage);throw new VoiceError('Could not save this recording. Check the remaining narration before retrying.')}
+            await save({...usage,takes:{...job.takes,[hash]:{job:id,rate:audio.rate,size:audio.bytes.length,digest:createHash('sha256').update(audio.bytes).digest('hex')}}})
+          }else await save(usage)
           return audio
         }
+      }
+      // A cast preview records the editable section once. Both MP4s mux this same private track,
+      // including its measured turn timings. A failed picture can retry without buying speech twice.
+      if(pass?.stage==='picture'&&plan){
+        if(!read||!job.bindings?.length||pass.track)throw new VoiceError('Check the selected voices before rendering.')
+        const audio:ReviewPass={stage:'voice'}
+        const track=await compose(job.cut.shots,async()=>{throw Error('Unexpected footage in narration')},
+          signal,job.cut.direction,undefined,read,audio)
+        if(!track.length||!audio.durations||(job.spoken??0)!==plan.turns)throw new VoiceError('The cast recording was incomplete. Check the speakers.')
+        await files.put(path+id+'.m4a',track)
+        await save({voiceId:id,timings:audio.durations,trackDigest:createHash('sha256').update(track).digest('hex')})
+        pass.track=track
+        pass.durations=audio.durations
+        read=undefined
       }
       const slides=await slidesOf(files,path,job)
       // The rough cut shows keyframes; only the final video (or a single full render) makes the clips that move.
@@ -342,8 +420,8 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           if(!bytes)throw Error('Missing clip')
           return bytes
         },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass,slides)
-        if(pass?.stage==='voice')await save({timings:pass.durations})
-        if(pass?.stage==='picture'&&job.cut.shots.some(s=>s.voice.trim()))await save({localVoice:1})
+        if(pass?.stage==='voice')await save({timings:pass.durations,trackDigest:createHash('sha256').update(video).digest('hex')})
+        if(pass?.stage==='picture'&&!pass.track&&job.cut.shots.some(s=>s.voice.trim()))await save({localVoice:1})
         await files.put(parts.length&&pass?.stage!=='voice'?section:result,video)
       }
       if(parts.length && pass?.stage!=='voice'){
@@ -362,30 +440,9 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     }
   }
   if(job.status!==3)return false
-  if(invoice&&invoice.status!==SETTLED){
-    if(invoice.status!==HELD)return false
-    const cost=Number((job.cost??0).toFixed(6))
-    const speech=job.narration
-    const usage:import('./credits.js').Usage[]=[]
-    if(cost){
-      const seconds=Math.round(cost/job.rate)
-      usage.push({service:9,model:job.model,gateway:2,calls:Math.round(seconds/job.clipSeconds),seconds,usd:cost})
-    }
-    if(speech&&job.characters)usage.push({service:10,model:speech.model,gateway:2,calls:job.spoken,characters:job.characters,usd:speechCost(job.characters,speech.rate)})
-    const pictures=job.keyframeUsage
-    if(job.keyframeModel&&pictures?.usd){
-      // One line per picture model, and one for the bible's words.
-      const byModel=pictures.byModel&&Object.keys(pictures.byModel).length?pictures.byModel:{[job.keyframeModel]:{usd:pictures.usd-(pictures.text?.usd??0),images:pictures.images}}
-      for(const [model,m] of Object.entries(byModel))if(m.usd>0)usage.push({service:4,model,gateway:2,images:m.images,usd:Number(m.usd.toFixed(6))})
-      if(pictures.text?.usd)usage.push({service:1,model:pictures.text.model,gateway:2,calls:1,usd:Number(pictures.text.usd.toFixed(6))})
-    }
-    if(usage.length){
-      const charge=await pay.settle(job.actionId,usage,job.error?FAILED:SUCCEEDED)
-      if('status' in charge)throw Error('Settlement pending')
-    }else await pay.release(job.actionId)
-  }
+  if(!await settleRender(data,job))return false
   // Review media is private to the draft. Only status 1 can enter the video library.
-  await save({status:job.error?-1:job.stage==='voice'||job.stage==='picture'||job.stage==='keyframes'?4:1})
+  await save({status:renderResult(job)})
   return !job.error
 }
 

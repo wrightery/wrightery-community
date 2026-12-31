@@ -45,7 +45,7 @@ const labels = {
 }
 export const videoOptions = Object.fromEntries(Object.entries(labels).map(([k,v])=>[k,v.map((label,value)=>({label,value}))]))
 type Pick = Exclude<keyof typeof labels,'framing'|'camera'>
-export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; videoModel?:string; voiceModel?:string; participants?:string[]; voices?:{key:string;id:string}[]; audience?:string; language?:string; continuity?:string }
+export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; videoModel?:string; voiceModel?:string; participants?:string[]; voices?:{key:string;id:string;confirmed?:1}[]; audience?:string; language?:string; continuity?:string }
 const textLimits = { audience:160, language:60, continuity:360 }
 const isOption = (v:unknown, key:keyof typeof labels):v is number =>
   typeof v==='number' && Number.isInteger(v) && v>=0 && v<labels[key].length
@@ -56,8 +56,8 @@ export const validParticipants=(ids:unknown):ids is string[]=>Array.isArray(ids)
 export function validDirection(v:unknown):v is Direction {
   if(!objectWith(v,['shortForm','videoModel','voiceModel','participants','voices','production','type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
   if(v.shortForm!==undefined && (v.shortForm!==1 || (v.format??0)!==0 || Number(v.duration??0)>6))return false
-  return Object.entries(v).every(([k,x])=>k==='participants'?validParticipants(x):k==='voices'?Array.isArray(x)&&x.length<=180&&x.every(b=>
-    objectWith(b,['key','id'])&&typeof b.key==='string'&&b.key.length<=40&&typeof b.id==='string'&&(b.id==='preset'||uuidPattern.test(b.id))):k==='voiceModel'?typeof x==='string' && (x==='local/kokoro'||!!findModel(x)?.narrators):k==='videoModel'?typeof x==='string' && !!profileFor(x):k==='shortForm'||(Object.hasOwn(textLimits,k)
+  return Object.entries(v).every(([k,x])=>k==='participants'?validParticipants(x):k==='voices'?Array.isArray(x)&&x.length<=180&&new Set(x.map(b=>b?.key)).size===x.length&&x.every(b=>
+    objectWith(b,['key','id','confirmed'])&&(b.confirmed===undefined||b.confirmed===1)&&typeof b.key==='string'&&b.key.length<=40&&typeof b.id==='string'&&(b.id==='preset'||uuidPattern.test(b.id))):k==='voiceModel'?typeof x==='string' && (x==='local/kokoro'||!!findModel(x)?.narrators):k==='videoModel'?typeof x==='string' && !!profileFor(x):k==='shortForm'||(Object.hasOwn(textLimits,k)
     ? typeof x==='string' && x.length<=textLimits[k as keyof typeof textLimits]
     : isOption(x,k as Pick)))
 }
@@ -85,7 +85,7 @@ export function directionText(d:Direction={},done=0,planning=""){
     d.shortForm?'Plan a complete vertical short for YouTube Shorts, Instagram Reels and TikTok, with an opening hook, clear explanation and payoff. The entire video including any finished parts must fit 180 seconds. Use the latest requested runtime over a previous target.':
     goal>60?'Story target '+goal+' seconds. Finished parts cover '+done+' seconds. Only the editable section follows.':'',
     planning || (target?(d.shortForm?'Saved timing (unless the creator asks for a different length). ':'')+'Target exactly '+target+' seconds in total. Use at least '+Math.ceil(target/5)+' shots.':'Choose a concise runtime that fits the brief.'),
-    d.production?'Graphic cards use a short headline in caption. Set speaker to the presenter name (up to 40 characters) and presenter to 1 or 2. Keep the same numbers for recurring speakers. A monologue uses 1. Do not read names or production cues aloud.':'',
+    d.production?'Graphic cards use a short headline in caption. Give every speaking person a distinct speaker label (up to 40 characters). Presenter 1 or 2 is only the position on screen and can be shared by different people. A monologue uses 1. Do not read names or production cues aloud.':'',
     d.production===2?'For Graphics + AI Clips set footage to 1 only on the few shots where seeing movement is essential, and -1 for the remaining studio cards. Preserve explicit choices on existing shots.':'',
     'Pace: '+labels.pace[d.pace??0]+'.', soundGuide[d.sound??0],
     // The creator's chosen language decides every word the video says or shows (Gary, 2026-12-29).

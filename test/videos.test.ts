@@ -5,6 +5,13 @@ import {createApi,openOrganization} from '@wrightery/api'
 import {fixture,client} from '@wrightery/api/testing'
 import {runVideo,makeClip,subtitles} from '@wrightery/api/video-worker'
 
+function pcm(label='sample'){
+ const bytes=Buffer.alloc(12000)
+ for(let i=0;i<bytes.length;i+=2)bytes.writeInt16LE(i%4?1000:-1000,i)
+ bytes.write(label)
+ bytes[label.length]=0
+ return bytes
+}
 const shot={id:'one',seconds:5,visual:'Daylight on a quiet lake',voice:'',caption:'First light'}
 const start={revision:0,title:'A day by the lake',brief:'Vertical, quiet.',shots:[shot]}
 function setup(id:string=randomUUID()){
@@ -824,7 +831,7 @@ test('narration follows Settings and rechecks sample ownership, quote and usage 
   },async (model,row,sample)=>{
    assert.equal(sample?.transcript,'The reference.')
    seen.push(model+' '+sample?.audio.toString())
-   return {bytes:Buffer.alloc(1024),rate:44100}
+   return {bytes:pcm(),rate:44100}
   })
  assert.ok(await execute(0))
  assert.deepEqual(seen,['heygen/heygen-voice-1 ID3Sam Vale','heygen/heygen-voice-1 ID3Jo'])
@@ -847,7 +854,7 @@ test('mock speech endpoint uses presets or samples exclusively and measures the 
  const seen:any[]=[]
  const send=async (_url:unknown,init?:RequestInit)=>{
   seen.push(JSON.parse(String(init?.body)))
-  return new Response(new Uint8Array(1000),{headers:{'content-type':'audio/pcm; rate=44100'}})
+  return new Response(new Uint8Array(pcm()),{headers:{'content-type':'audio/pcm; rate=44100'}})
  }
  const line={...shot,voice:'你好',presenter:2 as const}
  const result=await speakLine('test','heygen/heygen-voice-1',line,t.signal,undefined,send)
@@ -877,7 +884,7 @@ test('a mixed render charges one completed turn and one clip if a later turn fai
    return Buffer.from('final')
   },async (_,row)=>{
    if(row.id==='two')throw Error('Speech refused')
-   return {bytes:Buffer.alloc(1024),rate:44100}
+   return {bytes:pcm(),rate:44100}
   })
  assert.equal(success,false)
  const invoice=[...f.rows.values()].find(row=>row.entityName==='CreditUsage'&&row.ownerId===queue[0])!
@@ -927,9 +934,9 @@ test('select the voice cast before writing, then bind an Agent, Human and my own
  assert.deepEqual(blank.cuts[0].direction.participants,[mine,agent,human])
  assert.equal(blank.limit,0)
  const shots=['Host','Sam','Guest','Host'].map((speaker,i)=>({...shot,id:'s'+i,speaker,voice:'Line '+i}))
- assert.ok((await save([mine,agent,human],1,shots)).ok)
+ assert.ok((await save([mine,agent,human],1,shots,[{key:'Host',id:agent},{key:'Guest',id:human}])).ok)
  assert.deepEqual((await view()).voiceLabels,['Host · Alex King','Sam · Sam','Guest · Lee'])
- assert.ok((await save([agent,mine,human],2,shots,[{key:'Host',id:human}])).ok)
+ assert.ok((await save([agent,mine,human],2,shots,[{key:'Host',id:human},{key:'Guest',id:agent}])).ok)
  assert.deepEqual((await view()).voiceLabels,['Host · Lee','Sam · Sam','Guest · Alex King'])
  assert.equal((await render()).status,202)
  const heard:string[]=[]
@@ -939,7 +946,7 @@ test('select the voice cast before writing, then bind an Agent, Human and my own
     return Buffer.from('mock')
    },async(_,row,sample)=>{
     heard.push(sample!.audio.toString())
-    return {bytes:Buffer.alloc(1024),rate:44100}
+    return {bytes:pcm(),rate:44100}
    }))
  assert.deepEqual(heard,['ID3Lee','ID3Sam','ID3Alex King','ID3Lee'])
  assert.ok((await save([mine,human],3,shots)).ok)
@@ -988,7 +995,7 @@ test('review makes keyframes, a free rough cut, paid narration and the final vid
     else assert.equal(read,undefined)
     if(i===3){assert.equal(pass!.track!.toString(),'reviewed');assert.deepEqual(pass!.durations,[5])}
     return Buffer.from(i===2?'reviewed':'picture')
-   },async()=>{reads++;return {bytes:Buffer.alloc(1024),rate:24000}},
+   },async()=>{reads++;return {bytes:pcm(),rate:24000}},
    async(model,prompt,aspect,refs)=>{
     made++
     assert.equal(model,'bytedance-seed/seedream-5-5')
@@ -1110,6 +1117,12 @@ test('an edit reply lists only the shots it changes and says how many stayed the
   assert.match(text,/0:03–0:06\*\* But profit fell\. · A falling bar chart/)
   assert.doesNotMatch(text,/Sales went up|Why\?/)
   assert.match(text,/2 other shots unchanged\./)
+  const assigned=rows.map((s,i)=>({...s,speaker:i===1?'Rae':'Adam',presenter:i===1?2:1}))
+  assert.ok((await alice(path,'PUT',{...start,revision:1,shots:assigned,direction:{shortForm:1,production:1}})).ok)
+  // The assistant drops the cast on a visual edit. Applying the proposal must retain the saved speakers.
+  const response=await ask()
+  const restored=await (await alice(path+'/'+response.match(/Edit #([0-9a-f-]{36})/)![1])).json()
+  assert.deepEqual(restored.shots.map((s:any)=>[s.speaker,s.presenter]),[['Adam',1],['Rae',2],['Adam',1]])
   summary='把第 2 页的图表往下移。'
   assert.match(await ask(),/其余 2 个镜头不变。/)
 })
@@ -1117,8 +1130,7 @@ test('an edit reply lists only the shots it changes and says how many stayed the
 test('dev renders require a live compatible worker before reserving keyframe credits. A version refusal can be released',async t=>{
  studio(t)
  const {videoTaskContract}=await import('../packages/api/dist/source-storage.js')
- assert.deepEqual(videoTaskContract('job',true),{typeVersion:2,input:{jobId:'job',renderContract:2}})
- assert.deepEqual(videoTaskContract('job',false),{typeVersion:1,input:{jobId:'job'}})
+ assert.deepEqual(videoTaskContract('job'),{typeVersion:3,input:{jobId:'job',renderContract:3}})
  const {alice,path,f,queue,member,org}=setup()
  Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
  assert.equal((await alice(path,'PUT',start)).status,200)
@@ -1131,7 +1143,7 @@ test('dev renders require a live compatible worker before reserving keyframe cre
  const item=f.db.data.item.bind(f.db.data)
  Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
  const lease={id:key,partitionKey:key,organizationId:key,entityName:'WorkerDevLease',session:'owner',
-    expiresAt:new Date(Date.now()+90000).toISOString(),handlers:{'http.video.render':2}}
+    expiresAt:new Date(Date.now()+90000).toISOString(),handlers:{'http.video.render':3}}
  for(const state of [undefined,{...lease,session:null},{...lease,expiresAt:new Date().toISOString()},
     {...lease,handlers:{'http.video.render':1}}]){
    if(state)f.rows.set(key,state)
@@ -1147,4 +1159,312 @@ test('dev renders require a live compatible worker before reserving keyframe cre
    input:{jobId:queue[0],renderContract:2},status:'failed',lastError:{code:'type-version-unsupported'},executionAttemptCount:0})
  assert.equal((await alice(path+'/render','POST',{failedJobId:queue[0]})).status,200)
  assert.equal(balanceOf(f),100000)
+})
+
+test('cast preview records assigned samples once, then retries and exports the same track',async t=>{
+ studio(t)
+ const {f,path,org,member,files,alice,queue}=setup()
+ const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
+ const participants=['Adam','Rae'].map(name=>{
+   const id=randomUUID(),key='member-audio-'+id,fileId=randomUUID()
+   f.rows.set(id,{...scope,id,entityName:'Member',entityType:'Agent',name})
+   f.rows.set(key,{...scope,id:key,entityName:'MemberAudioSample',memberId:id,fileId})
+   files.set(org+'/member-audio/'+id+'/'+fileId,Buffer.from('ID3'+name))
+   return id
+ })
+ f.db.sourceFiles!.read=async k=>files.get(k)??(k.includes('/keyframes/')?PNG:undefined)
+ const shots=['Rae','Adam','Rae'].map((speaker,i)=>({...shot,id:'s'+i,speaker,voice:'Line '+i+'.',presenter:1}))
+ const save=async(revision:number,rows:object[],extra={})=>{
+   assert.ok((await alice(path,'PUT',{...start,revision,shots:rows,direction:{production:1,participants,...extra}})).ok)
+   return (await alice(path)).json()
+ }
+ const roles=shots.map((s,i)=>({...s,speaker:i===1?'Guest':'Host'}))
+ assert.deepEqual((await save(0,roles)).voiceLabels,['Host · Adam','Guest · Rae'])
+ assert.deepEqual((await save(1,[roles[1],roles[0]])).voiceLabels,['Guest · Rae','Host · Adam'])
+ assert.match((await save(2,shots,{voiceModel:'local/kokoro'})).issue,/HeyGen/)
+ assert.match((await save(3,shots.map(s=>({...s,speaker:undefined,presenter:undefined})))).issue,/missing/)
+ assert.match((await save(4,shots.map(s=>({...s,speaker:undefined})))).issue,/Every spoken line/)
+ const initial=await save(5,shots)
+ assert.equal(initial.pass.next,'picture')
+ assert.equal(initial.pass.castPreview,1)
+ assert.ok(initial.pass.limit>0)
+ const submit=(v:any,extra={})=>alice(path+'/render','POST',{revision:6,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
+   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,approved:true,...extra})
+ assert.equal((await submit(initial,{castPreview:undefined})).status,409)
+ assert.equal((await submit(initial,{limit:0})).status,409)
+ const key='wrightery-worker-development',item=f.db.data.item.bind(f.db.data)
+ Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
+ Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
+ const lease={id:key,partitionKey:key,organizationId:key,entityName:'WorkerDevLease',session:'owner',
+   expiresAt:new Date(Date.now()+90000).toISOString(),handlers:{'http.video.render':3},apiVersion:'0.65.0'}
+ f.rows.set(key,lease)
+ assert.equal((await submit(initial)).status,503)
+ assert.equal(queue.length,0)
+ assert.equal(balanceOf(f),100000)
+ f.rows.set(key,{...lease,apiVersion:'0.67.0'})
+ const heard:string[]=[],stages:string[]=[]
+ const run=(index:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[index],t.signal,async()=>{throw Error('unexpected clip')},
+   async(rows,load,signal,direction,progress,read,pass)=>{
+     stages.push(pass!.stage)
+     if(pass?.stage==='voice'){
+       for(const r of rows)await read!(r)
+       pass.durations=rows.map(()=>4.5)
+       return Buffer.from('approved track')
+     }
+     assert.equal(read,undefined)
+     assert.equal(pass?.track?.toString(),'approved track')
+     assert.deepEqual(pass?.durations,[4.5,4.5,4.5])
+     if(!index)throw Error('picture interrupted')
+     return Buffer.from('movie')
+   },async(_,row,sample)=>{
+     heard.push(sample!.audio.toString())
+     return {bytes:pcm(),rate:24000}
+   })
+ const get=async()=>await (await alice(path)).json()
+ assert.equal((await submit(initial)).status,202)
+ assert.equal(await run(0),false)
+ const retry=await get(),charged=balanceOf(f)
+ assert.ok(charged<100000)
+ assert.equal(retry.pass.voiceId,queue[0])
+ assert.equal(retry.pass.next,'picture')
+ assert.equal(retry.pass.limit,0)
+ assert.equal((await submit(retry)).status,202)
+ assert.ok(await run(1))
+ const reviewed=await get()
+ assert.equal(reviewed.pass.pictureVoiced,1)
+ assert.equal(reviewed.pass.voiceId,queue[0])
+ assert.equal(reviewed.pass.next,'final')
+ assert.equal((await submit(reviewed)).status,202)
+ assert.ok(await run(2))
+ assert.deepEqual(stages,['voice','picture','picture','final'])
+ assert.deepEqual(heard,['ID3Rae','ID3Adam','ID3Rae'])
+ assert.equal(balanceOf(f),charged)
+ // Missing reviewed audio must send the creator back to a free preview with saved takes.
+ files.delete([...files.keys()].find(k=>k.endsWith('.m4a'))!)
+ const repair=await get()
+ assert.equal(repair.pass.next,'picture')
+ assert.equal(repair.pass.limit,0)
+ assert.equal(repair.narration.reused,3)
+ assert.equal(repair.pass.voiceId,undefined)
+})
+
+test('seven-person roundtable keeps identities, recovers partial takes and records only changed dialogue',async t=>{
+ studio(t)
+ const {f,path,org,member,files,alice,queue}=setup()
+ const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
+ const names=['Rae Lin','Adam Hill','Morgan Jay','Vic Stone','Mei Wu','Rae Clark','Eli Shaw']
+ const participants=names.map(name=>{
+   const id=randomUUID(),key='member-audio-'+id,fileId=randomUUID()
+   f.rows.set(id,{...scope,id,entityName:'Member',entityType:'Agent',name})
+   f.rows.set(key,{...scope,id:key,entityName:'MemberAudioSample',memberId:id,fileId})
+   files.set(org+'/member-audio/'+id+'/'+fileId,Buffer.from('ID3'+name))
+   return id
+ })
+ f.db.sourceFiles!.read=async k=>files.get(k)??(k.includes('/keyframes/')?PNG:undefined)
+ const order=[4,1,6,0,3,5,2,4,0,6]
+ const rows=order.map((n,i)=>({...shot,id:'s'+i,voice:'Line '+i+'.',speaker:names[n],...(i%2?{presenter:1}:{})}))
+ const get=async()=>await (await alice(path)).json()
+ let revision=0
+ const save=async(shots:object[],voices?:object[])=>{
+   assert.ok((await alice(path,'PUT',{...start,revision,shots,direction:{production:1,participants,voices}})).ok)
+   revision++
+   return get()
+ }
+ const submit=(v:any)=>alice(path+'/render','POST',{revision,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
+   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,approved:true})
+ for(const speaker of [undefined,'Rae','Unknown guest']){
+   const bad=await save([...rows.slice(0,-1),{...rows.at(-1),speaker,presenter:1}])
+   assert.ok(bad.issue)
+   assert.equal((await submit(bad)).status,422)
+ }
+ assert.equal(queue.length,0)
+ assert.equal(balanceOf(f),100000)
+ const collapsed=await save(rows.map((s,i)=>({...s,speaker:names[i%2]})))
+ assert.match(collapsed.issue,/No assigned dialogue/)
+ assert.equal((await submit(collapsed)).status,422)
+ const initial=await save(rows)
+ const choices=initial.cuts.at(-1).direction.voices
+ assert.equal(choices.length,7)
+ // A review reply swaps all speaker labels and edits one sentence. The saved panel owns the roles.
+ const agentId=randomUUID(),teamId=randomUUID()
+ for(const [name,value] of Object.entries({VIDEO_TEAM_ID:teamId,VIDEO_TEAM_SITE:'example.org'})){
+   const previous=process.env[name];process.env[name]=value
+   t.after(()=>{if(previous)process.env[name]=previous;else delete process.env[name]})
+ }
+ const app={organizationId:org,partitionKey:org,ownedBy:f.ownerId}
+ f.rows.set(teamId,{...app,id:teamId,entityName:'Team',members:[{entityName:'Agent',id:agentId}],webSites:['example.org'],visibility:1,publishAudience:1})
+ f.rows.set('setting-web-sites',{...app,id:'setting-web-sites',entityName:'Setting',entityType:'WebSites',value:{domains:['example.org']}})
+ f.rows.set(agentId,{...app,id:agentId,entityName:'Member',entityType:'Agent',agentVersion:1,status:1,name:'Director',instruction:'Test direction',defaultModel:'@default:standard'})
+ f.db.gateway={url:'https://router.example/v1',key:'router'}
+ const reply=rows.map((s,i)=>({...s,speaker:names[i%2],presenter:1,voice:i===1?'New line.':i===2?rows[0].voice:s.voice}))
+ f.db.fetch=async()=>Response.json({choices:[{message:{content:JSON.stringify({summary:'Edit a line',shots:reply})}}],usage:{cost:0.001}})
+ const answer=await (await alice(path+'/chat','POST',{messages:[{role:'user',content:'Change line 2'}],agentId})).text()
+ const proposal=await (await alice(path+'/'+answer.match(/Edit #([0-9a-f-]{36})/)![1])).json()
+ assert.deepEqual(proposal.shots.map((s:any)=>s.speaker),rows.map(s=>s.speaker))
+ assert.equal(proposal.shots[1].voice,'New line.')
+ for(const [i,name] of names.entries())assert.equal(choices.find((v:any)=>v.key===name).id,participants[i])
+ const heard:string[]=[],mixed:string[][]=[]
+ let interrupt=true
+ const run=async(v:any)=>{
+   assert.equal((await submit(v)).status,202)
+   return runVideo(f.db.data,f.db.sourceFiles!,org,member,queue.at(-1)!,t.signal,async()=>{throw Error('unexpected clip')},
+    async(rows,load,signal,direction,progress,read,pass)=>{
+      if(pass?.stage==='voice'){
+        const keys=[]
+        for(const s of rows)keys.push((await read!(s)).bytes.toString().split('\0')[0])
+        mixed.push(keys)
+        pass.durations=rows.map(s=>s.seconds)
+        return Buffer.from(keys.join(','))
+      }
+      assert.equal(pass?.track?.toString(),mixed.at(-1)!.join(','))
+      return Buffer.from('movie')
+    },async(_,s,sample)=>{
+      if(interrupt&&heard.length===6){interrupt=false;throw Error('interrupted')}
+      const name=sample!.audio.toString().slice(3)
+      heard.push(name)
+      return {bytes:pcm(name),rate:24000}
+    })
+ }
+ assert.equal(await run(initial),false)
+ const retry=await get()
+ assert.equal(retry.narration.reused,6)
+ assert.equal(retry.narration.turns,4)
+ assert.ok(retry.pass.limit>0&&retry.pass.limit<initial.pass.limit)
+ assert.ok(await run(retry))
+ assert.deepEqual(heard,order.map(i=>names[i]))
+ assert.deepEqual(mixed[0],heard)
+ assert.ok(await run(await get())) // final export
+ const balance=balanceOf(f)
+ const reordered=rows.toReversed().map(s=>({...s,visual:'A wide panel shot',seconds:4}))
+ const visuals=await save(reordered,choices)
+ assert.equal(visuals.pass.limit,0)
+ assert.deepEqual(visuals.pass.recordedShots,reordered.map(s=>s.id))
+ assert.equal(visuals.narration.reused,10)
+ assert.ok(await run(visuals))
+ assert.deepEqual(mixed[1],heard.toReversed())
+ assert.equal(balanceOf(f),balance)
+ const edited=reordered.map((s,i)=>i===3?{...s,voice:'New words.'}:s)
+ const change=await save(edited,choices)
+ assert.equal(change.narration.turns,1)
+ assert.equal(change.narration.reused,9)
+ assert.ok(await run(change))
+ assert.deepEqual(heard.slice(10),[edited[3].speaker])
+ const undo=await save(reordered,choices)
+ assert.equal(undo.narration.reused,10)
+ assert.equal(undo.pass.limit,0)
+ const requested=edited.map((s,i)=>i===1?{...s,retake:randomUUID()}:s)
+ const retake=await save(requested,choices)
+ assert.equal(retake.narration.turns,1)
+ assert.ok(await run(retake))
+ assert.deepEqual(heard.slice(11),[edited[1].speaker])
+ // A changed sample cannot be silently billed against an all-reused quote.
+ const before=await save(requested,choices)
+ assert.equal(before.pass.limit,0)
+ const person=participants[4],fileId=randomUUID()
+ Object.assign(f.rows.get('member-audio-'+person)!,{fileId})
+ files.set(org+'/member-audio/'+person+'/'+fileId,Buffer.from('ID3New reference'))
+ assert.equal((await submit(before)).status,409)
+ const after=await get()
+ assert.equal(after.narration.turns,2)
+ assert.equal(after.narration.reused,8)
+ assert.ok(await run(after))
+ assert.deepEqual(heard.slice(12),['New reference','New reference'])
+ // An incomplete queued roster must stop before any paid request, even for a missing last speaker.
+ const broken=await save(requested.map(s=>({...s,voice:'Again '+s.voice})),choices)
+ const credits=balanceOf(f)
+ assert.equal((await submit(broken)).status,202)
+ const id=queue.at(-1)!
+ f.rows.get(id)!.bindings.pop()
+ let calls=0
+ assert.equal(await runVideo(f.db.data,f.db.sourceFiles!,org,member,id,t.signal,
+   async()=>{throw Error('no clips')},async()=>{calls++;return Buffer.from('unexpected')}),false)
+ assert.equal(calls,0)
+ assert.match((await get()).job.error,/Check the selected voice/)
+ assert.equal(balanceOf(f),credits)
+})
+
+test('validate resolved cast IDs after aliases, retained panel assignments and deliberate overrides',async()=>{
+ const {castFor,retainRoles}=await import('../packages/api/dist/video-cast.js')
+ const model='heygen/heygen-voice-1'
+ const people=['Adrian Vale','Rachel Stein','Sam Blue','Avery Rose','Rae Lin','Rae Clark','Max Cole'].map(name=>({name,id:randomUUID(),fileId:randomUUID(),kind:'Agent'}))
+ const line=(speaker:string,i:number)=>({...shot,speaker,id:'s'+i,voice:'Line '+i+'.'})
+ const cast=(n:number)=>people.slice(0,n).map(p=>p.id)
+ const panel={...start,direction:{participants:cast(7)},shots:people.map((p,i)=>line(p.name,i))}
+ const duo={...start,direction:{participants:cast(2)},shots:['Adrian Vale','Adrian'].map(line)}
+ assert.match(castFor(duo,people,model).issue!,/Rachel Stein/)
+ retainRoles(undefined,panel,people)
+ const changed={...panel,direction:structuredClone(panel.direction),shots:['Adrian Vale','Rachel Stein','Adrian Vale'].map(line)}
+ retainRoles(panel,changed,people)
+ assert.match(castFor(changed,people,model).issue!,/Sam Blue/)
+ const confirmed={...changed,direction:{...changed.direction,voices:people.slice(0,2).map(p=>({key:p.name,id:p.id,confirmed:1 as const}))}}
+ retainRoles(changed,confirmed,people)
+ assert.equal(castFor(confirmed,people,model).issue,undefined)
+ const reduced={...confirmed,direction:structuredClone(confirmed.direction),shots:[line('Adrian Vale',0)]}
+ retainRoles(confirmed,reduced,people)
+ assert.match(castFor(reduced,people,model).issue!,/Rachel Stein/)
+})
+
+test('speech rejects silent, clipped, malformed and truncated PCM before caching',async t=>{
+ const {speakLine}=await import('../packages/api/dist/video-voice.js')
+ for(const bytes of [Buffer.alloc(88000),Buffer.alloc(9000,Buffer.from([255,127])),Buffer.alloc(301),Buffer.from('RIFF'.repeat(4000))]){
+  await assert.rejects(speakLine('test','heygen/heygen-voice-1',{...shot,voice:'Hi.'},t.signal,undefined,
+    async()=>new Response(new Uint8Array(bytes),{headers:{'content-type':'audio/pcm; rate=44100'}})),/Silent|Invalid/)
+ }
+})
+
+test('poll has constant storage cost and a dead task reconciles a started render once',async()=>{
+ const {alice,org,member,path,f,render,queue}=setup()
+ const rows=Array.from({length:60},(_,i)=>({...shot,id:'r'+i,seconds:3,visual:'Scene '+i}))
+ assert.ok((await alice(path,'PUT',{...start,shots:rows,direction:{shortForm:1}})).ok)
+ assert.equal((await render()).status,202)
+ const job=f.rows.get(queue[0])!
+ let reads=0
+ f.db.sourceFiles!.read=async()=>{reads++;return undefined}
+ const poll=async()=>await (await alice(path+'/render','POST',{statusJobId:job.id})).json()
+ assert.equal((await poll()).progress.status,0)
+ assert.equal(reads,0)
+ Object.assign(job,{status:2,updatedAt:new Date().toISOString()})
+ f.rows.set(job.taskId,{id:job.taskId,entityName:'WorkerTask',organizationId:org,submittedBy:member,type:'http.video.render',
+   input:{jobId:job.id},status:'failed',executionAttemptCount:2})
+ assert.equal((await poll()).refresh,true)
+ assert.equal((await (await alice(path)).json()).job.status,-2)
+ const reconcile=()=>alice(path+'/render','POST',{failedJobId:job.id})
+ assert.equal((await reconcile()).status,200)
+ assert.equal((await reconcile()).status,409)
+ assert.equal(balanceOf(f),100000)
+ assert.equal((await render()).status,202)
+ assert.equal(queue.length,2)
+})
+
+test('repair a missing establishing preview and settle delayed siblings before returning failure',async t=>{
+ studio(t)
+ const {alice,path,f,queue,org,member,files}=setup()
+ const rows=[{...shot,id:'first',visual:'A tower'},{...shot,id:'second',visual:'A mountain'}]
+ assert.ok((await alice(path,'PUT',{...start,shots:rows,direction:{production:1}})).ok)
+ const put=f.db.sourceFiles!.put
+ let fail=true,calls=0
+ f.db.sourceFiles!.put=async(k,b)=>{
+   if(fail&&k.endsWith('.jpg')){fail=false;throw Error('simulated lost derivative')}
+   return put(k,b)
+ }
+ const run=async()=>{
+   const v=await (await alice(path)).json()
+   assert.equal((await alice(path+'/render','POST',{revision:1,model:v.model,stage:v.pass.next,limit:v.pass.limit,approved:true})).status,202)
+   return runVideo(f.db.data,f.db.sourceFiles!,org,member,queue.at(-1)!,t.signal,async()=>{throw Error('unexpected footage')},
+    undefined,undefined,async()=>{
+      calls++
+      if(calls===2)throw Error('failed draw')
+      if(calls===3)await new Promise(resolve=>setTimeout(resolve,50))
+      return {bytes:PNG,usd:.03}
+    },async()=>({bible:{setting:'A lake.',wardrobe:{},seating:'A raft.',establishing:'Lake at dawn.'},usd:.01}))
+ }
+ assert.equal(await run(),false)
+ assert.equal(calls,1)
+ assert.equal(await run(),false)
+ assert.equal(calls,3)
+ assert.equal([...files.keys()].filter(k=>k.endsWith('.jpg')).length,2)
+ const invoice=[...f.rows.values()].find(r=>r.entityName==='CreditUsage'&&r.ownerId===queue[1])!
+ assert.equal(invoice.breakdown[0].images,1)
+ assert.equal(await run(),true)
+ assert.equal(calls,4)
 })

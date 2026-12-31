@@ -2,15 +2,15 @@ import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import type {Container} from '@azure/cosmos'
 import {owns,uuidPattern} from './credentials.js'
-import type {Cut,Shot} from './videos.js'
-import {heygen,VoiceError} from './video-voice.js'
+import type {Cut} from './videos.js'
+import {heygen,speakerKey,VoiceError} from './video-voice.js'
 
 export type Speaker={id:string;name:string;handle?:string;kind:string;fileId:string;digest?:string;transcript?:string;avatar?:string;sheetId?:string;gender?:string}
 type Profile={id:string;entityName:string;entityType?:string;name?:string;firstName?:string;lastName?:string;handle?:string;avatar?:string;sheetId?:string;gender?:string;organizationId:string;partitionKey:string
   solutionId?:string;ownedBy?:string;createdBy?:string;pending?:boolean;garbageBinAt?:string}
 type Recording=Profile & {memberId:string;fileId:string;digest?:string;transcript?:string}
 export type Binding={key:string;id:string;fileId:string;transcript?:string}
-export const speakerKey=(s:Shot)=>s.speaker?.trim()||'Voice '+(s.presenter??1)
+export {speakerKey}
 const normalize=(v:string)=>v.trim().toLowerCase().replace(/^@/,'').replace(/\s+/g,' ')
 export const samplePath=(org:string,b:Pick<Binding,'id'|'fileId'>)=>org+'/member-audio/'+b.id+'/'+b.fileId
 
@@ -67,7 +67,8 @@ export function castNames(selected:Speaker[]){
   const used=new Set<string>()
   return selected.map((p,i)=>{
     let name=p.name.slice(0,40).trim()
-    if(used.has(normalize(name)))name='Speaker '+(i+1)
+    const duplicate=selected.some((other,j)=>i!==j&&normalize(other.name.slice(0,40))===normalize(name))
+    if(duplicate)name=p.handle&&p.handle.length<40?'@'+p.handle:'Speaker '+(i+1)
     let n=i+1
     while(used.has(normalize(name)))name='Speaker '+n++
     used.add(normalize(name))
@@ -86,54 +87,78 @@ export function castFor(cut:Cut,people:Speaker[],model?:string){
   const preset=new Set<string>()
   if(!selected)issue=unavailableVoice
   if(model===heygen&&selected){
-    // Resolve explicit choices and name matches before assigning unnamed roles in speaking order.
+    if(!selected.length&&cut.direction?.voices?.some(v=>v.id!=='preset'&&!keys.includes(v.key)))
+      issue='A saved voice no longer matches a speaker. Check the speaker labels and voice choices in Cast.'
+    const panel=selected.length>2
+    if(panel&&cut.shots.some(s=>s.voice.trim()&&!s.speaker?.trim()))
+      issue='Choose a speaker on every spoken shot. A screen position cannot identify a panelist.'
+    if(!issue&&selected.length>1&&cut.shots.some(s=>s.voice.trim()&&!s.speaker?.trim()&&!s.presenter&&!cut.direction?.voices?.some(v=>v.key===speakerKey(s))))
+      issue='Choose a speaker for each spoken shot in Form. A line is missing its cast assignment.'
+    if(!issue&&selected.length>1&&keys.length===1&&cut.shots.filter(s=>s.voice.trim()).length>1&&
+        !cut.direction?.voices?.some(v=>v.key===keys[0]))
+      issue='Every spoken line uses '+keys[0]+'. Check the speakers on your shots or confirm one voice for this role in Cast.'
+    // Layout seats repeat on a panel. Only saved role bindings and unique names identify panelists.
     for(const key of keys){
       const choice=cut.direction?.voices?.find(v=>v.key===key)
       if(choice?.id==='preset'){preset.add(key);continue}
       const name=normalize(key)
       const named=names.findIndex(n=>normalize(n)===name)
+      // Legacy two-seat scripts may begin with presenter 2.
+      if(!choice&&selected.length===2&&/^Voice [12]$/.test(key)&&cut.shots.some(s=>!s.speaker&&s.presenter&&speakerKey(s)===key)){
+        assigned.set(key,selected[Number(key.slice(-1))-1])
+        continue
+      }
       const matches=choice?pool.filter(p=>p.id===choice.id):named>=0?[selected[named]]:
         pool.filter(p=>normalize(p.name)===name||p.handle&&normalize(p.handle)===name)
       if(!choice&&!matches.length&&!name.includes(' '))matches.push(...pool.filter(p=>normalize(p.name).split(' ')[0]===name))
       const p=matches[0]
-      if((choice&&!p)||matches.length>1&&(!p.digest||matches.some(x=>x.digest!==p.digest))){
+      if((choice&&!p)||matches.length>1&&(panel||!p.digest||matches.some(x=>x.digest!==p.digest))){
         issue='Choose a voice sample for '+key+' or select Preset in Form.'
       }else if(p)assigned.set(key,p)
     }
     const unused=selected.filter(person=>![...assigned.values()].includes(person))
     for(const key of keys){
-      const p=preset.has(key)?undefined:assigned.get(key)??unused.shift()
+      const p=preset.has(key)?undefined:assigned.get(key)??(panel?undefined:unused.shift())
       if(p){
         labels.push(key+' · '+(selected.length||cut.direction?.voices?.some(v=>v.key===key)?p.name:'member sample'))
         bindings.push({key,id:p.id,fileId:p.fileId})
       }else if(selected.length&&!preset.has(key)){
-        issue??='Choose a voice for '+key+' or add another member to Cast.'
+        issue??='Choose a voice for '+key+' in Cast, or set Speaker on the shot.'
       }else labels.push(key+' · preset')
+    }
+    const digests=selected.map(p=>p.digest).filter(Boolean)
+    if(!issue&&new Set(digests).size<digests.length)
+      issue='Two cast members have the same recording. Replace the duplicate sample in Cast.'
+    const missing=missingRoles(cut,bindings)
+    if(!issue&&missing.length){
+      const absent=selected.filter(p=>missing.includes(p.id)).map(p=>p.name)
+      issue='No assigned dialogue for '+absent.join(', ')+'. Check each speaker, or explicitly choose every speaking role under Voice for in Cast.'
     }
   }
   const token=model===heygen?createHash('sha256').update(JSON.stringify(bindings)).digest('hex'):undefined
   return {bindings,labels,issue,token}
 }
 
-/**
- * Who each speaker of a cut is, for their photo on the slides: the creator's explicit choice, then a name the director
- * was given, then a name or handle match, then the remaining cast in speaking order. Never decides a voice.
- */
+// A saved automatic mapping (including legacy mappings) is never approval to silence a participant.
+export function missingRoles(cut:Cut,bindings:Binding[]){
+  const ids=cut.direction?.participants??[]
+  const keys=new Set(cut.shots.filter(s=>s.voice.trim()).map(speakerKey))
+  if(!keys.size||!ids.length)return []
+  const spoken=new Set(bindings.filter(b=>keys.has(b.key)).map(b=>b.id))
+  if([...keys].every(key=>cut.direction?.voices?.some(v=>v.key===key&&v.confirmed===1)))return []
+  return ids.filter(id=>!spoken.has(id))
+}
+
+// The same person supplies both the picture and the voice. A coincidental directory
+// match outside the selected cast never grants access to a member's picture.
 export function castMembers(cut:Cut,people:Speaker[]){
   const members=new Map<string,Speaker>()
-  const selected=selectedVoices(cut.direction?.participants,people)??[]
-  const names=castNames(selected)
-  const keys=[...new Set(cut.shots.filter(s=>s.voice.trim()).map(speakerKey))]
-  const unused=[...selected]
-  const take=(key:string,p:Speaker|undefined)=>{if(!p)return;members.set(key,p);const i=unused.indexOf(p);if(i>=0)unused.splice(i,1)}
-  for(const key of keys){
-    const choice=cut.direction?.voices?.find(v=>v.key===key)
-    if(choice?.id==='preset')continue
-    const name=normalize(key), named=names.findIndex(n=>normalize(n)===name)
-    take(key,choice?people.find(p=>p.id===choice.id):named>=0?selected[named]:
-      selected.find(p=>normalize(p.name)===name||p.handle&&normalize(p.handle)===name||normalize(p.name).split(' ')[0]===name))
+  const {bindings}=castFor(cut,people,heygen)
+  for(const b of bindings){
+    if(!cut.direction?.participants?.length&&!cut.direction?.voices?.some(v=>v.key===b.key&&v.id===b.id))continue
+    const person=people.find(p=>p.id===b.id)
+    if(person)members.set(b.key,person)
   }
-  for(const key of keys)if(!members.has(key)&&!cut.direction?.voices?.some(v=>v.key===key&&v.id==='preset'))take(key,unused[0])
   return members
 }
 
@@ -142,12 +167,44 @@ export async function loadCast(data:Container,org:string,owner:string,solution:s
   const samples=new Map<string,{audio:Buffer;transcript?:string}>()
   if(!bindings.length)return samples
   const members=await voiceDirectory(data,org,owner,solution)
+  const owners=new Map<string,string>()
   for(const entry of bindings){
     const person=members.find(m=>m.id===entry.id&&m.fileId===entry.fileId)
     if(!person)throw new VoiceError('A speaker sample changed. Refresh the video and check the cast.')
     const bytes=await read(samplePath(org,entry),4194305)
     if(!bytes?.length||bytes.length>4194304)throw new VoiceError('A speaker sample is unavailable. Check the member recording.')
+    const digest=createHash('sha256').update(bytes).digest('hex')
+    if(owners.has(digest)&&owners.get(digest)!==entry.id)
+      throw new VoiceError('Different speakers have identical audio samples. Check Cast before recording.')
+    owners.set(digest,entry.id)
     samples.set(entry.key,{audio:await convert(bytes),transcript:person.transcript??entry.transcript})
   }
   return samples
+}
+
+// Keep generic roles such as Host and Guest with their original cast when an edit reorders dialogue.
+// Reordering the cast itself or changing a voice choice is an explicit remap.
+export function retainRoles(previous:Cut|undefined,next:Cut,people:Speaker[]){
+  const d=next.direction
+  if(!d?.participants?.length)return
+  const rolesBefore=previous?.shots.filter(s=>s.voice.trim()).map(speakerKey)??[]
+  const rolesNow=next.shots.filter(s=>s.voice.trim()).map(speakerKey)
+  const changed=JSON.stringify([...new Set(rolesBefore)].sort())!==JSON.stringify([...new Set(rolesNow)].sort())||
+    JSON.stringify(previous?.direction?.participants)!==JSON.stringify(d.participants)
+  if(changed&&d.voices)d.voices=d.voices.map(({key,id})=>({key,id}))
+  // Pin the resolved IDs for every size of cast. Older cuts may predate saved roles.
+  const roles=new Set(rolesNow)
+  const choices=(d.voices??[]).filter(v=>roles.has(v.key))
+  if(previous&&JSON.stringify(previous.direction?.participants)===JSON.stringify(d.participants)&&
+    JSON.stringify(previous.direction?.voices?.filter(v=>v.confirmed)??[])===JSON.stringify(d.voices?.filter(v=>v.confirmed)??[])){
+    const before=castFor(previous,people,heygen)
+    if(!before.issue)for(const {key,id} of before.bindings)
+      if(roles.has(key)&&!choices.some(v=>v.key===key))choices.push({key,id})
+  }
+  if(choices.length)d.voices=choices
+  else delete d.voices
+  const resolved=castFor(next,people,heygen)
+  if(!resolved.issue)for(const {key,id} of resolved.bindings)
+    if(!choices.some(v=>v.key===key))choices.push({key,id})
+  if(choices.length)d.voices=choices
 }

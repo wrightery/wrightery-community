@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob'
 import { QueueClient, StorageSharedKeyCredential as QueueCredential } from '@azure/storage-queue'
 
-// The v2 marker also makes a legacy executor's strict v1 input parser fail closed.
-export function videoTaskContract(jobId:string, development:boolean) {
-  return development ? {typeVersion:2,input:{jobId,renderContract:2}} : {typeVersion:1,input:{jobId}}
+// Both environments require a worker that validates the cast and reuses reviewed audio.
+export function videoTaskContract(jobId:string) {
+  return {typeVersion:3,input:{jobId,renderContract:3}}
 }
 
 export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
@@ -49,7 +49,7 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
     }} : {}),
     ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {guardDevRenders:profile==='development',render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
       const task = {schemaVersion:1,id,entityName:'TaskRequest',organizationId,createdBy,
-        createdAt:new Date().toISOString(),type:'http.video.render',...videoTaskContract(jobId,profile==='development')}
+        createdAt:new Date().toISOString(),type:'http.video.render',...videoTaskContract(jobId)}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
     }} : {}),
     ...(socialQueue ? { social: (async (id: string, organizationId: string, createdBy: string) => {
