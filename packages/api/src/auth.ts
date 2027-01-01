@@ -17,6 +17,7 @@ import { active, connectionStatus, matches, providersOf, signInsOf, uuid, uuidPa
 import { verifySession } from './session.js'
 import { access, providerMap, type Extension } from './members.js'
 import { agentStore, type Database } from './store.js'
+import { videoStyle } from './video-style.js'
 import { memberModelSettings, modelSettings } from './settings.js'
 import { capabilities } from './capabilities.js'
 import { commands } from './commands.js'
@@ -122,6 +123,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     return { organizationId, userId, credential,
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
+      videoStyle: videoStyle(db.settings,organizationId,userId,solutionId).handle,
       videos: videos(db, organizationId, userId, solutionId, async (request, agentId, prepare, shortForm, referenceGuide) => {
         const crew = extension ? solutionId && extension.videoTeam?.(solutionId)
           : { id: process.env.VIDEO_TEAM_ID, site: process.env.VIDEO_TEAM_SITE }

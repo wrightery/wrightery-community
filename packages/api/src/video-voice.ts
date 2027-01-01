@@ -7,6 +7,7 @@ import {spokenTurns} from './video-studio.js'
 
 export const speakerKey=(s:Shot)=>s.speaker?.trim()||'Voice '+(s.presenter??1)
 export const offlineVoice='local/kokoro'
+export const heygenPcmRate=44100
 export const heygen='heygen/heygen-voice-1'
 export type VoicePlan={model:string; rate:number; characters:number; turns:number; reused?:number; usd:number}
 export type VoiceAudio={bytes:Buffer; rate?:number}
@@ -81,7 +82,7 @@ export async function speakLine(key:string,model:string,shot:Shot,signal:AbortSi
       const bytes=Buffer.from(await response.arrayBuffer())
       const type=response.headers.get('content-type')??''
       if(bytes.length<256||bytes.length>16*1024*1024||/json|text\//.test(type))throw new VoiceError('The speech provider returned invalid audio.')
-      const rate=Number(/rate=(\d+)/i.exec(type)?.[1])||44100
+      const rate=Number(/rate=(\d+)/i.exec(type)?.[1])||heygenPcmRate
       if(pcm)validatePcm(bytes,rate)
       return pcm?{bytes,rate}:{bytes}
     }

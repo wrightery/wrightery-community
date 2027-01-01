@@ -42,6 +42,30 @@ function setup(id:string=randomUUID()){
  return {f,org,id,member,alice,bob,path,balance,queue,files,render,run,count:()=>paid}
 }
 
+test('video style is private, supports deliberate blanks and can return to platform defaults',async()=>{
+ const {alice,bob,path}=setup()
+ const key='/v1/me/video-style'
+ const read=async()=> (await alice(key)).json()
+ const initial=await read()
+ assert.equal(initial.instructions,null)
+ assert.match(initial.defaultInstructions,/first second/)
+ assert.ok(initial.defaultInstructions.length <= 2000)
+ assert.ok((await alice(key,'PUT',{instructions:initial.defaultInstructions})).ok)
+ assert.equal((await read()).instructions,initial.defaultInstructions)
+ assert.equal((await alice(key,'PUT',{instructions:'x'.repeat(2001)})).status,400)
+ assert.equal((await alice(key,'PUT',{instructions:'My personal style'})).status,200)
+ assert.equal((await (await bob(key)).json()).instructions,null)
+ assert.equal((await alice(path,'PUT',{...start,direction:{onScreenText:1,sound:2}})).status,400)
+ assert.ok((await alice(path,'PUT',{...start,direction:{instructions:'',onScreenText:1}})).ok)
+ const view=await (await alice(path)).json()
+ assert.equal(view.videoInstructions,'My personal style')
+ assert.equal(view.cuts[0].direction.instructions,'')
+ assert.ok((await alice(key,'PUT',{instructions:''})).ok)
+ assert.equal((await read()).instructions,'')
+ assert.ok((await alice(key,'PUT',{instructions:null})).ok)
+ assert.deepEqual(await read(),initial)
+})
+
 test('existing video GUIDs still open for their owner only',async()=>{
  const {alice,bob,path}=setup('706b0006-1234-8abc-8000-123456789abc')
  assert.ok((await alice(path,'PUT',start)).ok)
@@ -550,6 +574,20 @@ test('short planning asks for length, preserves existing shots and fills the exa
  assert.match(await reply({mode:'storyboard'}),/Edit #/)
  assert.match(prompt,/Choose a natural runtime/)
  assert.match(prompt,/two peers/)
+ const defaults=(await (await alice('/v1/me/video-style')).json()).defaultInstructions
+ assert.equal((await (await alice(path)).json()).videoInstructions,defaults)
+ assert.ok(prompt.includes(defaults))
+ assert.ok((await alice('/v1/me/video-style','PUT',{instructions:'Use warm colors'})).ok)
+ await reply({mode:'storyboard'})
+ assert.match(prompt,/Use warm colors/)
+ assert.doesNotMatch(prompt,/Make the first second count/)
+ const styleDraft={mode:'storyboard',revision:'1',duration:'',brief:'Sunrise',onScreenText:'1'}
+ await reply({...styleDraft,instructions:'Blue palette'})
+ assert.match(prompt,/Blue palette/)
+ assert.match(prompt,/Leave caption empty/)
+ assert.doesNotMatch(prompt,/Use warm colors/)
+ await reply({...styleDraft,instructions:''})
+ assert.doesNotMatch(prompt,/Blue palette|Use warm colors|Make the first second count/)
  const narrator=f.members[0].userId
  Object.assign(f.rows.get(narrator)!,{name:'Alex King'})
  const key='member-audio-'+narrator
@@ -1768,6 +1806,7 @@ test('picture commands hold one slide across tabs, reject stale approval and do 
  assert.equal((await picture('open')).status,200)
  assert.equal((await view()).pictureReview.shotId,'two')
  assert.equal((await picture('open',1,'one')).status,409)
+ assert.equal((await alice(path,'PUT',{...start,revision:1,direction:{slideSet:randomUUID()}})).status,409)
  const redirect=(from:string,shotId:string,revision=1)=>alice(path,'PUT',{revision,pictureReview:{action:'retarget',from,shotId}})
  assert.equal((await redirect('other','one')).status,409)
  assert.equal((await redirect('two','one')).status,200)
@@ -1826,4 +1865,198 @@ test('scoped director conversation produces a proposal only for the held picture
   const unchanged=await (await alice(path)).json()
   assert.equal(unchanged.pictureReview.shotId,'two')
   assert.deepEqual(unchanged.cuts.at(-1).shots,shots)
+})
+
+test('recreate all slides quotes a fresh set, waits for approval, and preserves prior pictures for undo',async t=>{
+ studio(t)
+ const {f,path,alice,org,member,queue,files}=setup()
+ const initial={...start,shots:[shot,{...shot,id:'two',visual:'Tree near lake'}],direction:{production:1}}
+ const get=async()=> (await alice(path)).json()
+ const draw=(v:any,patch={})=>alice(path+'/render','POST',{revision:v.cuts.at(-1).revision,model:v.model,
+   stage:'keyframes',limit:v.pass.limit,castToken:v.castToken,approved:true,...patch})
+ const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,async()=>{throw Error('no clips')},
+   async()=>{throw Error('no preview')},undefined,async()=>({bytes:PNG,usd:.02}),async(_,input)=>{
+     if(i===0)assert.equal(input.redraw,undefined)
+     else{
+       assert.equal(input.brief,'Sunset by the water')
+       assert.deepEqual(input.redraw,{description:'Blue sky',instructions:'Use watercolors'})
+     }
+     return {bible:{setting:'River',wardrobe:{},seating:'One table',establishing:'Wide shot'},usd:.01}
+   })
+ assert.ok((await alice(path,'PUT',initial)).ok)
+ const draft=await get()
+ assert.equal((await draw(draft)).status,202)
+ assert.ok(await play(0))
+ const old=await get(), before=new Set(files.keys())
+ assert.equal(old.pass.next,'picture')
+ const redo={...initial,revision:1,brief:'Sunset by the water',description:'Blue sky',
+   direction:{...initial.direction,slideSet:randomUUID(),instructions:'Use watercolors'}}
+ assert.equal((await alice(path,'PUT',{...redo,direction:{slideSet:'bad'}})).status,400)
+ assert.ok((await alice(path,'PUT',redo)).ok)
+ assert.equal((await alice(path,'PUT',redo)).status,409)
+ const next=await get()
+ assert.equal(next.pass.next,'keyframes')
+ assert.equal(next.pass.keyframes.missing,2)
+ assert.equal(next.pass.keyframes.reference,1)
+ assert.equal(next.pass.limit,old.pass.keyframes.recreateLimit)
+ assert.equal(next.pass.limit,draft.pass.limit)
+ assert.equal((await draw(old)).status,409)
+ assert.equal((await draw(next,{stage:undefined})).status,409)
+ assert.equal((await draw(next,{approved:false})).status,409)
+ assert.equal(queue.length,1)
+ assert.equal((await draw(next)).status,202)
+ assert.equal((await alice(path,'PUT',{...redo,revision:2,direction:{slideSet:randomUUID()}})).status,409)
+ assert.ok(await play(1))
+ const refreshed=await get()
+ assert.equal(refreshed.pass.next,'picture')
+ assert.equal(refreshed.pass.pictureId,undefined)
+ assert.equal(refreshed.pass.keyframes.missing,0)
+ assert.equal(queue.length,2)
+ assert.ok([...before].every(k=>files.has(k)))
+ assert.equal([...files.keys()].filter(k=>!before.has(k)&&k.endsWith('.png')).length,3)
+ assert.equal((await (await alice(path+'/render','POST',{frame:0})).json()).drawn,true)
+ assert.ok((await alice(path,'PUT',{...initial,revision:2})).ok)
+ assert.equal((await get()).pass.keyframes.missing,0)
+})
+
+test('adding an off-camera voice keeps the saved pictures, including each frame preview, without charging',async t=>{
+ studio(t)
+ const {f,path,alice,org,member,queue,files}=setup()
+ const id=randomUUID(),sample='member-audio-'+id,scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
+ f.rows.set(id,{...scope,id,entityName:'Member',entityType:'Agent',name:'Robin',avatar:'portrait.jpeg'})
+ f.rows.set(sample,{...scope,id:sample,entityName:'MemberAudioSample',memberId:id,fileId:randomUUID()})
+ const get=async()=> (await alice(path)).json()
+ const rows=Array.from({length:14},(_,i)=>({...shot,id:'s'+i,voice:'Line '+i,speaker:'Robin',visual:'Martian city '+i}))
+ const direction={shortForm:1,production:3}
+ const old={...start,shots:rows,direction}
+ assert.ok((await alice(path,'PUT',old)).ok)
+ const v=await get()
+ assert.equal((await alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration.model,stage:'keyframes',
+   limit:v.pass.limit,castToken:v.castToken,approved:true})).status,202)
+ assert.ok(await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[0],t.signal,async()=>{throw Error('no clips')},
+   async()=>{throw Error('no preview')},undefined,async()=>({bytes:PNG,usd:.02}),
+   async()=>({bible:{setting:'Mars',wardrobe:{},seating:'None',establishing:'Wide'},usd:.01})))
+ const cost=balanceOf(f),size=files.size
+ const add={...old,revision:1,direction:{...direction,participants:[id]}}
+ assert.ok((await alice(path,'PUT',add)).ok)
+ const saved=await get()
+ assert.equal(saved.pass.next,'picture')
+ assert.equal(saved.pass.keyframes.total,14)
+ assert.equal(saved.pass.keyframes.missing,0)
+ assert.equal(saved.pass.limit,0)
+ assert.equal(saved.pass.castPreview,1)
+ for(let frame=0;frame<14;frame++)assert.equal((await (await alice(path+'/render','POST',{frame})).json()).drawn,true)
+ assert.equal(files.size,size)
+ assert.equal(queue.length,1)
+ assert.equal(balanceOf(f),cost)
+ // A visible change on one slide must leave the other thirteen alone.
+ assert.ok((await alice(path,'PUT',{...add,revision:2,shots:rows.map((s,i)=>i===3?{...s,visual:'Robin on Mars'}:s)})).ok)
+ const next=await get()
+ assert.equal(next.pass.keyframes.missing,1)
+ assert.equal((await (await alice(path+'/render','POST',{frame:3})).json()).drawn,false)
+ assert.equal((await (await alice(path+'/render','POST',{frame:4})).json()).drawn,true)
+})
+
+test('cast recording survives a lost acknowledgement and resumes an orphaned take at a lower quote',async t=>{
+ studio(t)
+ const ctx=setup(),{f,path,org,member,files,alice,queue}=ctx
+ const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
+ const id=randomUUID(),key='member-audio-'+id,fileId=randomUUID()
+ f.rows.set(id,{...scope,id,entityName:'Member',entityType:'Agent',name:'Lee'})
+ f.rows.set(key,{...scope,id:key,entityName:'MemberAudioSample',memberId:id,fileId})
+ files.set(org+'/member-audio/'+id+'/'+fileId,Buffer.from('ID3sample'))
+ const store=f.db.sourceFiles!
+ store.read=async k=>files.get(k)??(k.includes('/keyframes/')?PNG:undefined)
+ const info=new Map()
+ store.put=async(k,b,metadata)=>{files.set(k,Buffer.from(b));if(metadata)info.set(k,{...metadata,size:b.length})}
+ store.takeInfo=async k=>info.get(k)
+ const shots=[1,2,3,4].map(i=>({...shot,id:'s'+i,voice:'Line '+i,visual:'View '+i}))
+ assert.ok((await alice(path,'PUT',{...start,direction:{participants:[id]},shots})).ok)
+ const get=async()=> (await alice(path)).json()
+ const quote=await machineCheck(ctx,await get(),t.signal)
+ const submit=(v:any)=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
+   stage:'picture',pictureId:v.pass.pictureId,limit:v.pass.limit,castPreview:1,castReview:'record',approved:true})
+ assert.equal((await submit(quote)).status,202)
+ const item=f.db.data.item.bind(f.db.data)
+ let transient=true,lost=true,blocked=true
+ Object.assign(f.db.data,{item:(k:string,pk:string)=>{
+   const original=item(k,pk)
+   if(k!==queue[1])return original
+   const replace=original.replace.bind(original)
+   return Object.assign(original,{replace:async (doc:any,opts:any)=>{
+     if(doc.status===2&&doc.spoken===1&&transient){transient=false;throw Error('timeout')}
+     if(doc.status===2&&doc.spoken===2&&lost){lost=false;await replace(doc,opts);throw Error('timeout after commit')}
+     if(doc.status===2&&doc.spoken===3&&blocked)throw Object.assign(Error('write unavailable'),{code:400})
+     return replace(doc,opts)
+   }})
+ }})
+ const spoken:string[]=[]
+ const run=()=>runVideo(f.db.data,store,org,member,queue.at(-1)!,t.signal,async()=>{throw Error('no clip')},
+   async(rows,load,signal,d,progress,read,pass)=>{
+     if(pass?.stage==='voice'){
+       for(const s of rows)await read!(s)
+       pass.durations=rows.map(()=>3)
+     }
+     return Buffer.from('media')
+   },async(_,s)=>{spoken.push(s.id);return {bytes:pcm(),rate:44100}})
+ assert.equal(await run(),false)
+ assert.deepEqual(spoken,['s1','s2','s3'])
+ const next=await get()
+ assert.match(next.job.error,/One more take was found/)
+ assert.equal(next.narration.reused,3)
+ assert.equal(next.narration.turns,1)
+ assert.ok(next.pass.limit>0 && next.pass.limit<quote.pass.limit)
+ assert.equal((await submit(quote)).status,409)
+ const failed=f.rows.get(queue[1])!
+ failed.error='Could not finish shot 1 of 4. Saved shots can be reused.'
+ store.takeInfo=async k=>({size:files.get(k)?.length})
+ const legacy=await get()
+ assert.equal(legacy.narration.reused,3)
+ assert.equal(legacy.narration.turns,1)
+ blocked=false
+ assert.equal((await submit(legacy)).status,202)
+ assert.ok(await run())
+ assert.deepEqual(spoken,['s1','s2','s3','s4'])
+ assert.equal((await get()).pass.castReview,'cast')
+})
+
+test('transient polling and download failures retry reads, never a paid video submission',async t=>{
+ const url='https://openrouter.ai/api/v1/videos'
+ let posts=0,polls=0,downloads=0
+ const bytes=await makeClip('test','tbc/mischief-2',shot,t.signal,async(address,init)=>{
+  if(init?.method==='POST'){
+   posts++
+   return Response.json({id:'abc',polling_url:url+'/abc'})
+  }
+  if(address===url+'/abc'){
+   if(++polls===1)return new Response(null,{status:503})
+   return Response.json({status:'completed',unsigned_urls:[url+'/abc/content']})
+  }
+  assert.equal(address,url+'/abc/content')
+  if(++downloads===1)throw Error('network')
+  return new Response('0000ftypvideo')
+ })
+ assert.equal(bytes.toString(),'0000ftypvideo')
+ assert.deepEqual([posts,polls,downloads],[1,2,2])
+})
+
+test('a declined shot is identified without exposing provider messages or repeating paid calls',async t=>{
+ const {f,org,member,alice,path,render,queue,files}=setup()
+ assert.equal((await alice(path,'PUT',{...start,shots:[shot,{...shot,id:'two',visual:'A hillside'}]})).status,200)
+ assert.equal((await render()).status,202)
+ let posts=0
+ const original=f.db.sourceFiles!.put
+ f.db.sourceFiles!.put=async(...args)=>{await original(...args);throw Error('acknowledgement lost')}
+ const ok=await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[0],t.signal,
+   async(model,row)=>row.id==='one'?Buffer.from('first'):makeClip('test',model,row,t.signal,async(_,init)=>{
+    if(init?.method==='POST'){posts++; return Response.json({id:'abc',polling_url:'https://openrouter.ai/api/v1/videos/abc'})}
+    return Response.json({status:'failed',error:'Generated video rejected by content moderation. secret'})
+   }))
+ assert.equal(ok,false)
+ assert.equal(posts,1)
+ const retry=await (await alice(path)).json()
+ assert.equal(retry.newClips,1)
+ assert.match(retry.job.error,/Shot 2 of 2.*content rules/)
+ assert.doesNotMatch(retry.job.error,/secret/)
+ assert.equal(files.size,1)
 })

@@ -1,3 +1,4 @@
+import {instructionLimit} from './video-style.js'
 import {uuidPattern} from './credentials.js'
 import {objectWith} from './responses.js'
 import {shotCapacity,targetSeconds,validParticipants} from './video-direction.js'
@@ -10,7 +11,7 @@ export const maxShortShots=60
 // Chat may see a newer brief and length than the saved revision. All footage,
 // shot IDs and timings still come from the authorized work.
 export function readPlanning(input:unknown,cut:Cut){
-  if(!objectWith(input,['revision','brief','duration','mode','seconds','participants','sourceId','inspiration','language']))return
+  if(!objectWith(input,['revision','brief','duration','mode','seconds','participants','sourceId','inspiration','language','instructions','onScreenText']))return
   const {mode,revision,brief,duration,seconds}=input
   if(mode!=='fill' && mode!=='storyboard' && mode!=='chat')return
   if(seconds!==undefined && (typeof seconds!=='string'||!/^\d{1,3}$/.test(seconds)||Number(seconds)<1||Number(seconds)>180))return
@@ -22,11 +23,15 @@ export function readPlanning(input:unknown,cut:Cut){
   if(sourceId!==undefined && (revision===undefined || typeof sourceId!=='string' || (sourceId!==''&&!uuidPattern.test(sourceId)) ||
     typeof inspiration!=='string'||!/^([0-3])?$/.test(inspiration)||typeof language!=='string'||language.length>60))return
   if(sourceId===undefined && (inspiration!==undefined||language!==undefined))return
+  const {instructions,onScreenText}=input
+  if(instructions!==undefined&&(typeof instructions!=='string'||instructions.length>instructionLimit||onScreenText===undefined))return
+  if(onScreenText!==undefined&&(revision===undefined||(onScreenText!=='0'&&onScreenText!=='1')))return
+  const style=onScreenText===undefined?undefined:{instructions,onScreenText:Number(onScreenText)}
   const reference=typeof sourceId==='string'?{sourceId,inspiration:inspiration as string,language:language as string}:undefined
   const base={mode,seconds:Number(seconds??0)}
   if(revision===undefined && brief===undefined && duration===undefined)return {...base,draft:undefined}
   if(revision!==String(cut.revision)||typeof brief!=='string'||brief.length>8000||typeof duration!=='string'||!/^([0-6])?$/.test(duration))return
-  return {...base,draft:{brief,...(reference?{reference}:{}),...(participants?{participants}:{}),duration:duration===''?undefined:Number(duration)}}
+  return {...base,draft:{brief,...(style?{style}:{}),...(reference?{reference}:{}),...(participants?{participants}:{}),duration:duration===''?undefined:Number(duration)}}
 }
 
 export function shotPlan(cut:Cut,request:NonNullable<ReturnType<typeof readPlanning>>,capacity=shotCapacity(cut.direction)){

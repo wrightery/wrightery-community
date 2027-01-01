@@ -15,7 +15,7 @@ export const units=(s:string)=>Array.from(s).reduce((n,c)=>n+(/[^\x00-\x7F]/.tes
 /**
  * On-screen text on full-screen shots (Gary, 2026-12-30, from the short-video research): the dialogue captions sit
  * inside the TikTok/Reels/Shorts safe zone (above y ≈ 1260 of 1920, 120 px from the sides), two lines at most and about
- * 76 px tall on a vertical video; the shot's caption is a 1–4 word keyword, larger, near the top (above the heads of
+ * 96 px tall on a vertical video; the shot's caption is a 1–4 word keyword, larger, near the top (above the heads of
  * people in a medium shot, below the apps' top bar).
  */
 export const SAFE={side:120,captionY:.625,keywordY:.22}
@@ -28,27 +28,27 @@ export function dialogueBelow(title:string,dialogue:string){
 // One source for both the review SVG and the timed overlays on the video.
 export function filmText(shot:Shot){
   const caption=safe(shot.caption)
-  const keyword=units(caption)<=28?caption:''
+  const keyword=units(caption)<=16?caption:''
   return {keyword,words:dialogueBelow(keyword,shot.voice||caption)}
 }
 
-/** Line length for dialogue captions: about 20 Latin characters on a vertical video. */
-export const captionChars=(format:number)=>format===1?40:format===2?24:20
+/** Line length for dialogue captions: about 14 Latin characters on a vertical video. */
+export const captionChars=(format:number)=>format===1?32:format===2?18:14
 export const captionSize=(page:string[],w:number,h:number)=>
-  Math.round(Math.min(h>w?h*.04:h*.06,(w-2*SAFE.side)/(Math.max(...page.map(units),1)*.56)))
+  Math.round(Math.min(h>w?h*.05:h*.08,(w-2*SAFE.side)/(Math.max(...page.map(units),1)*.56)))
 export const keywordSize=(text:string,w:number,h:number)=>Math.round(Math.min(h>w?h*.0625:h*.09,(w-2*SAFE.side)/(Math.max(units(text),1)*.6)))
 export function wrap(text:string,limit:number){
   const result:string[]=[]
   let line=''
-  for(const token of safe(text).match(/[!-~]+|./gu)??[]){
+  for(const token of safe(text).match(new RegExp('[!-~]{1,'+limit+'}|.','gu'))??[]){
     if(units(line+token)>limit && line.trim()){result.push(line.trim());line=''}
     line+=token
   }
   if(line.trim())result.push(line.trim())
   return result
 }
-/** The size of a page of subtitles on a graphic slide (two lines at most, 23 units each). */
-export const subtitleSize=(page:string[])=>Math.min(1080*1.38/Math.max(...page.map(units),1),1920*.055,1080*.073)
+/** The size of a page of subtitles on a graphic slide (two lines at most, 16 units each). */
+export const subtitleSize=(page:string[])=>Math.min(1080*1.38/Math.max(...page.map(units),1),1920*.055,1080*.089)
 const esc=(s:string)=>s.replace(/[\x00-\x1f&<>"']/g,c=>c==='&'?'&amp;':c==='<'?'&lt;':c==='>'?'&gt;':c==='"'?'&quot;':c==="'"?'&#39;':' ')
 const width=(s:string)=>[...s].reduce((a,c)=>a+(/[^\x00-\x7F]/.test(c)?1.12:.62),0)
 function type(x:number,y:number,text:string,size:number,fill=paper,anchor='middle',max=850,weight='bold',opacity=1){
@@ -83,10 +83,10 @@ export const keyframeArt=(image:string)=>`<image href="${image}" x="0" y="0" wid
  * A shot that fills the screen with its keyframe (it will move in the final video), with the first page of subtitles
  * where the video puts them. `image` is a data URI; without one the shot's description stands in.
  */
-export function filmFrame({shot,image,format=0}:{shot:Shot; image?:string; format?:number}){
+export function filmFrame({shot,image,format=0,hideText=false}:{shot:Shot; hideText?:boolean; image?:string; format?:number}){
   const [w,h]=[[1080,1920],[1920,1080],[1080,1080]][format]!
   // The same text as the video (SAFE): the dialogue in the safe zone, the caption as a keyword above it.
-  const text=filmText(shot)
+  const text=hideText?{keyword:'',words:''}:filmText(shot)
   const page=wrap(text.words,captionChars(format)).slice(0,2)
   const size=captionSize(page,w,h), gap=Math.round(size*1.22)
   const outlined=(x:number,y:number,text:string,px:number)=>`<text x="${x}" y="${y}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${px}" font-weight="bold" fill="#f9f8f7" stroke="#101218" stroke-width="${Math.max(4,Math.round(px*.1))}" paint-order="stroke">${esc(text)}</text>`
@@ -101,13 +101,14 @@ export function filmFrame({shot,image,format=0}:{shot:Shot; image?:string; forma
 </svg>`
 }
 
-export type FrameInput={shot:Shot; names:string[]; faces?:(string|undefined)[]; art?:string; heading:string; subtitle?:string}
+export type FrameInput={hideText?:boolean;shot:Shot; names:string[]; faces?:(string|undefined)[]; art?:string; heading:string; subtitle?:string}
 /**
  * The slide for one shot: `names` are the speakers in layout order (presenter 1, presenter 2; '' when absent), `faces`
  * their photos as data URIs, `art` the panel's picture (keyframeArt) or nothing yet. Every animation only brings an element
  * in, so a renderer without CSS animation (the worker's SVG decoder) shows the finished slide.
  */
-export function slideFrame({shot,names,faces=[],art,heading,subtitle}:FrameInput){
+export function slideFrame({shot,names,faces=[],art,heading,subtitle,hideText}:FrameInput){
+  if(hideText && art)return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920"><rect width="1080" height="1920" fill="#0b1d29"/><svg y="420" width="1080" height="1080" viewBox="0 0 1000 1000">${art}</svg></svg>`
   const second=shot.presenter===2, accent=second?mint:gold
   // The headline is the shot's own caption. Without one the slide doesn't repeat the subtitles.
   const title=shot.caption.trim()
@@ -141,7 +142,7 @@ export function slideFrame({shot,names,faces=[],art,heading,subtitle}:FrameInput
 
 // A preview shows the first page of the subtitles where the video's subtitle card puts them, below the names.
 function captions(text:string){
-  const page=wrap(text,23).slice(0,2)
+  const page=wrap(text,16).slice(0,2)
   if(!page.length)return ''
   const size=Math.round(subtitleSize(page)), gap=Math.round(size*1.22)
   return page.map((line,i)=>`<text x="540" y="${Math.round(LAYOUT.subtitles-(page.length-1)*gap/2+i*gap+size*.36)}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${size}" font-weight="bold" fill="#f9f8f7">${esc(line)}</text>`).join('')

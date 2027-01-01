@@ -80,7 +80,7 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   // A full-screen shot (film) shows the dialogue as captions in the safe zone and its caption as a keyword (SAFE).
   // A caption longer than a keyword (Captions only mode has no dialogue) reads as caption lines instead.
   const {keyword,words}=film?filmText(shot):{keyword:'',words:dialogueBelow(illustrated?shot.caption:body,shot.voice)}
-  const phrases=wrap(words,illustrated?23:film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
+  const phrases=wrap(words,illustrated?16:film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
   if(keyword){
     const word=keyword
     show(pos(mid,height*SAFE.keywordY)+font(keywordSize(word,width,height))+'\\bord6\\shad2\\fscx82\\fscy82\\t(0,200,\\fscx100\\fscy100)\\fad(120,0)',word)
@@ -141,11 +141,11 @@ export function studioCast(shots:Shot[],shot:Shot){
   return cast
 }
 /** The slide for a shot. `subtitle` only for previews: the video draws its timed subtitles over the slide (card). */
-export function studioArt(shots:Shot[],shot:Shot,index:number,slides?:Slides,drawn=true,subtitle?:string){
+export function studioArt(shots:Shot[],shot:Shot,index:number,slides?:Slides,drawn=true,subtitle?:string,hideText=false){
   const cast=studioCast(shots,shot)
   const heading=/\p{Script=Han}/u.test(shot.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
   const key=drawn?slides?.keyframe(shot):undefined
-  return slideFrame({shot,names:cast,faces:cast.map(name=>name?slides?.faces.get(name):undefined),
+  return slideFrame({shot,hideText,names:cast,faces:cast.map(name=>name?slides?.faces.get(name):undefined),
     art:key?keyframeArt(dataUri(key)):pendingArt(shot),heading,subtitle})
 }
 
@@ -222,6 +222,8 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     }
     const look=shotLook(d,film,h>w,slides,s)
     const slide=look==='slide'
+    if(d.onScreenText===1 && (look==='card'||slide&&!slides?.keyframe(s)))
+      throw new VoiceError('No added text needs a picture for each scene. Add a picture or choose large captions.')
     if(look==='clip'){
       await writeFile(join(dir,'source.mp4'),await load(from))
       if(d.type===commercialType||native){
@@ -230,7 +232,7 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
         if(!(Number(stdout)>=duration-1/30))throw new VoiceError('Shot '+(from+1)+' is shorter than the planned action. Shorten the shot or replace the clip.')
       }
     }
-    if(slide)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides))
+    if(slide)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides,true,undefined,d.onScreenText===1))
     const still=look==='still'?slides?.keyframe(s):undefined
     if((d.production===sceneMode||d.type===commercialType)&&look!=='clip'&&!slides?.keyframe(s))
       throw new VoiceError('Missing approved keyframe for shot '+(from+1)+'. Review the pictures before rendering.')
@@ -253,13 +255,13 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     // original level below the ceiling and compensate the limiter delay.
     const effects='aresample=192000:first_pts=0,alimiter=limit=0.65:level=false:latency=1,'+
       'aresample=48000,afade=t=in:d=0.005,afade=t=out:st='+(duration-.01)+':d=0.01,apad'
-    const cut=[...image,...(sync?[]:audio),'-map','0:v:0','-map',sync?'0:a:0':'1:a:0','-t',String(duration),'-vf',vf+(look==='clip'&&!s.voice.trim()&&!s.caption.trim()?'null':'ass=card.ass'),
+    const cut=[...image,...(sync?[]:audio),'-map','0:v:0','-map',sync?'0:a:0':'1:a:0','-t',String(duration),'-vf',vf+(d.onScreenText===1||look==='clip'&&!s.voice.trim()&&!s.caption.trim()?'null':'ass=card.ass'),
       '-af',sync?effects:af,'-threads','2','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',
       '-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv']
     try{await run(cut)}
     catch(e){
       // A keyframe the decoder can't read must not sink the video: the slide keeps its words, cast and layout.
-      if(!slide||!slides?.keyframe(s)||d.type===commercialType)throw e
+      if(d.onScreenText===1||!slide||!slides?.keyframe(s)||d.type===commercialType)throw e
       await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides,false))
       await run(['-y',...cut])
     }
