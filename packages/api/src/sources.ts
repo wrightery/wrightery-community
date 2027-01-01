@@ -132,11 +132,22 @@ async function requestFrames(db: Database, owner: VideoOwner, sourceId: string) 
   }
 }
 
+// The estimate and the reuse-only action must agree even for canonicalized Shorts links.
+async function savedVideo(db: Database, actor: Scope, url: string) {
+  const {where,args} = scope(actor)
+  const {resources} = await db.data.items.query<Source>({
+    query: 'SELECT TOP 1 * FROM c WHERE '+where.join(' AND ')+
+      ' AND c.createdBy = @owner AND c.url = @url AND c.videoVersion = 1 AND c.videoReady = 1 AND c.status != -1',
+    parameters:[...args,{name:'@owner',value:actor.createdBy},{name:'@url',value:url}],
+  },{partitionKey:actor.organizationId}).fetchAll()
+  return resources[0]
+}
+
 async function create(db: Database, actor: Scope, input: unknown): Promise<Source | Response> {
   if (!objectWith(input,['kind','name','mimeType','sizeBytes','title','description','markdown','authorized','url','hostedFallback','reuse','frames']) ||
       input.authorized !== true) return badBody()
   if ('frames' in input && input.kind !== 'video') return badBody()
-  if ('reuse' in input && (input.kind !== 'video' || input.reuse !== 1)) return badBody()
+  if ('reuse' in input && (input.kind !== 'video' || input.reuse !== 1 && input.reuse !== 2)) return badBody()
   if ('hostedFallback' in input && (input.kind !== 'video' || input.hostedFallback !== 1 && input.hostedFallback !== -1)) return badBody()
   const { kind, name, sizeBytes, description, markdown = '', url } = input
   const now = new Date().toISOString()
@@ -150,15 +161,11 @@ async function create(db: Database, actor: Scope, input: unknown): Promise<Sourc
     if ('hostedFallback' in input && link.entityType === 'YouTube') return badBody()
     const owner = 'frames' in input ? await videoOwner(db,actor,input.frames) : undefined
     if (owner instanceof Response) return owner
-    if (input.reuse === 1) {
-      const {where,args} = scope(actor)
-      const {resources} = await db.data.items.query<Source>({
-        query: 'SELECT TOP 1 * FROM c WHERE '+where.join(' AND ')+
-          ' AND c.createdBy = @owner AND c.url = @url AND c.videoVersion = 1 AND c.videoReady = 1 AND c.status != -1',
-        parameters:[...args,{name:'@owner',value:actor.createdBy},{name:'@url',value:link.url}],
-      },{partitionKey:actor.organizationId}).fetchAll()
-      if(resources[0])return json({source:{...describe(resources[0]),status:state.ready},
-        ...(owner ? {frames:await requestFrames(db,owner,resources[0].id)} : {})})
+    if (input.reuse === 1 || input.reuse === 2) {
+      const saved = await savedVideo(db,actor,link.url)
+      if(saved)return json({source:{...describe(saved),status:state.ready},
+        ...(owner ? {frames:await requestFrames(db,owner,saved.id)} : {})})
+      if(input.reuse===2)return json({message:'Saved analysis unavailable. Check the estimate before starting another analysis.'},409)
     }
     const source: Omit<Source,'_etag'> = { ...common,...link,
       ...(input.hostedFallback === 1 || input.hostedFallback === -1 ? {hostedFallback:input.hostedFallback} : {}),
@@ -263,6 +270,12 @@ export function sources(db: Database, organizationId: string, createdBy: string,
     const { method } = req
     const params = new URL(req.url).searchParams
     if (!id && method === 'GET') {
+      if(params.has('videoUrl')){
+        const link=videoLink(params.get('videoUrl'))
+        if(!link)return invalid()
+        const saved=await savedVideo(db,actor,link.url)
+        return json({reusable:saved?1:0,sources:saved?[{...describe(saved),status:state.ready}]:[]})
+      }
       const page = parsePage(params,50)
       const q = params.get('q')?.trim()
       if (typeof page === 'string' || (q?.length ?? 0) > 300) return invalid()

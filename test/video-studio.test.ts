@@ -1,12 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {renderStudio,shotLook,spokenTurns,studioArt,studioTiming} from '../packages/api/dist/video-studio.js'
-import {filmFrame,keyframeArt,slideFrame} from '../packages/api/dist/video-art.js'
+import {filmText,filmFrame,keyframeArt,slideFrame} from '../packages/api/dist/video-art.js'
 import {castMembers} from '../packages/api/dist/video-cast.js'
 import {bibleKey,biblePrompt,establishingOf,followsEstablishing,keyframeAspect,keyframeFor,keyframeKey,keyframePrompt,keyframeQuote,keyframesOf,lookOf,makeBible,makeKeyframe,peopleIn,readBible} from '../packages/api/dist/video-keyframes.js'
 
-const first={id:'one',voice:'Can I',speaker:'Kim',presenter:1,seconds:3,caption:'',visual:'cup'}
-const shots=[first,{...first,id:'two',voice:'use the card?'},{...first,id:'three',voice:'Yes!',speaker:'Zoe',presenter:2}]
+const first={id:'one',voice:'Can I',speaker:'Kim',presenter:1 as const,seconds:3,caption:'',visual:'cup'}
+const shots=[first,{...first,id:'two',voice:'use the card?'},{...first,id:'three',voice:'Yes!',speaker:'Zoe',presenter:2 as const}]
 const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64')
 
 test('a split sentence is one take while a speaker change or AI insert remains a cut',()=>{
@@ -19,7 +19,7 @@ test('a split sentence is one take while a speaker change or AI insert remains a
  assert.equal(spokenTurns(shots,{production:2}).length,3)
  const times=studioTiming(turns.map(t=>t.shot),[4.4,1],{production:1})
  assert.ok(times[0]>times[1])
- assert.ok(Math.abs(times[0]+times[1]-9)<1e-6)
+ assert.deepEqual(times.map(s=>Math.round(s*30)),[138,39])
  assert.equal(spokenTurns([{...first,caption:'Card balance'},shots[1]],{production:1})[0].shot.voice,'Can I use the card?')
 })
 
@@ -48,12 +48,23 @@ test('a slide is the template frame around this shot\'s keyframe and the cast\'s
 })
 
 test('a shot that moves fills the screen with its keyframe and the video\'s subtitles',()=>{
- const frame=filmFrame({shot:{...first,visual:'A café'},image:'data:image/jpeg;base64,QUJD',subtitle:'Can I use <the> card?'})
+ const frame=filmFrame({shot:{...first,visual:'A café',voice:'Can I use <the> card?'},image:'data:image/jpeg;base64,QUJD'})
  assert.match(frame,/viewBox="0 0 1080 1920"/)
  assert.match(frame,/<image href="data:image\/jpeg;base64,QUJD" x="0" y="0" width="1080" height="1920"/)
  // Captions sit in the safe zone, about 76 px, two short lines at most (SAFE in video-art.ts).
  assert.match(frame,/y="1181"[^>]*font-size="77"[^>]*>Can I use &lt;the&gt;<\/text><text[^>]*>card\?<\/text>/)
  assert.match(filmFrame({shot:{...first,visual:'A café'},format:1}),/Keyframe not made yet[\s\S]*A café/)
+})
+
+test('the preview and render share one label while keeping distinct dialogue',()=>{
+ const image='data:image/jpeg;base64,QUJD'
+ const shot={...first,caption:'$4.00 LEFT',voice:'$4.00 left.'}
+ assert.deepEqual(filmText(shot),{keyword:'$4.00 LEFT',words:''})
+ assert.equal(filmFrame({shot,image}).match(/\$4.00 left/gi)?.length,1)
+ assert.match(filmFrame({shot:{...shot,voice:'Four dollars left.'},image}),/Four dollars left\./)
+ assert.equal(filmText({...shot,voice:'$400 left.'}).words,'$400 left.')
+ const caption='A longer caption without any dialogue'
+ assert.deepEqual(filmText({...shot,voice:'',caption}),{keyword:'',words:caption})
 })
 
 test('each shot is a slide, a still keyframe or a clip, by mode and pass',()=>{

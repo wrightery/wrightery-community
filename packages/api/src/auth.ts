@@ -122,7 +122,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
     return { organizationId, userId, credential,
       // Whether the caller is the organization's owner: the organization's own records (its settings) are theirs.
       ownsOrganization: () => tenant.ownedBy === userId,
-      videos: videos(db, organizationId, userId, solutionId, async (request, agentId, prepare, shortForm) => {
+      videos: videos(db, organizationId, userId, solutionId, async (request, agentId, prepare, shortForm, referenceGuide) => {
         const crew = extension ? solutionId && extension.videoTeam?.(solutionId)
           : { id: process.env.VIDEO_TEAM_ID, site: process.env.VIDEO_TEAM_SITE }
         const org = extension ? solutionId && extension.teamSpace?.(solutionId) : organizationId
@@ -132,7 +132,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
         const turn = videoCredits(db.data, organizationId, userId, solutionId, org, agentId)
         try {
           const result = await publishedAgentChat(db, request, { ...call, storyboard: turn.payment, shortForm,
-            executor: { organizationId: org, userId: owner } }, agentId)
+            executor: { organizationId: org, userId: owner } }, agentId, referenceGuide)
           if (!result.ok || !result.body) {
             await turn.finish(false)
             const reason = await result.clone().json().catch(()=>null)

@@ -65,7 +65,7 @@ test('asking for pictures queues them for the video and lists them once made',as
   assert.deepEqual(body.frames,{status:'pending'})
   const [taskId,org,userId,sourceId,ownerId] = frames[0]!
   assert.deepEqual([org,userId,sourceId,ownerId],[f.organizationId,f.members[0].userId,body.source.id,video])
-  assert.deepEqual(f.rows.get(video)!.referenceFrames.taskId,taskId)
+  assert.deepEqual((f.rows.get(video)!.referenceFrames as {taskId:string}).taskId,taskId)
   analysed(sourceId!)
   assert.ok((await save(1,sourceId)).ok)
   assert.equal((await (await alice(path+'/reference-frames')).json()).status,'pending')

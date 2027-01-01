@@ -19,12 +19,12 @@ function setup(id:string=randomUUID()){
  const org=f.organizationId, member=f.members[0].userId
  const balance=f.rows.get(org)!
  Object.assign(balance,{creditBalance:100000,_etag:'initial'})
- const queue:string[]=[], files=new Map<string,Buffer>()
+ const queue:string[]=[], files=new Map<string,Buffer<ArrayBuffer>>()
  const api=createApi(openOrganization(org,f.db))
  const [alice,bob]=f.members.map(m=>client(api,m.token))
  const path='/v1/works/'+id+'/video'
  f.db.sourceFiles={render:async (id:string)=>{queue.push(id)},read:async(k:string)=>files.get(k),
-   put:async(k:string,b:Buffer)=>{files.set(k,b)},readUrl:async(k:string)=>'preview:'+k} as unknown as typeof f.db.sourceFiles
+   put:async(k:string,b:Buffer)=>{files.set(k,Buffer.from(b))},readUrl:async(k:string)=>'preview:'+k} as unknown as typeof f.db.sourceFiles
  Object.assign(f.db.data.items,{batch:async ([create,replace]:any[])=>{
    if(f.rows.get(id)?._etag!==replace.ifMatch)return {result:[{statusCode:412}]}
    await f.db.data.items.create(create.resourceBody)
@@ -149,6 +149,8 @@ test('only an approved crew can propose changes, with reference data and unmodif
   f.rows.set(src,{...scope,id:src,createdBy:member,ownedBy:member,entityName:'Source',sourceVersion:1,
     videoVersion:1,jobId:'source',videoReady:1,url:'https://www.youtube.com/watch?v=abcdefghijk',status:1})
   files.set(org+'/sources/'+src+'/video-dna.json',Buffer.from(JSON.stringify({taskId:'source',dna:{summary:'Timed visual evidence'}})))
+  const cached=await alice('/sources?videoUrl='+encodeURIComponent('https://www.youtube.com/shorts/abcdefghijk'))
+  assert.equal((await cached.json()).sources[0].id,src)
   const reused=await alice('/sources','POST',{kind:'video',authorized:true,reuse:1,url:'https://youtu.be/abcdefghijk'})
   assert.equal((await reused.json()).source?.id,src)
   assert.equal((await alice(path,'PUT',{...start,sourceId:src})).status,200)
@@ -156,7 +158,16 @@ test('only an approved crew can propose changes, with reference data and unmodif
   f.db.gateway={url:'https://router.example/v1',key:'router'}
   f.db.fetch=async(_,init)=>{
     calls++
-    if(calls===1)assert.match(String(init?.body),/Timed visual evidence/)
+    const {messages}=JSON.parse(String(init?.body))
+    assert.equal(messages[0].role,'system')
+    assert.match(messages[0].content,/creator decides WHAT/)
+    assert.doesNotMatch(messages[0].content,/Timed visual evidence|SECRET TRANSCRIPT/)
+    if(calls===1){
+      assert.match(messages[0].content,/finished solution/)
+      assert.match(String(init?.body),/Timed visual evidence/)
+      assert.match(String(init?.body),/reference speech language/)
+      assert.doesNotMatch(String(init?.body),/Use the language of the brief/)
+    }
     else {
       assert.match(String(init?.body),/Target exactly 30 seconds/)
       assert.match(String(init?.body),/playable action/)
@@ -188,8 +199,22 @@ test('only an approved crew can propose changes, with reference data and unmodif
   assert.equal((await alice(path,'PUT',{...start,revision:1,sourceId:src,direction:{type:3,duration:2,inspiration:2}})).status,200)
   assert.equal((await ask()).status,200)
   assert.equal(calls,2)
+  const bad=await alice(path+'/chat','POST',{...request,shortForm:1,planning:{mode:'chat',brief:'new',duration:'',revision:'2',sourceId:randomUUID(),inspiration:'',language:''}})
+  assert.equal(bad.status,409)
+  assert.equal(calls,2)
 })
 
+test('full style preserves the end of long videos and explicit options stay narrow',async()=>{
+  const {directionText,reference,referenceGuide}=await import('../packages/api/dist/video-direction.js')
+  const dna={timeline:Array.from({length:75},(_,i)=>({at:String(i),observation:'result '+i})),visualStyle:{medium:'3D',pacing:'fast'},audio:{speech:'solo'},transcript:'sample'}
+  assert.equal(reference(dna)?.outcome,'result 74')
+  assert.equal(reference(dna)?.timeline?.at(-1).observation,'result 74')
+  assert.deepEqual(reference(dna,3),{visualStyle:dna.visualStyle})
+  assert.equal(reference(dna,2)?.audio,undefined)
+  assert.match(referenceGuide(),/ask what the creator wants to make and wait/)
+  assert.match(directionText({language:'Spanish'},0,'',10,true),/Output language: Spanish/)
+  assert.doesNotMatch(directionText({},0,'',10,true),/Draft the transcript first/)
+})
 
 test('the idea works without a sample, choices use numbers and review catches timing problems',async()=>{
  const {alice,path}=setup()
@@ -446,7 +471,7 @@ test('a complete vertical short survives the writer, proposal, Apply and worker 
  assert.equal((await refused.json()).error,'invalid-tool-call')
  assert.equal(parallel,false)
  assert.match(String(requested),/Target exactly 180 seconds/)
- assert.doesNotMatch(String(requested),/next section|12 shots/)
+ assert.doesNotMatch(String(requested),/next section|1 to 12 shots/)
  assert.equal(balanceOf(f),100000)
  const clear=()=>{
    assert.equal(f.rows.get(org)?.creditReservations,undefined)
@@ -459,7 +484,7 @@ test('a complete vertical short survives the writer, proposal, Apply and worker 
  assert.equal(failed.status,503)
  assert.equal((await failed.json()).error,'search-unavailable')
  clear()
- f.db.fetch=async()=>response({content:JSON.stringify({summary:'Bad timing',shots:[{...shot,seconds:6}]})})
+ f.db.fetch=async()=>response({content:JSON.stringify({summary:'Bad timing',shots:[{...shot,seconds:16}]})})
  assert.doesNotMatch(await (await ask()).text(),/Edit #/)
  clear()
  const lookup=()=>Response.json({choices:[{finish_reason:'stop',message:{content:'Public evidence',annotations:[
@@ -550,7 +575,7 @@ test('short planning asks for length, preserves existing shots and fills the exa
  assert.equal(balanceOf(f),remainingBalance)
  generated=Array.from({length:23},(_,i)=>({...shot,id:i?'s'+i:'one',seconds:4,visual:'Action '+i,voice:'Line '+i}))
  const full=await reply(draft)
- assert.match(prompt,/Append only new shots \(23 to 59\) after the existing 5 seconds/)
+ assert.match(prompt,/Append only new shots \(8 to 59\) after the existing 5 seconds/)
  assert.match(prompt,/Explore the lake/)
  assert.match(full,/0:05 → 2:00/)
  const edit=full.match(/Edit #([0-9a-f-]{36})/)![1]
@@ -580,6 +605,10 @@ test('shot timing includes trimmed parts and allows mixed durations at three min
  const cut={...start,parts:[{renderId:randomUUID(),start:3,end:15,length:20,label:'Intro'}]}
  const plan=shotPlan(cut,{mode:'fill',seconds:25,draft:undefined})
  assert.equal(plan.remaining,8)
+ const partial={...cut,parts:[{...cut.parts[0],end:15.1}]}
+ const tail=shotPlan(partial,{mode:'fill',seconds:25,draft:undefined})
+ assert.equal(tail.remaining,7)
+ assert.deepEqual(timedShots(partial,[{...shot,id:'a'},{...shot,id:'b'}],tail,undefined)?.map(s=>s.seconds),[5,4,3])
  const added=[{...shot,id:'a'},{...shot,id:'b'}]
  assert.deepEqual(timedShots(cut,added,plan,undefined)?.map(s=>s.seconds),[5,4,4])
  assert.equal(timedShots(cut,[shot],plan,undefined),undefined)
@@ -786,7 +815,10 @@ test('offline bilingual narration, timed cards and one synthetic Hybrid insert d
   const {streams}=JSON.parse(stdout)
   assert.deepEqual(streams.map((s:{codec_name:string})=>s.codec_name),['h264','aac'])
   assert.deepEqual([streams[0].width,streams[0].height],[1080,1920])
-  for(const stream of streams)assert.ok(Math.abs(Number(stream.duration)-10)<0.11,stream.duration)
+  const actual=view.readyParts.at(-1).length
+  assert.ok(actual>2&&actual<9,'the original ten-second plan should shrink to the reading')
+  assert.equal(Math.round(actual*30),Number(streams[0].nb_frames))
+  for(const stream of streams)assert.ok(Math.abs(Number(stream.duration)-actual)<0.05,stream.duration)
   const {stderr}=await exec('ffmpeg',['-hide_banner','-xerror','-i',result,'-af','volumedetect','-f','null','-'])
   assert.ok(Number(stderr.match(/max_volume: ([-.0-9]+)/)?.[1])>-20)
   console.log({production,width:streams[0].width,height:streams[0].height,duration:streams[0].duration,calls})
@@ -905,11 +937,45 @@ test('different voices with a shared name need a selection, identical voices can
  assert.equal(castFor({...cut,direction:{voices:[{key:'Sam',id:'preset'}]}},[a,b],model).bindings.length,0)
 })
 
+// The transcript review cannot call a provider or debit credits. Exercise the actual
+// submission and worker before authorizing any paid recording in the cast tests.
+async function machineCheck(ctx:ReturnType<typeof setup>,v:any,signal:AbortSignal){
+ const {alice,path,f,org,member,queue}=ctx
+ const balance=balanceOf(f)
+ assert.equal(v.pass.castReview,'machine')
+ assert.equal(v.pass.limit,0)
+ const req={model:v.model,voiceModel:v.narration.model,castToken:v.castToken,revision:v.cuts.at(-1).revision,
+   stage:'picture',approved:true,castPreview:1,castReview:'machine',limit:0}
+ assert.equal((await alice(path+'/render','POST',{...req,castReview:'record'})).status,409)
+ assert.equal((await alice(path+'/render','POST',req)).status,202)
+ const id=queue.at(-1)!
+ assert.equal(f.rows.get(id)!.narration,undefined)
+ const noProvider=async():Promise<never>=>{throw Error('unexpected provider')}
+ assert.ok(await runVideo(f.db.data,f.db.sourceFiles!,org,member,id,signal,noProvider,
+   async(rows,load,signal,direction,progress,read,pass)=>{
+     assert.equal(read,undefined)
+     assert.equal(pass?.stage,'picture')
+     assert.equal(pass?.track,undefined)
+     pass!.durations=rows.map(()=>4.5)
+     return Buffer.from('temporary voice preview')
+   },noProvider))
+ const next=await (await alice(path)).json()
+ assert.equal(next.pass.castReview,'record')
+ assert.equal(next.pass.pictureId,id)
+ assert.equal(next.pass.voiceId,undefined)
+ assert.equal(next.pass.next,'picture')
+ assert.equal(next.pass.pictureVoiced,1)
+ assert.deepEqual(next.pass.shotDurations,next.cuts.at(-1).shots.map(()=>4.5))
+ assert.equal(balanceOf(f),balance)
+ assert.equal((await alice(path+'/render','POST',req)).status,409)
+ return next
+}
+
 test('select the voice cast before writing, then bind an Agent, Human and my own User sample',async t=>{
  const previous=process.env.VIDEO_STUDIO_ENABLED
  process.env.VIDEO_STUDIO_ENABLED='1'
  t.after(()=>{if(previous===undefined)delete process.env.VIDEO_STUDIO_ENABLED;else process.env.VIDEO_STUDIO_ENABLED=previous})
- const {f,path,org,member,files,alice,queue,render}=setup()
+ const ctx=setup(),{f,path,org,member,files,alice,queue,render}=ctx
  const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
  const sample=(id:string,name:string,kind:string)=>{
    const key='member-audio-'+id,fileId=randomUUID()
@@ -938,11 +1004,18 @@ test('select the voice cast before writing, then bind an Agent, Human and my own
  assert.deepEqual((await view()).voiceLabels,['Host · Alex King','Sam · Sam','Guest · Lee'])
  assert.ok((await save([agent,mine,human],2,shots,[{key:'Host',id:human},{key:'Guest',id:agent}])).ok)
  assert.deepEqual((await view()).voiceLabels,['Host · Lee','Sam · Sam','Guest · Alex King'])
- assert.equal((await render()).status,202)
+ assert.equal((await render()).status,409)
+ f.db.sourceFiles!.read=async k=>files.get(k)??(k.includes('/keyframes/')?PNG:undefined)
+ const v=await machineCheck(ctx,await view(),t.signal)
+ assert.equal((await alice(path+'/render','POST',{model:v.model,voiceModel:v.narration.model,castToken:v.castToken,revision:3,
+   stage:'picture',pictureId:v.pass.pictureId,approved:true,castPreview:1,castReview:'record',limit:v.pass.limit})).status,202)
  const heard:string[]=[]
- assert.ok(await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[0],t.signal,async()=>{throw Error('unexpected clip')},
-   async(rows,load,signal,direction,progress,read)=>{
-    for(const row of rows)await read!(row)
+ assert.ok(await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue.at(-1)!,t.signal,async()=>{throw Error('unexpected clip')},
+   async(rows,load,signal,direction,progress,read,pass)=>{
+    if(pass?.stage==='voice'){
+      for(const row of rows)await read!(row)
+      pass.durations=rows.map(s=>s.seconds)
+    }
     return Buffer.from('mock')
    },async(_,row,sample)=>{
     heard.push(sample!.audio.toString())
@@ -1077,6 +1150,8 @@ test('full motion makes no clips before the final video, and each clip starts fr
  const rough=await get()
  assert.equal(rough.pass.next,'picture')
  assert.equal(rough.pass.limit,0)
+ const slide=await (await alice(path+'/render','POST',{frame:0})).json()
+ assert.equal(slide.svg.match(/First light/g)?.length,1)
  assert.deepEqual([rough.pass.clips.count,rough.pass.clips.credits,rough.pass.clips.frames],[2,200,1])
  assert.equal((await submit(rough)).status,202)
  assert.ok(await play(1))
@@ -1163,7 +1238,7 @@ test('dev renders require a live compatible worker before reserving keyframe cre
 
 test('cast preview records assigned samples once, then retries and exports the same track',async t=>{
  studio(t)
- const {f,path,org,member,files,alice,queue}=setup()
+ const ctx=setup(),{f,path,org,member,files,alice,queue}=ctx
  const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
  const participants=['Adam','Rae'].map(name=>{
    const id=randomUUID(),key='member-audio-'+id,fileId=randomUUID()
@@ -1187,11 +1262,11 @@ test('cast preview records assigned samples once, then retries and exports the s
  const initial=await save(5,shots)
  assert.equal(initial.pass.next,'picture')
  assert.equal(initial.pass.castPreview,1)
- assert.ok(initial.pass.limit>0)
+ assert.equal(initial.pass.limit,0)
  const submit=(v:any,extra={})=>alice(path+'/render','POST',{revision:6,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
-   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,approved:true,...extra})
+   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,castReview:v.pass.castReview,approved:true,...extra})
  assert.equal((await submit(initial,{castPreview:undefined})).status,409)
- assert.equal((await submit(initial,{limit:0})).status,409)
+ assert.equal((await submit(initial,{limit:1})).status,409)
  const key='wrightery-worker-development',item=f.db.data.item.bind(f.db.data)
  Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
  Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
@@ -1202,18 +1277,31 @@ test('cast preview records assigned samples once, then retries and exports the s
  assert.equal(queue.length,0)
  assert.equal(balanceOf(f),100000)
  f.rows.set(key,{...lease,apiVersion:'0.67.0'})
+ assert.equal((await submit(initial)).status,503)
+ f.rows.set(key,{...lease,apiVersion:'0.68.1'})
+ assert.equal((await submit(initial)).status,503)
+ f.rows.set(key,{...lease,apiVersion:'0.69.0'})
+ assert.equal((await submit(initial)).status,503)
+ f.rows.set(key,{...lease,apiVersion:'0.70.0'})
+ assert.equal((await submit(initial)).status,503)
+ f.rows.set(key,{...lease,apiVersion:'0.70.1'})
+ const approved=await machineCheck(ctx,initial,t.signal)
+ assert.ok(approved.pass.limit>0)
+ for(const invalid of [{pictureId:undefined},{approved:false},{castReview:undefined},{stage:'final'}])
+   assert.equal((await submit(approved,invalid)).status,409)
  const heard:string[]=[],stages:string[]=[]
- const run=(index:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[index],t.signal,async()=>{throw Error('unexpected clip')},
+ const run=(index:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[index+1],t.signal,async()=>{throw Error('unexpected clip')},
    async(rows,load,signal,direction,progress,read,pass)=>{
      stages.push(pass!.stage)
      if(pass?.stage==='voice'){
        for(const r of rows)await read!(r)
-       pass.durations=rows.map(()=>4.5)
+       assert.equal(pass.durations,undefined)
+       pass.durations=[4,5,4.5]
        return Buffer.from('approved track')
      }
      assert.equal(read,undefined)
      assert.equal(pass?.track?.toString(),'approved track')
-     assert.deepEqual(pass?.durations,[4.5,4.5,4.5])
+     assert.deepEqual(pass?.durations,[4,5,4.5])
      if(!index)throw Error('picture interrupted')
      return Buffer.from('movie')
    },async(_,row,sample)=>{
@@ -1221,19 +1309,28 @@ test('cast preview records assigned samples once, then retries and exports the s
      return {bytes:pcm(),rate:24000}
    })
  const get=async()=>await (await alice(path)).json()
- assert.equal((await submit(initial)).status,202)
+ assert.equal((await submit(approved)).status,202)
  assert.equal(await run(0),false)
  const retry=await get(),charged=balanceOf(f)
- assert.ok(charged<100000)
- assert.equal(retry.pass.voiceId,queue[0])
+ assert.ok(Number(charged)<100000)
+ assert.equal(retry.pass.voiceId,queue[1])
  assert.equal(retry.pass.next,'picture')
  assert.equal(retry.pass.limit,0)
  assert.equal((await submit(retry)).status,202)
  assert.ok(await run(1))
  const reviewed=await get()
+ assert.equal(reviewed.pass.castReview,'cast')
  assert.equal(reviewed.pass.pictureVoiced,1)
- assert.equal(reviewed.pass.voiceId,queue[0])
+ assert.equal(reviewed.pass.voiceId,queue[1])
  assert.equal(reviewed.pass.next,'final')
+ const current=f.rows.get(queue[2])!
+ f.rows.set(queue[2],{...current,mixVersion:undefined})
+ const legacy=await get()
+ assert.equal(legacy.pass.castReview,'record')
+ assert.equal(legacy.pass.limit,0)
+ assert.equal(legacy.pass.voiceId,undefined)
+ assert.equal((await submit(reviewed)).status,409)
+ f.rows.set(queue[2],current)
  assert.equal((await submit(reviewed)).status,202)
  assert.ok(await run(2))
  assert.deepEqual(stages,['voice','picture','picture','final'])
@@ -1250,7 +1347,7 @@ test('cast preview records assigned samples once, then retries and exports the s
 
 test('seven-person roundtable keeps identities, recovers partial takes and records only changed dialogue',async t=>{
  studio(t)
- const {f,path,org,member,files,alice,queue}=setup()
+ const ctx=setup(),{f,path,org,member,files,alice,queue}=ctx
  const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
  const names=['Rae Lin','Adam Hill','Morgan Jay','Vic Stone','Mei Wu','Rae Clark','Eli Shaw']
  const participants=names.map(name=>{
@@ -1271,7 +1368,7 @@ test('seven-person roundtable keeps identities, recovers partial takes and recor
    return get()
  }
  const submit=(v:any)=>alice(path+'/render','POST',{revision,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
-   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,approved:true})
+   stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:v.pass.castPreview,castReview:v.pass.castReview,approved:true})
  for(const speaker of [undefined,'Rae','Unknown guest']){
    const bad=await save([...rows.slice(0,-1),{...rows.at(-1),speaker,presenter:1}])
    assert.ok(bad.issue)
@@ -1306,6 +1403,7 @@ test('seven-person roundtable keeps identities, recovers partial takes and recor
  const heard:string[]=[],mixed:string[][]=[]
  let interrupt=true
  const run=async(v:any)=>{
+   if(v.pass.castReview==='machine')v=await machineCheck(ctx,v,t.signal)
    assert.equal((await submit(v)).status,202)
    return runVideo(f.db.data,f.db.sourceFiles!,org,member,queue.at(-1)!,t.signal,async()=>{throw Error('unexpected clip')},
     async(rows,load,signal,direction,progress,read,pass)=>{
@@ -1325,11 +1423,12 @@ test('seven-person roundtable keeps identities, recovers partial takes and recor
       return {bytes:pcm(name),rate:24000}
     })
  }
- assert.equal(await run(initial),false)
+ const approved=await machineCheck(ctx,initial,t.signal)
+ assert.equal(await run(approved),false)
  const retry=await get()
  assert.equal(retry.narration.reused,6)
  assert.equal(retry.narration.turns,4)
- assert.ok(retry.pass.limit>0&&retry.pass.limit<initial.pass.limit)
+ assert.ok(retry.pass.limit>0&&retry.pass.limit<approved.pass.limit)
  assert.ok(await run(retry))
  assert.deepEqual(heard,order.map(i=>names[i]))
  assert.deepEqual(mixed[0],heard)
@@ -1372,9 +1471,11 @@ test('seven-person roundtable keeps identities, recovers partial takes and recor
  // An incomplete queued roster must stop before any paid request, even for a missing last speaker.
  const broken=await save(requested.map(s=>({...s,voice:'Again '+s.voice})),choices)
  const credits=balanceOf(f)
- assert.equal((await submit(broken)).status,202)
+ assert.equal((await submit(await machineCheck(ctx,broken,t.signal))).status,202)
  const id=queue.at(-1)!
- f.rows.get(id)!.bindings.pop()
+ const bindings=f.rows.get(id)!.bindings
+ assert.ok(Array.isArray(bindings))
+ bindings.pop()
  let calls=0
  assert.equal(await runVideo(f.db.data,f.db.sourceFiles!,org,member,id,t.signal,
    async()=>{throw Error('no clips')},async()=>{calls++;return Buffer.from('unexpected')}),false)
@@ -1424,7 +1525,8 @@ test('poll has constant storage cost and a dead task reconciles a started render
  assert.equal((await poll()).progress.status,0)
  assert.equal(reads,0)
  Object.assign(job,{status:2,updatedAt:new Date().toISOString()})
- f.rows.set(job.taskId,{id:job.taskId,entityName:'WorkerTask',organizationId:org,submittedBy:member,type:'http.video.render',
+ assert.equal(typeof job.taskId,"string")
+ f.rows.set(String(job.taskId),{id:job.taskId,entityName:'WorkerTask',organizationId:org,submittedBy:member,type:'http.video.render',
    input:{jobId:job.id},status:'failed',executionAttemptCount:2})
  assert.equal((await poll()).refresh,true)
  assert.equal((await (await alice(path)).json()).job.status,-2)
@@ -1464,7 +1566,264 @@ test('repair a missing establishing preview and settle delayed siblings before r
  assert.equal(calls,3)
  assert.equal([...files.keys()].filter(k=>k.endsWith('.jpg')).length,2)
  const invoice=[...f.rows.values()].find(r=>r.entityName==='CreditUsage'&&r.ownerId===queue[1])!
+ assert.ok(Array.isArray(invoice.breakdown))
  assert.equal(invoice.breakdown[0].images,1)
  assert.equal(await run(),true)
  assert.equal(calls,4)
+})
+
+test('new commercials open with a picture quote and never authorize an old text-only preview',async t=>{
+ studio(t)
+ const {f,path,alice,queue,files}=setup()
+ const shots=['Ice city lights up','The can comes into view'].map((visual,i)=>({...shot,id:'s'+i,voice:'',caption:'',visual}))
+ const direction={sound:4,type:12,production:0}
+ assert.equal((await alice(path,'PUT',{...start,shots,direction})).status,200)
+ const get=async()=>await (await alice(path)).json()
+ const v=await get()
+ assert.equal(v.pass.next,'keyframes')
+ assert.equal(v.pass.keyframes.missing,2)
+ assert.equal(v.pass.keyframes.reference,1)
+ assert.ok(v.pass.limit>0)
+ assert.ok(!('canRehearse' in v.pass)&&!('rehearsal' in v.pass))
+ const before=balanceOf(f)
+ const submit=(extra:object)=>alice(path+'/render','POST',{revision:1,model:v.model,castToken:v.castToken,
+   stage:'keyframes',limit:v.pass.limit,approved:true,...extra})
+ for(const extra of [{stage:'picture',rehearsal:1,limit:0},{rehearsal:1},{stage:'picture',limit:0},{approved:false}])
+   assert.equal((await submit(extra)).status,409)
+ assert.equal(queue.length,0)
+ assert.equal(balanceOf(f),before)
+ assert.equal((await submit({})).status,202)
+ const id=queue[0],row=f.rows.get(id)!
+ f.rows.set(id,{...row,status:4,stage:'picture',rehearsal:1,measured:[1,1]})
+ f.db.sourceFiles!.read=async key=>files.get(key)??PNG
+ const after=await get()
+ assert.equal(after.pass.next,'picture')
+ assert.equal(after.pass.shotDurations,undefined)
+ assert.equal(after.pass.pictureId,undefined)
+ assert.equal(after.pass.picture,undefined)
+ assert.ok(!('rehearsal' in after.pass))
+})
+
+test('a variable-length quote, render and settlement count unique source footage, then reuse it',async()=>{
+ const {alice,f,path,render,run,count,queue}=setup()
+ const opening={...shot,visual:'Dark city',motion:'A bubble rises and lights the city',seconds:8}
+ const close={...shot,id:'pack',visual:'Product on ice',seconds:4}
+ const cut={...start,shots:[opening,close,{...opening,id:'same'}]}
+ assert.equal((await alice(path,'PUT',cut)).status,200)
+ const view=await (await alice(path)).json()
+ assert.equal(view.shotLimits['tbc/mischief-2'],15)
+ assert.equal(view.shotLimits['bytedance/seedance-2.6'],30)
+ assert.equal(view.newSeconds,15)
+ assert.equal(view.limit,300)
+ assert.equal((await alice(path+'/render','POST',{revision:1,model:view.model,limit:200})).status,409)
+ assert.equal((await render()).status,202)
+ assert.deepEqual(f.rows.get(queue[0])!.sourceSeconds,[10,5,10])
+ assert.equal(await run(0),true)
+ assert.equal(count(),2)
+ const bill=[...f.rows.values()].find(r=>r.entityName==='CreditUsage'&&r.ownerId===queue[0])!
+ assert.deepEqual(bill.breakdown,[{service:9,model:view.model,gateway:2,calls:2,seconds:15,usd:0.3,credits:300}])
+ await alice(path,'PUT',{...cut,revision:1,shots:[{...opening,caption:'A new day'},close]})
+ assert.equal((await (await alice(path)).json()).newSeconds,0)
+ await alice(path,'PUT',{...cut,revision:2,shots:[{...opening,motion:'Lights go out'}]})
+ assert.equal((await (await alice(path)).json()).newSeconds,10)
+})
+
+test('a continuous 30s ad uses one request and reserves only its own duration',async()=>{
+ const {alice,path,queue,render,run,count}=setup()
+ const clip={...shot,seconds:30,motion:'Day turns to night, the lights come on.'}
+ const model='bytedance/seedance-2.6'
+ const direction={videoModel:model,sound:4,shortForm:1 as const}
+ await alice(path,'PUT',{...start,direction,shots:[clip]})
+ const view=await (await alice(path)).json()
+ assert.equal(view.newSeconds,30)
+ assert.equal(view.newClips,1)
+ assert.equal(view.limit,7581.6)
+ const calls: {duration:number;generate_audio:boolean;prompt:string}[]=[]
+ await assert.rejects(makeClip('test',model,clip,new AbortController().signal,async(_,init)=>{
+   calls.push(JSON.parse(String(init?.body)))
+   return Response.json({}, {status:400})
+ },direction),/refused/)
+ assert.equal(calls.length,1)
+ const [sent]=calls
+ assert.equal(sent.duration,30)
+ assert.ok(sent.generate_audio)
+ assert.match(sent.prompt,/Day turns to night/)
+ assert.equal((await render()).status,202)
+ assert.equal(await run(0),true)
+ assert.equal(count(),1)
+ await alice(path,'PUT',{...start,revision:1,direction:{...direction,videoModel:'tbc/mischief-2'},shots:[clip]})
+ assert.equal((await render()).status,422)
+ assert.equal(queue.length,1)
+})
+
+test('director timing follows model capacity and does not fragment a single action or a dialogue turn',async()=>{
+ const {shotPlan,timedShots}=await import('../packages/api/dist/video-planning.js')
+ const {sourceLength,shotCapacity}=await import('../packages/api/dist/video-direction.js')
+ const {supportsStudioMix}=await import('../packages/api/dist/videos.js')
+ assert.ok(!supportsStudioMix('0.70.3',true))
+ assert.ok(supportsStudioMix('0.71.0',true))
+ for(const [model,seconds,source] of [['tbc/mischief-2',8,10],['bytedance/seedance-2.6-flash',30,30],['alibaba/happywan',45,45],['meta/muse-video-2',2,4]] as const){
+   const cut={...start,direction:{videoModel:model},shots:[]}
+   const plan=shotPlan(cut,{mode:'storyboard',seconds,draft:undefined})
+   const one=timedShots(cut,[{...shot,seconds}],plan,seconds)!
+   assert.equal(one.length,1)
+   assert.equal(sourceLength(model,one[0]),source)
+ }
+ assert.equal(shotCapacity({production:3,videoModel:'tbc/mischief-2'}),30)
+})
+
+test('default commercial flow keeps the reveal out of the starter image, through approval and one long take',async t=>{
+ studio(t)
+ const {f,org,path,alice,member,queue}=setup()
+ const agentId=randomUUID(),teamId=randomUUID()
+ for(const [name,value] of Object.entries({VIDEO_TEAM_ID:teamId,VIDEO_TEAM_SITE:'example.org'})){
+   const previous=process.env[name];process.env[name]=value
+   t.after(()=>{if(previous)process.env[name]=previous;else delete process.env[name]})
+ }
+ const scope={organizationId:org,partitionKey:org,ownedBy:f.ownerId}
+ f.rows.set(teamId,{...scope,id:teamId,entityName:'Team',members:[{entityName:'Agent',id:agentId}],webSites:['example.org'],visibility:1,publishAudience:1})
+ f.rows.set('setting-web-sites',{...scope,id:'setting-web-sites',entityName:'Setting',entityType:'WebSites',value:{domains:['example.org']}})
+ f.rows.set(agentId,{...scope,id:agentId,entityName:'Member',entityType:'Agent',agentVersion:1,status:1,name:'Director',instruction:'Test direction',defaultModel:'@default:standard'})
+ const direction={type:12,shortForm:1,sound:4,videoModel:'bytedance/seedance-2.6',duration:2}
+ const brief='A continuous 30-second commercial about a city waking up.'
+ assert.ok((await alice(path,'PUT',{...start,brief,direction,shots:[]})).ok)
+ f.db.gateway={url:'https://router.example/v1',key:'router'}
+ const planned={...shot,seconds:30,caption:'',visual:'Dark windows at night',motion:'A bubble pops. All windows light up.'}
+ f.db.fetch=async(_,init)=>{
+   assert.match(String(init?.body),/integer 1 to 30/)
+   assert.match(String(init?.body),/prefer a single take/)
+   return Response.json({choices:[{message:{content:JSON.stringify({summary:'One take',shots:[planned]})}}],usage:{cost:0.001}})
+ }
+ const text=await (await alice(path+'/chat','POST',{messages:[{role:'user',content:'Draft storyboard'}],planning:{mode:'storyboard'},agentId})).text()
+ const proposal=await (await alice(path+'/'+text.match(/Edit #([0-9a-f-]{36})/)![1])).json()
+ assert.deepEqual(proposal.shots,[planned])
+ assert.ok((await alice(path,'PUT',{...start,brief,direction,revision:1,shots:proposal.shots})).ok)
+ const get=async()=>await (await alice(path)).json()
+ const images:string[]=[],motion:string[]=[]
+ for(const [i,stage] of ['keyframes','picture','final'].entries()){
+   const v=await get()
+   assert.equal(queue.length,i)
+   assert.equal(v.pass.next,stage)
+   assert.equal(v.newSeconds,30)
+   if(i===1)assert.equal(v.pass.limit,0)
+   assert.equal(motion.length,0)
+   const body={revision:2,model:v.model,castToken:v.castToken,stage,pictureId:v.pass.pictureId,limit:v.pass.limit,approved:true}
+   assert.equal((await alice(path+'/render','POST',{...body,approved:false})).status,409)
+   assert.equal((await alice(path+'/render','POST',body)).status,202)
+   const ok=await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,
+     async(model,s,signal,d,frame)=>{assert.ok(frame?.equals(PNG));motion.push(s.motion!);return Buffer.from('clip')},
+     async()=>Buffer.from('cut'),undefined,
+     async(model,prompt)=>{images.push(prompt);return {bytes:PNG,usd:.035}},
+     async()=>({bible:{setting:'Night',wardrobe:{},seating:'',establishing:'A can'},usd:.01}))
+   assert.equal(ok,true,String(f.rows.get(queue[i])?.error))
+ }
+ assert.equal(images.length,2)
+ assert.match(images[1],/Dark windows/)
+ assert.doesNotMatch(images[1],/windows light up/)
+ assert.deepEqual(motion,[planned.motion])
+ assert.equal((await get()).newSeconds,0)
+})
+
+test('animation export is scoped, idempotent, independent of paid revisions and gated by the worker lease',async()=>{
+ const {alice,bob,f,path,files,org,member,id,balance,queue}=setup()
+ const jobs:string[]=[]
+ Object.assign(f.db.sourceFiles!,{guardDevRenders:true,animation:async(jobId:string)=>jobs.push(jobId)})
+ assert.ok((await alice(path,'PUT',{...start,shots:[]})).ok)
+ const animation={revision:1,look:"city",length:8,title:"New city"}
+ const submit=(patch={})=>alice(path+'/render','POST',{animation:{...animation,...patch}})
+ assert.equal((await submit({look:"bad"})).status,400)
+ assert.equal((await submit({photo:"file:///tmp/photo.png"})).status,400)
+ assert.equal((await submit({revision:2})).status,409)
+ assert.equal((await submit()).status,503)
+ const key="wrightery-worker-development"
+ const item=f.db.data.item.bind(f.db.data)
+ Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
+ f.rows.set(key,{id:key,partitionKey:key,organizationId:key,entityName:"WorkerDevLease",session:"owner",
+   handlers:{"http.video.animation":1},expiresAt:new Date(Date.now()+90000).toISOString()})
+ const response=await submit()
+ assert.equal(response.status,202)
+ const {jobId}=await response.json()
+ assert.equal((await (await submit()).json()).jobId,jobId)
+ assert.equal((await submit({title:"Other"})).status,409)
+ assert.equal((await bob(path+'/render','POST',{animationStatus:jobId})).status,404)
+ const base=org+'/videos/'+id+'/animation/'+member+'/'+jobId
+ assert.equal(JSON.parse(files.get(base+'.json')!.toString()).title,"New city")
+ files.set(base+'.mp4',Buffer.from('video'))
+ assert.equal((await (await submit()).json()).url,"preview:"+base+".mp4")
+ assert.deepEqual(jobs,[jobId])
+ assert.equal(queue.length,0)
+ assert.equal(balance.creditBalance,100000)
+})
+
+test('picture commands hold one slide across tabs, reject stale approval and do not pay or advance',async t=>{
+ studio(t)
+ const {f,path,alice,bob,queue}=setup()
+ const pics=[shot,{...shot,id:'two',visual:'A mountain',caption:'Ridge'}]
+ const view=async()=>await (await alice(path)).json()
+ const picture=(action:string,revision=1,shotId='two',visual?:string)=>alice(path,'PUT',{revision,pictureReview:{action,shotId,visual}})
+ let ready=true
+ f.db.sourceFiles!.read=async k=>ready&&k.includes('/keyframes/')?PNG:undefined
+ assert.equal((await alice(path,'PUT',{...start,shots:pics,direction:{production:1}})).status,200)
+ assert.equal((await bob(path,'PUT',{revision:1,pictureReview:{action:'open',shotId:'two'}})).status,404)
+ assert.equal((await picture('open')).status,200)
+ assert.equal((await view()).pictureReview.shotId,'two')
+ assert.equal((await picture('open',1,'one')).status,409)
+ const redirect=(from:string,shotId:string,revision=1)=>alice(path,'PUT',{revision,pictureReview:{action:'retarget',from,shotId}})
+ assert.equal((await redirect('other','one')).status,409)
+ assert.equal((await redirect('two','one')).status,200)
+ assert.equal((await view()).pictureReview.shotId,'one')
+ assert.equal((await redirect('one','two')).status,200)
+ assert.equal((await picture('approve')).status,409)
+ assert.equal((await alice(path,'PUT',{...start,revision:1})).status,409)
+ assert.equal((await alice(path+'/render','POST',{revision:1,stage:'picture',approved:true})).status,409)
+ assert.equal((await picture('replace',1,'two','A mountain')).status,409)
+ assert.equal((await picture('replace',1,'two','Level horizon with mountain upright')).status,200)
+ assert.equal((await redirect('two','one',2)).status,409)
+ const changed=(await view()).cuts.at(-1)
+ assert.deepEqual(changed.shots,[shot,{...pics[1],visual:'Level horizon with mountain upright'}])
+ assert.equal((await picture('approve')).status,409)
+ ready=false
+ assert.equal((await picture('approve',2)).status,409)
+ ready=true
+ assert.equal((await alice(path+'/render','POST',{revision:2,stage:'picture',approved:true})).status,409)
+ assert.equal((await picture('approve',2)).status,200)
+ assert.equal((await view()).pictureReview,undefined)
+ assert.deepEqual(queue,[])
+})
+
+test('scoped director conversation produces a proposal only for the held picture, without rendering or approving',async t=>{
+  studio(t)
+  const {f,org,path,alice}=setup()
+  const agentId=randomUUID(),teamId=randomUUID()
+  for(const [name,value] of Object.entries({VIDEO_TEAM_ID:teamId,VIDEO_TEAM_SITE:'example.org'})){
+    const previous=process.env[name];process.env[name]=value
+    t.after(()=>{if(previous)process.env[name]=previous;else delete process.env[name]})
+  }
+  const scope={organizationId:org,partitionKey:org,ownedBy:f.ownerId}
+  f.rows.set(teamId,{...scope,id:teamId,entityName:'Team',members:[{entityName:'Agent',id:agentId}],webSites:['example.org'],visibility:1,publishAudience:1})
+  f.rows.set('setting-web-sites',{...scope,id:'setting-web-sites',entityName:'Setting',entityType:'WebSites',value:{domains:['example.org']}})
+  f.rows.set(agentId,{...scope,id:agentId,entityName:'Member',entityType:'Agent',agentVersion:1,status:1,name:'Director',instruction:'Test direction',defaultModel:'@default:standard'})
+  const shots=[shot,{...shot,id:'two',visual:'Sideways house'}]
+  f.db.sourceFiles!.read=async k=>k.includes('/keyframes/')?PNG:undefined
+  assert.ok((await alice(path,'PUT',{...start,shots,direction:{shortForm:1,production:1}})).ok)
+  const ask=(shotId='two')=>alice(path+'/chat','POST',{messages:[{role:'user',content:'第二页不是竖着的。'}],agentId,pictureTarget:{revision:1,shotId}})
+  assert.equal((await ask()).status,409)
+  assert.ok((await alice(path,'PUT',{revision:1,pictureReview:{action:'open',shotId:'two'}})).ok)
+  assert.equal((await ask('one')).status,409)
+  f.db.gateway={url:'https://router.example/v1',key:'router'}
+  let content='Just change the template'
+  f.db.fetch=async(_,init)=>{
+    assert.match(String(init?.body),/Sideways house/)
+    assert.doesNotMatch(String(init?.body),/Daylight on a quiet lake/)
+    return Response.json({choices:[{message:{content}}],usage:{cost:0.001}})
+  }
+  assert.doesNotMatch(await (await ask()).text(),/Edit #/)
+  content=JSON.stringify({visual:'An upright house',summary:'扶正房子',shots:[]})
+  const answer=await (await ask()).text()
+  assert.match(answer,/Edit #/)
+  const proposal=await (await alice(path+'/'+answer.match(/Edit #([0-9a-f-]{36})/)![1])).json()
+  assert.deepEqual(proposal.shots,[shot,{...shots[1],visual:'An upright house'}])
+  const unchanged=await (await alice(path)).json()
+  assert.equal(unchanged.pictureReview.shotId,'two')
+  assert.deepEqual(unchanged.cuts.at(-1).shots,shots)
 })

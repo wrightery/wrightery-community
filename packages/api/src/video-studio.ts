@@ -1,36 +1,39 @@
-import type {Reader} from './video-voice.js'
+import {prepareSpeech,speechFilters,speechRate} from './video-audio.js'
+import {VoiceError,type Reader} from './video-voice.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { writeFile,stat } from 'node:fs/promises'
-import { dimensions,usesFootage,type Direction } from './video-direction.js'
-import {slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize,SAFE,captionChars,captionSize,keywordSize} from './video-art.js'
+import { writeFile,readFile,stat } from 'node:fs/promises'
+import { commercialType,nativeSound,sceneMode,dimensions,sourceLength,usesFootage,type Direction } from './video-direction.js'
+import {filmText,dialogueBelow,slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize,SAFE,captionChars,captionSize,keywordSize} from './video-art.js'
 import type { Shot } from './videos.js'
 
 const exec=promisify(execFile)
 const clock=(s:number)=>'0:'+new Date(Math.round(s*1000)).toISOString().slice(14,22)
 
-// Distribute the saved running time across the measured dialogue, on exact frame boundaries.
-// An inserted AI clip or a silent card keeps its original cut points.
+// Recordings set the edit points. Preserve intentional silence and action cuts.
 export function studioTiming(shots:Shot[],speech:number[],d:Direction){
-  const frames=shots.map(s=>s.seconds*30)
-  let i=0
-  const voiced=(k:number)=>!!speech[k]&&!usesFootage(d,shots[k],k)
-  const span=(k:number)=>speech[k]+gap(shots[k])
-  while(i<shots.length){
-    if(!voiced(i)){i++;continue}
-    const start=i
-    let ticks=0,weight=0
-    while(i<shots.length&&voiced(i)){ticks+=frames[i];weight+=span(i);i++}
-    let sum=0,previous=0
-    for(let j=start;j<i;j++){
-      sum+=span(j)
-      const end=Math.max(previous+1,Math.min(ticks-(i-j-1),Math.round(ticks*sum/weight)))
-      frames[j]=end-previous
-      previous=end
-    }
-  }
-  return frames.map(n=>n/30)
+  if(speech.length!==shots.length)throw new VoiceError('Check the recording for each spoken line.')
+  return shots.map((s,i)=>{
+    if(d.type===commercialType||d.sound===nativeSound||!speech[i])return s.seconds
+    const next=shots[i+1]
+    const same=!!next&&(s.speaker??s.presenter??1)===(next.speaker??next.presenter??1)
+    // prepareSpeech already keeps quiet consonants and breathing room on both sides.
+    const complete=/[.?!。？！…]$/.test(s.voice.trim())
+    const rest=!next ? .28 : !next.voice.trim() ? .03 : !same ? .18 : complete ? .1 : 0
+    const seconds=Math.ceil((speech[i]+rest)*30)/30
+    const available=sourceLength(d.videoModel??'',s,d)??s.seconds
+    if(usesFootage(d,s,i)&&speech[i]>available)
+      throw new VoiceError('Shot '+(i+1)+' exceeds the moving clip. Split at a pause or use a still scene.')
+    return usesFootage(d,s,i)?Math.min(available,seconds):seconds
+  })
+}
+
+export function shotTimes(shots:Shot[],d:Direction,times?:number[]){
+  if(!times)return
+  const turns=spokenTurns(shots,d)
+  if(times.length!==turns.length)return
+  return turns.flatMap(({from,to,shot},i)=>shots.slice(from,to+1).map(s=>times[i]*s.seconds/shot.seconds))
 }
 
 function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false,seats=2){
@@ -76,22 +79,25 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   }
   // A full-screen shot (film) shows the dialogue as captions in the safe zone and its caption as a keyword (SAFE).
   // A caption longer than a keyword (Captions only mode has no dialogue) reads as caption lines instead.
-  const keyword=film&&!!shot.caption.trim()&&units(safe(shot.caption))<=28
-  const words=illustrated?shot.voice:film?(shot.voice||(keyword?'':shot.caption)):(shot.voice!==body?shot.voice:'')
+  const {keyword,words}=film?filmText(shot):{keyword:'',words:dialogueBelow(illustrated?shot.caption:body,shot.voice)}
   const phrases=wrap(words,illustrated?23:film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
   if(keyword){
-    const word=safe(shot.caption)
+    const word=keyword
     show(pos(mid,height*SAFE.keywordY)+font(keywordSize(word,width,height))+'\\bord6\\shad2\\fscx82\\fscy82\\t(0,200,\\fscx100\\fscy100)\\fad(120,0)',word)
   }
   const pages=Math.ceil(phrases.length/2)
-  let unitsDone=0
+  let unitsDone=0, pageStart=0
   const all=phrases.reduce((n,v)=>n+units(v),0)
   for(let n=0;n<pages;n++){
     const page=phrases.slice(n*2,n*2+2)
     const size=illustrated?subtitleSize(page):film?captionSize(page,width,height):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
-    const start=seconds*unitsDone/all
+    const start=pageStart
     unitsDone+=page.reduce((n,v)=>n+units(v),0)
-    show(pos(mid,illustrated?LAYOUT.subtitles:film?height*SAFE.captionY:height*.79)+font(size)+(film?'\\bord4\\shad2':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,seconds*unitsDone/all)
+    // Reserve reading time for a short final line. Exclude the pause after speech.
+    const floor=Math.min(.55,seconds/pages)
+    pageStart=n===pages-1?seconds:Math.min(seconds-(pages-n-1)*floor,
+      Math.max(start+floor,(seconds-Math.min(.18,seconds*.08))*unitsDone/all))
+    show(pos(mid,illustrated?LAYOUT.subtitles:film?height*SAFE.captionY:height*.79)+font(size)+(film?'\\bord4\\shad2':illustrated?(n?'\\fad(46,0)':''):color),page.join('\\N'),start,pageStart)
   }
   return lines.join('\n')+'\n'
 }
@@ -104,7 +110,7 @@ export function spokenTurns(shots:Shot[],d:Direction){
   for(const [i,s] of shots.entries()){
     const previous=groups.at(-1),last=previous?.shot
     const film=usesFootage(d,s,i)
-    if(previous&&last&&!film&&!previous.film&&s.voice&&last.voice&&s.speaker&&last.speaker===s.speaker&&last.presenter===s.presenter&&
+    if(d.type!==commercialType&&previous&&last&&!film&&!previous.film&&s.voice&&last.voice&&s.speaker&&last.speaker===s.speaker&&last.presenter===s.presenter&&
       last.voice.length+s.voice.length<350&&last.seconds+s.seconds<=21&&
       !s.caption&&last.visual===s.visual&&last.framing===s.framing&&last.camera===s.camera){
       last.voice+=((/\p{Script=Han}$/u.test(last.voice)&&/^\p{Script=Han}/u.test(s.voice))?'':' ')+s.voice
@@ -159,7 +165,8 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
   const [w,h]=dimensions(d)
   const turns=spokenTurns(shots,d)
   // Only a preview without a recorded track needs temporary local speech.
-  const local=pass?.stage==='picture'&&!pass.track
+  const native=d.sound===nativeSound
+  const local=pass?.stage==='picture'&&!pass.track&&!native
   const mute=pass && pass.stage!=='voice' && !local
   const defaults=new Map<string,number>()
   for(const {shot} of turns)if(shot.speaker&&shot.presenter&&!defaults.has(shot.speaker))defaults.set(shot.speaker,shot.presenter)
@@ -168,6 +175,7 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     if(s.speaker&&!defaults.has(s.speaker))defaults.set(s.speaker,defaults.size%2+1)
     return {text:s.voice,voice:s.presenter??(s.speaker&&defaults.get(s.speaker)||1)}
   })
+  const mastered=new Map<number,{seconds:number;gain:number}>()
   if(read&&!local){
     for(const [i,{shot}] of turns.entries()){
       if(!speech[i])continue
@@ -175,7 +183,10 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
       const input='line'+i+(rate?'.pcm':'.mp3')
       await writeFile(join(dir,input),bytes)
       await run([...(rate?['-f','s16le','-ar',String(rate),'-ac','1']:['-f','mp3']),'-i',input,
-        '-af','loudnorm=I=-16:TP=-1.5:LRA=9','-ar','24000','-ac','1','-c:a','pcm_s16le','voice'+i+'.wav'])
+        '-af','highpass=f=70,afftdn=nf=-30','-ar',String(speechRate),'-ac','1','-f','s16le','clean'+i+'.pcm'])
+      const {pcm,seconds,gain}=prepareSpeech(await readFile(join(dir,'clean'+i+'.pcm')),turns[i].from+1)
+      await writeFile(join(dir,'voice'+i+'.pcm'),pcm)
+      mastered.set(i,{seconds,gain})
     }
   }else if(speech.some(Boolean)){
     if(!local&&d.voiceModel&&d.voiceModel!=='local/kokoro')throw Error('Missing narration provider')
@@ -185,16 +196,25 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     await exec(process.execPath,[script],{cwd:dir,timeout:480000,signal,maxBuffer:512000})
   }
   // Both paths write mono 24 kHz 16-bit PCM.
-  const lengths=await Promise.all(speech.map(async (v,i)=>v?((await stat(join(dir,'voice'+i+'.wav'))).size-44)/48000:0))
+  const lengths=await Promise.all(speech.map(async (v,i)=>{
+    if(!v)return 0
+    return mastered.get(i)?.seconds??((await stat(join(dir,'voice'+i+'.wav'))).size-44)/48000
+  }))
   const spoken=turns.map(({shot,film})=>({...shot,footage:film?1 as const:-1 as const}))
   const durations=pass?.durations??studioTiming(spoken,lengths,d)
-  if(pass?.stage==='voice')pass.durations=durations
+  if(pass)pass.durations=durations
   if(durations.length!==turns.length)throw Error('Narration timing changed')
   for(const [i,{shot:s,film,from,to}] of turns.entries()){
     const duration=durations[i]
-    const audio=speech[i]?['-i','voice'+i+'.wav']:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
-    const tempo=Math.max(.84,lengths[i]/Math.max(.1,duration-gap(s)))
-    const af=speech[i]?((Math.abs(tempo-1)>.005?'atempo='+tempo+',':'')+'aresample=48000,apad'):'anull'
+    const take=mastered.get(i)
+    const audio=take?['-f','s16le','-ar',String(speechRate),'-ac','1','-i','voice'+i+'.pcm']:
+      speech[i]?['-i','voice'+i+'.wav']:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
+    const locked=d.type===commercialType
+    const tempo=locked?Math.max(1,lengths[i]/Math.max(.1,duration-gap(s))):1
+    const next=turns[i+1]?.shot
+    const continues=!!next?.voice.trim()&&!!s.speaker&&next.speaker===s.speaker&&!/[.?!。？！…]$/.test(s.voice.trim())
+    const af=take?speechFilters(take.seconds,duration,locked?gap(s):0,take.gain,from+1,locked&&continues):
+      speech[i]?((tempo>1.005?'atempo='+tempo+',':'')+'aresample=48000,apad'):'anull'
     if(pass?.stage==='voice'){
       await run([...audio,'-t',String(duration),'-af',af,'-ac','1','-ar','48000','-c:a','pcm_s16le','cut'+i+'.wav'])
       await progress?.(to+1)
@@ -202,9 +222,18 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     }
     const look=shotLook(d,film,h>w,slides,s)
     const slide=look==='slide'
-    if(look==='clip')await writeFile(join(dir,'source.mp4'),await load(from))
+    if(look==='clip'){
+      await writeFile(join(dir,'source.mp4'),await load(from))
+      if(d.type===commercialType||native){
+        const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','mov',
+          '-select_streams','v:0','-show_entries','stream=duration','-of','csv=p=0','source.mp4'],{cwd:dir,signal,timeout:30000})
+        if(!(Number(stdout)>=duration-1/30))throw new VoiceError('Shot '+(from+1)+' is shorter than the planned action. Shorten the shot or replace the clip.')
+      }
+    }
     if(slide)await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides))
     const still=look==='still'?slides?.keyframe(s):undefined
+    if((d.production===sceneMode||d.type===commercialType)&&look!=='clip'&&!slides?.keyframe(s))
+      throw new VoiceError('Missing approved keyframe for shot '+(from+1)+'. Review the pictures before rendering.')
     if(still)await writeFile(join(dir,'still.'+still.type),still.bytes)
     await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,look==='clip'||look==='still',slide,studioCast(shots,s).filter(Boolean).length))
     const bg=s.presenter===2?'0x24182C':'0x0B1D29'
@@ -213,14 +242,24 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     // A still pushes in slowly from a doubled frame, which keeps the motion smooth.
     const vf=look==='clip'?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=5,':
       slide?'format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),':
+      still&&(s.camera===1||d.production===sceneMode&&s.camera!==2)?'scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1,format=yuv420p,':
       still?'scale='+w*2+':'+h*2+':force_original_aspect_ratio=increase,crop='+w*2+':'+h*2+",zoompan=z='min(1+0.0007*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s="+w+'x'+h+':fps=30,setsar=1,format=yuv420p,':''
-    const cut=[...image,...audio,'-map','0:v:0','-map','1:a:0','-t',String(duration),'-vf',vf+'ass=card.ass',
-      '-af',af,'-threads','2','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',
+    const sync=native&&look==='clip'
+    if(sync){
+      const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','mov','-select_streams','a:0','-show_entries','stream=duration','-of','csv=p=0','source.mp4'],{cwd:dir,signal,timeout:30000})
+      if(!(Number(stdout)>=duration-.1))throw new VoiceError('Shot '+(from+1)+' is missing synchronized sound. Check the source clip.')
+    }
+    // Catch fast transients between samples before AAC encoding. Preserve the
+    // original level below the ceiling and compensate the limiter delay.
+    const effects='aresample=192000:first_pts=0,alimiter=limit=0.65:level=false:latency=1,'+
+      'aresample=48000,afade=t=in:d=0.005,afade=t=out:st='+(duration-.01)+':d=0.01,apad'
+    const cut=[...image,...(sync?[]:audio),'-map','0:v:0','-map',sync?'0:a:0':'1:a:0','-t',String(duration),'-vf',vf+(look==='clip'&&!s.voice.trim()&&!s.caption.trim()?'null':'ass=card.ass'),
+      '-af',sync?effects:af,'-threads','2','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',
       '-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv']
     try{await run(cut)}
     catch(e){
       // A keyframe the decoder can't read must not sink the video: the slide keeps its words, cast and layout.
-      if(!slide||!slides?.keyframe(s))throw e
+      if(!slide||!slides?.keyframe(s)||d.type===commercialType)throw e
       await writeFile(join(dir,'art.svg'),studioArt(shots,s,from,slides,false))
       await run(['-y',...cut])
     }
