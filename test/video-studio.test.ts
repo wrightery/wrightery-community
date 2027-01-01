@@ -3,11 +3,32 @@ import assert from 'node:assert/strict'
 import {renderStudio,shotLook,spokenTurns,studioArt,studioTiming} from '../packages/api/dist/video-studio.js'
 import {filmText,filmFrame,keyframeArt,slideFrame} from '../packages/api/dist/video-art.js'
 import {castMembers} from '../packages/api/dist/video-cast.js'
-import {bibleKey,biblePrompt,establishingOf,followsEstablishing,keyframeAspect,keyframeFor,keyframeKey,keyframePrompt,keyframeQuote,keyframesOf,lookOf,makeBible,makeKeyframe,peopleIn,readBible} from '../packages/api/dist/video-keyframes.js'
+import {bibleKey,biblePrompt,establishingOf,followsEstablishing,keyframeAspect,keyframeFor,keyframeKey,keyframePrompt,keyframeQuote,keyframesOf,lookOf,makeBible,makeKeyframe,peopleIn,readBible,withSavedFrames} from '../packages/api/dist/video-keyframes.js'
 
 const first={id:'one',voice:'Can I',speaker:'Kim',presenter:1 as const,seconds:3,caption:'',visual:'cup'}
 const shots=[first,{...first,id:'two',voice:'use the card?'},{...first,id:'three',voice:'Yes!',speaker:'Zoe',presenter:2 as const}]
 const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64')
+
+test('no added text keeps the picture, audio and timing without burning captions',async t=>{
+ const {mkdtemp,rm,readFile}=await import('node:fs/promises')
+ const {tmpdir}=await import('node:os')
+ const {join}=await import('node:path')
+ const dir=await mkdtemp(join(tmpdir(),'text-free-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const slides={faces:new Map(),keyframe:()=>({bytes:PNG,type:'png' as const}),animatic:true}
+ const image='data:image/png;base64,'+PNG.toString('base64')
+ const shot={...first,caption:'A question'}
+ assert.doesNotMatch(filmFrame({shot,image,hideText:true}),/<text/)
+ const runs:string[][]=[]
+ const pass={stage:'picture' as const,track:Buffer.from('approved'),durations:[3]}
+ assert.deepEqual(await renderStudio(dir,[shot],async()=>PNG,t.signal,{production:1,onScreenText:1},
+   async args=>{runs.push(args)},undefined,undefined,pass,slides),[3])
+ const svg=await readFile(join(dir,'art.svg'),'utf8')
+ assert.ok(svg.includes(image))
+ assert.doesNotMatch(svg,/<text/)
+ assert.ok(runs.some(args=>args.includes('-vf')&&args.includes('-af')))
+ assert.doesNotMatch(JSON.stringify(runs),/ass=card/)
+})
 
 test('a split sentence is one take while a speaker change or AI insert remains a cut',()=>{
  const turns=spokenTurns(shots,{production:1})
@@ -42,8 +63,8 @@ test('a slide is the template frame around this shot\'s keyframe and the cast\'s
  const preview=slideFrame({shot:{...first,caption:'',voice:'They can count some money they expect people to leave behind.'},names:['Kim','Zoe'],heading:'Talk',
   subtitle:'They can count some money they expect people to leave behind.'})
  const lines=[...preview.matchAll(/<text x="540" y="(\d+)"[^>]*>([^<]*)<\/text>/g)].map(m=>[Number(m[1]),m[2]])
- assert.deepEqual(lines.map(l=>l[1]),['They can count some','money they expect'])
- assert.ok(lines.every(([y])=>(y as number)>1640&&(y as number)<1800))
+ assert.deepEqual(lines.map(l=>l[1]),['They can count','some money they'])
+ assert.ok(lines.every(([y])=>(y as number)>1640&&(y as number)<1820))
  assert.doesNotMatch(preview,/y="318"/)
 })
 
@@ -51,8 +72,8 @@ test('a shot that moves fills the screen with its keyframe and the video\'s subt
  const frame=filmFrame({shot:{...first,visual:'A café',voice:'Can I use <the> card?'},image:'data:image/jpeg;base64,QUJD'})
  assert.match(frame,/viewBox="0 0 1080 1920"/)
  assert.match(frame,/<image href="data:image\/jpeg;base64,QUJD" x="0" y="0" width="1080" height="1920"/)
- // Captions sit in the safe zone, about 76 px, two short lines at most (SAFE in video-art.ts).
- assert.match(frame,/y="1181"[^>]*font-size="77"[^>]*>Can I use &lt;the&gt;<\/text><text[^>]*>card\?<\/text>/)
+ // Captions sit in the safe zone, 96 px, two short lines at most (SAFE in video-art.ts).
+ assert.match(frame,/y="1176"[^>]*font-size="96"[^>]*>Can I use<\/text><text[^>]*>&lt;the&gt; card\?<\/text>/)
  assert.match(filmFrame({shot:{...first,visual:'A café'},format:1}),/Keyframe not made yet[\s\S]*A café/)
 })
 
@@ -61,7 +82,7 @@ test('the preview and render share one label while keeping distinct dialogue',()
  const shot={...first,caption:'$4.00 LEFT',voice:'$4.00 left.'}
  assert.deepEqual(filmText(shot),{keyword:'$4.00 LEFT',words:''})
  assert.equal(filmFrame({shot,image}).match(/\$4.00 left/gi)?.length,1)
- assert.match(filmFrame({shot:{...shot,voice:'Four dollars left.'},image}),/Four dollars left\./)
+ assert.match(filmFrame({shot:{...shot,voice:'Four dollars left.'},image}),/Four dollars<\/text><text[^>]*>left\./)
  assert.equal(filmText({...shot,voice:'$400 left.'}).words,'$400 left.')
  const caption='A longer caption without any dialogue'
  assert.deepEqual(filmText({...shot,voice:'',caption}),{keyword:'',words:caption})
@@ -111,7 +132,7 @@ test('keyframes: one per distinct picture, people found by name, its model by wh
  assert.equal(keyframeAspect({production:1}),2)
  assert.equal(keyframeAspect({production:1,format:1}),2)
  assert.equal(keyframeAspect({format:1}),1)
- // Any cast picture or the look belongs to the bible, so changing one makes new keyframes everywhere.
+ // Raw keys include the entire cast. A saved job can supply the prior keys of unaffected shots.
  assert.notEqual(keyframeKey('ref-model','Adrian holds the card',look,[cast[0],{...cast[1],stamp:'photo:new'},cast[2]],[cast[0]],0),frames[0].key)
  assert.notEqual(keyframeKey('ref-model','Adrian holds the card',{...look,mood:'Calm'},cast,[cast[0]],0),frames[0].key)
  assert.equal(keyframeKey('ref-model','Adrian holds the card',look,cast,[cast[0]],0),frames[0].key)
@@ -234,4 +255,25 @@ test('keep shot transitions within one sentence and disambiguate shared first na
  const cast=['Rae Lin','Rae Clark'].map(key=>({key,stamp:key}))
  assert.deepEqual(peopleIn('Rae Lin at the door',cast),['Rae Lin'])
  assert.deepEqual(peopleIn('Rae at the door',cast),[])
+})
+
+test('legacy full-cast keys survive narrator changes and further previews, but not a new look or explicit redo',()=>{
+ const before=[{key:'Kim',stamp:'photo:1'},{key:'Zoe',stamp:'photo:2'}]
+ const models={people:'portrait',place:'scene'}, look={mood:'Calm'}
+ const cut={revision:1,title:'Tea',brief:'Morning',shots:[{...first,visual:'Kim drinks tea'},shots[1]]}
+ const legacy={cut,look,castRefs:before,keyframeModel:models.people,placeModel:models.place}
+ const old=keyframesOf(cut.shots,{},models,look,before).map(f=>f.key)
+ const cast=before.slice(0,1)
+ const restored=withSavedFrames(look,cut,models,cast,legacy)
+ const keys=(style:typeof look,people=cast)=>cut.shots.map(s=>keyframeFor(s,{},models,style,people))
+ assert.deepEqual(keys(restored),old)
+ assert.deepEqual(keys(withSavedFrames(look,cut,models,cast,{...legacy,look:restored,castRefs:cast})),old)
+ const replacement=[{key:'Kim',stamp:'photo:new'}]
+ const changed=keys(withSavedFrames(look,cut,models,replacement,legacy),replacement)
+ assert.notEqual(changed[0],old[0])
+ assert.equal(changed[1],old[1])
+ for(const style of [{mood:'Sunny'},{...look,slideSet:'another'}]){
+   const next=keys(withSavedFrames(style,cut,models,cast,legacy))
+   assert.ok(next.every(key=>!old.includes(key)))
+ }
 })

@@ -23,52 +23,76 @@ import {clipKey,renderAssets,folder,shotsOf,type VideoJob,type Shot} from './vid
 
 const exec=promisify(execFile)
 const origin='https://openrouter.ai/api/v1/videos'
-/** One clip from the video model; with `frame` (a keyframe PNG) the clip starts from that exact picture. */
+// Only curated diagnostics reach the project. A provider response may contain private prompts or URLs.
+class ClipError extends Error {}
+function providerFailure(error:unknown,status?:number){
+  const reason=typeof error==='string'?error:typeof error==='object'&&error&&'message' in error?String(error.message):''
+  if(/moderation|safety filter|content policy|content filter|blocked by|unsafe content/i.test(reason))
+    return new ClipError('The video provider declined this scene under its content rules. Review its picture and description before trying again.')
+  if(status===429)return new ClipError('The video provider is busy. Wait a few minutes before trying again.')
+  if(status===402)return new ClipError('The video provider has insufficient funds. Ask the administrator to check the provider account.')
+  if(status===401||status===403)return new ClipError('The video provider denied access. Ask the administrator to check the connection.')
+  if(status)return new ClipError('The video provider refused the request (HTTP '+status+').')
+  return new ClipError('The video provider could not generate this clip. Review the scene before trying again.')
+}
+
+/** Submit once. Retry transient status and content reads against the same provider job. */
 export async function makeClip(key:string,model:string,shot:Shot,signal:AbortSignal,send=fetch,direction?:Direction,frame?:Buffer){
-  const request=async(url:string,body?:object)=>{
-    if(!url.startsWith(origin+'/') && url!==origin)throw Error('Unexpected provider link')
-    const res=await send(url,{redirect:'error',signal,method:body?'POST':'GET',
-      headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:body?JSON.stringify(body):undefined})
-    if(!res.ok)throw Error('Video provider refused the request')
-    return res
+  const request=async <T>(url:string,stage:'submit'|'status'|'download',read:(res:Response)=>Promise<T>,body?:object):Promise<T>=>{
+    if(typeof url!=='string'||!url.startsWith(origin+'/')&&url!==origin)throw new ClipError('Unexpected provider link. Refresh the project before trying again.')
+    for(let attempt=0;;attempt++){
+      signal.throwIfAborted()
+      try{
+        const res=await send(url,{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(stage==='download'?90000:45000)]),
+          method:body?'POST':'GET',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:body?JSON.stringify(body):undefined})
+        if(res.ok)return await read(res)
+        const detail=await res.json().catch(()=>null)
+        if(body||![408,425,429,500,502,503,504].includes(res.status)||attempt>=2)
+          throw providerFailure(detail?.error,res.status)
+      }catch(e){
+        if(e instanceof ClipError||signal.aborted)throw e
+        if(body||attempt>=2)throw new ClipError(stage==='download'?'The clip was generated but its download failed.':
+          stage==='submit'?'The provider did not confirm the video request.':'The provider stopped responding while the clip was processing.')
+      }
+      await sleep(1000*2**attempt,undefined,{signal})
+    }
   }
   const base=clipRequest(model,shot,direction)
   if(!base.duration)throw Error('Unsupported video model')
   const spec=frame?{...base,prompt:base.prompt+'\nStart from the given first frame. Keep its people, clothes, setting and light.',
     frame_images:[{type:'image_url',image_url:{url:'data:image/png;base64,'+frame.toString('base64')},frame_type:'first_frame'}]}:base
-  const task=await (await request(origin,spec)).json()
-  if(!task.id||typeof task.polling_url!=='string')throw Error('No video job')
+  const task=await request(origin,'submit',res=>res.json(),spec)
+  if(!task?.id||typeof task.polling_url!=='string')throw new ClipError('The provider did not return a video job.')
   for(let n=0;n<180;n++){
-    const result=await (await request(task.polling_url)).json()
-    if(result.status==='completed'){
-      const res=await request(result.unsigned_urls[0])
+    const result=await request(task.polling_url,'status',res=>res.json())
+    if(result?.status==='completed')return request(result.unsigned_urls?.[0],'download',async res=>{
       if(!res.body)throw Error('Empty video')
       const parts:Buffer[]=[]
       let bytes=0
       for await(const chunk of res.body as unknown as AsyncIterable<Uint8Array>){
         bytes+=chunk.byteLength
-        if(bytes>64*1024*1024)throw Error('Clip too large')
+        if(bytes>64*1024*1024)throw new ClipError('The generated clip exceeded the 64 MB limit. Shorten this scene.')
         parts.push(Buffer.from(chunk))
       }
       const data=Buffer.concat(parts)
       if(data.toString('ascii',4,8)!=='ftyp')throw Error('Invalid clip')
       return data
-    }
-    if(!['pending','in_progress'].includes(result.status))throw Error('Generation failed')
+    })
+    if(!['pending','in_progress','queued'].includes(result?.status))throw providerFailure(result?.error)
     await sleep(4000,undefined,{signal})
   }
-  throw Error('Generation timed out')
+  throw new ClipError('The video provider did not finish the clip within 12 minutes.')
 }
 
 // Budget 16 full-width glyphs per line. Wrap between words when possible and page long captions.
-export function subtitles(text:string,seconds:number){
+export function subtitles(text:string,seconds:number,limit=32){
   const lines:string[]=[]
   const clean=text.replace(/[<>\r\n{}\\]/g,' ').trim().replace(/\s+/g,' ')
   const units=(x:string)=>/^[\x20-\x7e]$/.test(x)?1:2
   let line='',size=0
-  for(const word of clean.match(/[!-~]{1,32}|./gu)??[]){
+  for(const word of clean.match(new RegExp('[!-~]{1,'+limit+'}|.','gu'))??[]){
     const width=Array.from(word).reduce((n,c)=>n+units(c),0)
-    if(size+width>32){
+    if(size+width>limit){
       lines.push(line.trim())
       line=''
       size=0
@@ -110,10 +134,10 @@ export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,sig
         const {gain}=prepareSpeech(await readFile(join(dir,sample)),i+1)
         audioFilter='volume='+gain.toFixed(3)+'dB,alimiter=limit=0.80:level=false:latency=1,apad'
       }
-      const caption=subtitles(s.caption,s.seconds)
+      const caption=direction?.onScreenText===1?'':subtitles(s.voice.trim()||s.caption,s.seconds,height>width?14:width===height?18:32)
       if(caption)await writeFile(join(dir,'caption.srt'),caption+'\n')
       const filters=[`scale=${width}:${height}:force_original_aspect_ratio=increase`,`crop=${width}:${height}`,'setsar=1','fps=30','tpad=stop_mode=clone:stop_duration=5']
-      if(caption)filters.push(`subtitles=caption.srt:force_style='FontName=Noto Sans CJK SC,FontSize=${height>width?8:14},Outline=1,MarginV=50,Alignment=2'`)
+      if(caption)filters.push(`subtitles=caption.srt:force_style='FontName=Noto Sans CJK SC,FontSize=${height>width?15:22},Outline=1,MarginV=50,Alignment=2'`)
       await run(['-f','mov','-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000',
         '-map','0:v:0','-map',s.voice?'0:a:0':'1:a:0','-vf',filters.join(','),'-t',String(s.seconds),'-af',audioFilter,
         '-threads','2','-c:v','libx264','-preset','veryfast','-maxrate','6M','-bufsize','12M','-pix_fmt','yuv420p','-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
@@ -228,6 +252,27 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     if(!resource)throw Error('Video update failed')
     job=resource
   }
+  // A timeout can mean the write succeeded but its acknowledgement was lost.
+  // Retry only this conditional checkpoint, never the paid voice request.
+  const saveTake=async(key:string,patch:Partial<VideoJob>)=>{
+    const version=job._etag
+    for(let n=0;;n++){
+      try{await save(patch);return}
+      catch(e){
+        const code=Number((e as {code?:number})?.code)
+        if(n>=2||signal.aborted||code>=400&&code<500&&![408,412,429].includes(code))throw e
+        await sleep(200*(n+1),undefined,{signal})
+        const latest=(await item.read<VideoJob>()).resource
+        if(!latest||latest.status!==2||latest.taskId!==job.taskId||latest.ownedBy!==member||latest.workId!==job.workId)throw e
+        const found=latest.takes?.[key]
+        if(found?.job===id&&found.digest===patch.takes?.[key]?.digest&&latest.spoken===patch.spoken&&latest.characters===patch.characters){
+          job=latest
+          return
+        }
+        if(latest._etag!==version)throw e
+      }
+    }
+  }
   const pay=credits(data,org,member,job.solutionId)
   const paid=job.fresh.length||job.narration?.usd||job.keyframes?.length
   const invoice=paid?await pay.read(job.actionId):undefined
@@ -256,6 +301,8 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     // The clip names the quote used (they name each shot's keyframe once it exists).
     const assets=job.assets.length===job.cut.shots.length?job.assets:renderAssets(job.model,job.cut)
     let cost=0,generatedCalls=0
+    let shotIndex:number|undefined
+    let operation='Checking the saved clips failed.'
     try{
       if(job.stage==='keyframes'){
         // The bible (written once per look and cast, then kept), the establishing shot, then the shots a few at a time,
@@ -286,7 +333,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
         const kept=await files.read(biblePath(path,job.bible),256*1024)
         try{bible=kept?readBible(JSON.parse(kept.toString('utf8')),cast)??undefined:undefined}catch{bible=undefined}
         if(!bible){
-          const written=await plan(job.bibleModel,{brief:job.cut.brief,look,cast,
+          const written=await plan(job.bibleModel,{brief:job.cut.brief,...(job.redraw?{redraw:job.redraw}:{}),look,cast,
             shots:job.cut.shots.map(s=>({visual:s.visual,...(s.voice?{line:(s.speaker?s.speaker+': ':'')+s.voice}:{})}))},signal)
           bible=written.bible
           used.usd+=written.usd
@@ -396,9 +443,18 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           if(plan.model===heygen)validatePcm(audio.bytes,audio.rate??0)
           const usage={characters,spoken:(job.spoken??0)+1}
           if(hash&&audio.rate){
-            try{await files.put(takePath(path,id,hash),audio.bytes)}
-            catch{await save(usage);throw new VoiceError('Could not save this recording. Check the remaining narration before retrying.')}
-            await save({...usage,takes:{...job.takes,[hash]:{job:id,rate:audio.rate,size:audio.bytes.length,digest:createHash('sha256').update(audio.bytes).digest('hex')}}})
+            const digest=createHash('sha256').update(audio.bytes).digest('hex')
+            const file=takePath(path,id,hash)
+            try{await files.put(file,audio.bytes,{rate:String(audio.rate),digest})}
+            catch{
+              const stored=await files.read(file,audio.bytes.length+1).catch(()=>undefined)
+              if(!stored?.equals(audio.bytes)){
+                await save(usage)
+                throw new VoiceError('Could not save this recording. Check the remaining narration before retrying.')
+              }
+            }
+            try{await saveTake(hash,{...usage,takes:{...job.takes,[hash]:{job:id,rate:audio.rate,size:audio.bytes.length,digest}}})}
+            catch{throw new VoiceError('The recording was stored but progress could not be confirmed. Refresh to check saved takes before continuing.')}
           }else await save(usage)
           return audio
         }
@@ -422,6 +478,8 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       // The rough cut shows keyframes; only the final video (or a single full render) makes the clips that move.
       if(!pass||pass.stage==='final')for(const [i,asset] of assets.entries()){
         if(!asset)continue
+        shotIndex=i
+        operation='Could not check this saved clip.'
         const file=path+asset+'.mp4'
         if(!await files.read(file,1)){
           if(!job.fresh.includes(asset)||!invoice)throw Error('Missing cached clip')
@@ -430,12 +488,24 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const start=frame&&asset===clipKey(job.model,shot,job.cut.direction,frame)?slides?.keyframe(shot)?.bytes:undefined
           if(job.cut.direction?.type===commercialType&&!start?.length)
             throw new VoiceError('The approved product frame for shot '+(i+1)+' is missing. Review the pictures before rendering.')
+          operation='The video generator did not return a clip.'
           const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction,start)
           cost+=job.rate*(job.sourceSeconds?.[i]??job.clipSeconds)
           generatedCalls++
-          await files.put(file,bytes)
+          operation='The generated clip could not be saved.'
+          // An upload can succeed even when the acknowledgement is lost. Reuse the same bytes.
+          for(let attempt=0;;attempt++){
+            try{await files.put(file,bytes);break}
+            catch(e){
+              if((await files.read(file,bytes.length+1).catch(()=>undefined))?.equals(bytes))break
+              if(attempt>=2||signal.aborted)throw e
+              await sleep(300*(attempt+1),undefined,{signal})
+            }
+          }
         }
+        operation='The clip is saved, but progress could not be confirmed. Refresh before retrying.'
         await save({completed:(job.completed??0)+1,cost,generatedCalls})
+        shotIndex=undefined
       }
       const result=path+id+(pass?.stage==='voice'?'.m4a':'.mp4')
       const section=path+id+'-section.mp4'
@@ -469,8 +539,12 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       await save({status:3,cost})
       }
     }catch(e){
-      await save({status:3,cost,generatedCalls,error:e instanceof VoiceError?e.message:job.stage==='keyframes'?'Could not make every keyframe. Finished ones are kept; try again to make the rest.':(job.completed??0)===assets.filter(Boolean).length?'MP4 assembly failed. Saved footage can be reused.':
-        'Could not finish shot '+((job.completed??0)+1)+' of '+assets.length+'. Saved shots can be reused.'})
+      await save({status:3,cost,generatedCalls,error:e instanceof VoiceError?e.message:
+        shotIndex!==undefined?'Shot '+(shotIndex+1)+' of '+assets.length+'. '+(e instanceof ClipError?e.message:operation)+' Saved clips will be reused.':
+        job.stage==='picture'&&job.narration&&!job.voiceId?
+          'Cast recording interrupted. '+(job.spoken??0)+' of '+job.narration.turns+' new takes confirmed. Refresh to check saved recordings before retrying.':
+        job.stage==='picture'&&job.voiceId?'The recording is saved. The video preview could not be assembled. Reuse the recording to retry.':
+        job.stage==='keyframes'?'Could not make every keyframe. Finished ones are kept; try again to make the rest.':'Could not assemble the MP4 from the saved media. Refresh before retrying.'})
     }
   }
   if(job.status!==3)return false

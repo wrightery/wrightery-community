@@ -35,9 +35,9 @@ export async function exportAnimation(db:Database,work:Work,cut:Cut,raw:unknown,
     raw.photo!==undefined&&(cut.shots.length||typeof raw.photo!=='string'||raw.photo.length>110000||
       !/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(raw.photo)))return badBody()
   if(raw.revision!==cut.revision)return json({message:'The storyboard changed. Reopen the preview.'},409)
-  const shots=cut.shots.map(s=>({seconds:s.seconds,caption:s.caption,key:frame(s)}))
+  const shots=cut.shots.map(s=>({seconds:s.seconds,caption:cut.direction?.onScreenText===1?'':s.caption,key:frame(s)}))
   if(shots.some(s=>!s.key))return json({message:'Finish the storyboard pictures before exporting.'},409)
-  const data=Buffer.from(JSON.stringify({version:1,format,look:raw.look,title:raw.title,length:raw.length,shots,photo:raw.photo}))
+  const data=Buffer.from(JSON.stringify({version:1,format,look:raw.look,title:cut.direction?.onScreenText===1?'':raw.title,length:raw.length,shots,photo:raw.photo}))
   const digest=createHash('sha256').update(data).digest('hex')
   const last=work.animationExport
   if(last){

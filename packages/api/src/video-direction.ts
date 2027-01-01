@@ -1,3 +1,4 @@
+import {instructionLimit} from './video-style.js'
 import {uuidPattern} from './credentials.js'
 import {findModel} from '@wrightery/models'
 import { objectWith } from './responses.js'
@@ -43,15 +44,16 @@ const labels = {
   type: types.map(x=>x[0]), format: ['Vertical · 9:16','Landscape · 16:9','Square · 1:1'],
   duration: ['Automatic','15 seconds','30 seconds','45 seconds','60 seconds','2 minutes','3 minutes','5 minutes','10 minutes'],
   mood: moods.map(x=>x[0]), pace: ['Automatic','Relaxed','Steady','Fast cuts'],
-  sound: ['Automatic','Narration and captions','Captions only','Visuals only','Scene sound from video model'],
+  onScreenText: ['Large captions','No added text'],
+  sound: ['Automatic','Narration','Captions only','Visuals only','Scene sound from video model'],
   inspiration: ['Overall structure','Opening hook only','Pacing only','Look and camera only'],
   framing: ['Use shot description','Wide shot','Medium shot','Close-up','Extreme close-up','Overhead view','First-person view'],
   camera: ['Use shot description','Locked camera','Slow push in','Pull back','Side tracking shot','Pan left','Pan right','Follow the subject'],
 }
 export const videoOptions = Object.fromEntries(Object.entries(labels).map(([k,v])=>[k,v.map((label,value)=>({label,value}))]))
 type Pick = Exclude<keyof typeof labels,'framing'|'camera'>
-export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; videoModel?:string; voiceModel?:string; participants?:string[]; voices?:{key:string;id:string;confirmed?:1}[]; audience?:string; language?:string; continuity?:string }
-const textLimits = { audience:160, language:60, continuity:360 }
+export type Direction = Partial<Record<Pick,number>> & { shortForm?:1; videoModel?:string; voiceModel?:string; participants?:string[]; voices?:{key:string;id:string;confirmed?:1}[]; audience?:string; language?:string; continuity?:string; instructions?:string; slideSet?:string }
+const textLimits = { instructions:instructionLimit, audience:160, language:60, continuity:360 }
 const isOption = (v:unknown, key:keyof typeof labels):v is number =>
   typeof v==='number' && Number.isInteger(v) && v>=0 && v<labels[key].length
 
@@ -59,9 +61,10 @@ export const validParticipants=(ids:unknown):ids is string[]=>Array.isArray(ids)
   ids.every(id=>typeof id==='string'&&uuidPattern.test(id))&&new Set(ids).size===ids.length
 
 export function validDirection(v:unknown):v is Direction {
-  if(!objectWith(v,['shortForm','videoModel','voiceModel','participants','voices','production','type','format','duration','mood','pace','sound','inspiration',...Object.keys(textLimits)]))return false
+  if(!objectWith(v,['slideSet','shortForm','videoModel','voiceModel','participants','voices','production','type','format','duration','mood','pace','sound','onScreenText','inspiration',...Object.keys(textLimits)]))return false
+  if(v.onScreenText===1 && v.sound===2)return false
   if(v.shortForm!==undefined && (v.shortForm!==1 || (v.format??0)!==0 || Number(v.duration??0)>6))return false
-  return Object.entries(v).every(([k,x])=>k==='participants'?validParticipants(x):k==='voices'?Array.isArray(x)&&x.length<=180&&new Set(x.map(b=>b?.key)).size===x.length&&x.every(b=>
+  return Object.entries(v).every(([k,x])=>k==='slideSet'?typeof x==='string'&&uuidPattern.test(x):k==='participants'?validParticipants(x):k==='voices'?Array.isArray(x)&&x.length<=180&&new Set(x.map(b=>b?.key)).size===x.length&&x.every(b=>
     objectWith(b,['key','id','confirmed'])&&(b.confirmed===undefined||b.confirmed===1)&&typeof b.key==='string'&&b.key.length<=40&&typeof b.id==='string'&&(b.id==='preset'||uuidPattern.test(b.id))):k==='voiceModel'?typeof x==='string' && (x==='local/kokoro'||!!findModel(x)?.narrators):k==='videoModel'?typeof x==='string' && !!profileFor(x):k==='shortForm'||(Object.hasOwn(textLimits,k)
     ? typeof x==='string' && x.length<=textLimits[k as keyof typeof textLimits]
     : isOption(x,k as Pick)))
@@ -118,11 +121,11 @@ export function directionText(d:Direction={},done=0,planning="",capacity=shotCap
       'Plan motion and audio together. Match the observed use of speech or silence. Synchronize each line to the visible action.':
     d.type!==commercialType&&d.sound!==nativeSound&&d.sound!==2&&d.sound!==3?
       'Draft the transcript first, with the actual speakers in order. Then choose supporting images. Each turn should sound complete without seeing the picture. Time estimates guide writing only. Do not add silent inserts or split a clause to fill time. Keep a silent reaction only when requested or essential to the story.':'',
-    d.production===1?'Graphic cards use a short headline in caption.':'',
+    d.onScreenText===1?'Leave caption empty. Compose the scenes without text, labels, title cards or lettering. Keep requested speech and sound.':d.production===1?'Graphic cards use a short headline in caption.':'',
     'Give each speaking person a stable, distinct speaker label (up to 40 characters). Presenter 1 or 2 is only a screen position and may be shared. Never speak labels or production cues. End spoken lines at natural phrase boundaries. Keep each thought intact where possible.',
     d.production===sceneMode?'Use full-frame still photographs or illustrations. Show the scene, expressions, objects and reactions directly. No panels, presenter badges or drawn captions. Use a locked camera unless a push in is requested.':'',
     d.production===2?'For Graphics + AI Clips set footage to 1 only on the few shots where seeing movement is essential, and -1 for the remaining studio cards. Preserve explicit choices on existing shots.':'',
-    'Pace: '+labels.pace[d.pace??0]+'.', soundGuide[d.sound??0],
+    'Pace: '+labels.pace[d.pace??0]+'.', d.onScreenText===1&&(d.sound??0)<=1?(d.sound?'Use narration.':'Use speech when useful.'):soundGuide[d.sound??0],
     // The creator's chosen language decides every word the video says or shows (Gary, 2026-12-29).
     d.language?.trim()?'Output language: '+d.language.trim()+'. Write every spoken line, caption, headline and the continuity note in '+d.language.trim()+
       ', even when the brief, template, reference or conversation use another language. Translate a supplied script faithfully into '+d.language.trim()+
@@ -134,7 +137,7 @@ export function directionText(d:Direction={},done=0,planning="",capacity=shotCap
     'Supply one short continuity note fixing recurring subject details, palette and materials. Preserve an existing note verbatim. Keep unchanged framing and camera codes.',
     'Allow time to read each caption (at most two lines, about 9 Chinese characters or 17 Latin characters per second) and to speak each line. Check total duration before replying.',
     // On-screen text (Gary, 2026-12-30): the spoken line is shown as captions anyway, so a caption is the key word.
-    d.sound!==2?'Write caption as the key point in 1 to 4 words (a number, a name or a term, such as "$220M+" or "Breakage"), or leave it empty. Never repeat the spoken line in caption.':''
+    d.onScreenText!==1&&d.sound!==2?'Write caption as the key point in 1 to 4 words (a number, a name or a term, such as "$220M+" or "Breakage"), or leave it empty. Never repeat the spoken line in caption.':''
   ].filter(Boolean).join(' ')
 }
 
@@ -212,10 +215,10 @@ export function reviewCut(cut:Cut){
       warnings.push(name+'One silent second between speakers may flash by. Keep it only for a deliberate reaction.')
     const wide=(text:string)=>Array.from(text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)??[]).length
     const chars=Array.from(s.caption).length+wide(s.caption)
-    if(chars>Math.min(64,s.seconds*18))warnings.push(name+'Shorten the caption or allow more reading time.')
+    if(cut.direction?.onScreenText!==1&&chars>Math.min(64,s.seconds*18))warnings.push(name+'Shorten the caption or allow more reading time.')
     const words=s.voice.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu,' ').match(/[\p{L}\p{N}]+/gu)?.length??0
     if(wide(s.voice)/4+words/2.5>s.seconds)warnings.push(name+'The spoken line may run past the cut.')
-    if(cut.direction?.sound===1 && (!s.voice || !s.caption))warnings.push(name+'Check the missing voice or caption.')
+    if(cut.direction?.sound===1 && !s.voice)warnings.push(name+'Check the missing voice.')
     if((cut.direction?.sound===2 && s.voice) || (cut.direction?.sound===3 && (s.voice || s.caption)))warnings.push(name+'The shot overrides your sound or caption preference.')
   }
   return warnings

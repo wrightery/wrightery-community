@@ -86,8 +86,14 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
       await blobs.getBlockBlobClient(path).uploadFile(file,{abortSignal:signal,conditions:{ifNoneMatch:'*'},
         blobHTTPHeaders:{blobContentType:'video/mp4'}})
     },
-    async put(path: string, bytes: Buffer) {
-      await blobs.getBlockBlobClient(path).uploadData(bytes, { conditions: { ifNoneMatch: '*' }, ...(path.endsWith('.m4a')?{blobHTTPHeaders:{blobContentType:'audio/mp4'}}:path.endsWith('.mp4')?{blobHTTPHeaders:{blobContentType:'video/mp4'}}:{}) })
+    async takeInfo(path:string){
+      try{
+        const p=await blobs.getBlobClient(path).getProperties({abortSignal:AbortSignal.timeout(5000)})
+        return {size:p.contentLength,rate:p.metadata?.rate,digest:p.metadata?.digest}
+      }catch(e){if((e as {statusCode?:number}).statusCode!==404)throw e}
+    },
+    async put(path: string, bytes: Buffer, metadata?:Record<string,string>) {
+      await blobs.getBlockBlobClient(path).uploadData(bytes, { metadata, conditions: { ifNoneMatch: '*' }, ...(path.endsWith('.m4a')?{blobHTTPHeaders:{blobContentType:'audio/mp4'}}:path.endsWith('.mp4')?{blobHTTPHeaders:{blobContentType:'video/mp4'}}:{}) })
     },
     async read(path: string, limit?: number, offset = 0) {
       try {
