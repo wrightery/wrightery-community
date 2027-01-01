@@ -20,6 +20,8 @@ const presets = [
   ['checkup','Stock checkup','A host asks analysts to assess the supplied evidence from different angles. A lead summarizes uncertainties. Never invent figures.'],
   ['founders','Founder story','Two friends explore a founder’s consequential decision, the turning point and the outcome.'],
   ['event','Behind the news','A storyteller and a curious friend trace an event in order and ask what caused it and whom it affects.'],
+  ['scenes','Conversation in still scenes','Tell the story through full-frame still scenes. Keep the same speakers across locations. Cut between expressive reactions, wide views and details at natural pauses.'],
+  ['commercial','Product commercial','Turn the brief into a short product film. Open on a distinctive detail, demonstrate one supported benefit in context and finish on the product. Keep its shape, materials and color consistent. Leave room for approved copy.'],
   ['silent','Silent comedy animation','No speech, narration or captions. Establish where the characters are. Show anticipation, one clear action and a pause for a reaction. Keep movement and silhouettes consistent across cuts.'],
 ].map(([key,title,body])=>({id:'preset:'+key,title,body,version:'1'}))
 

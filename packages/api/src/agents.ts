@@ -72,14 +72,14 @@ function answer(db: Database, req: Request, call: ModelCall, row: Row, instructi
 }
 
 // Only the named published agent. No access to the owner's editor, other agents or private tools.
-export async function publishedAgentChat(db: Database, req: Request, call: ModelCall, id: string) {
+export async function publishedAgentChat(db: Database, req: Request, call: ModelCall, id: string, referenceGuide?: string) {
   const row = await ownedAgent(db, call.executor.organizationId, call.executor.userId, call.solutionId, id)
   if (!row || row.status !== 1 || row.llmRouter || row.webSearchOptions || row.sourceSearch || row.useDocuments ||
       ['contextIds','instructionContextIds','capabilityIds','agentIds','memories','fileIds','sourceIds','enabledToolNames']
         .some(key => Array.isArray(row[key]) && row[key].length)) return missing()
   if (req.method === 'GET') return json({ available: 1 })
   if (req.method !== 'POST') return allowed('GET, POST')
-  return answer(db, req, call, row, [String(row.instruction ?? '')])
+  return answer(db, req, call, row, [String(row.instruction ?? ''), ...(referenceGuide ? [referenceGuide] : [])])
 }
 
 export function agents(db: Database, org: string, owner: string, solutionId: string | undefined,

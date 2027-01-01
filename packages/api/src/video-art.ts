@@ -19,6 +19,19 @@ export const units=(s:string)=>Array.from(s).reduce((n,c)=>n+(/[^\x00-\x7F]/.tes
  * people in a medium shot, below the apps' top bar).
  */
 export const SAFE={side:120,captionY:.625,keywordY:.22}
+// Keep numbers and currency intact. Only ignore spacing, case and sentence endings.
+export function dialogueBelow(title:string,dialogue:string){
+  const normalize=(s:string)=>safe(s).toLowerCase().replace(/[.!?。！？]+$/u,'').trim()
+  return title&&normalize(title)===normalize(dialogue)?'':dialogue
+}
+
+// One source for both the review SVG and the timed overlays on the video.
+export function filmText(shot:Shot){
+  const caption=safe(shot.caption)
+  const keyword=units(caption)<=28?caption:''
+  return {keyword,words:dialogueBelow(keyword,shot.voice||caption)}
+}
+
 /** Line length for dialogue captions: about 20 Latin characters on a vertical video. */
 export const captionChars=(format:number)=>format===1?40:format===2?24:20
 export const captionSize=(page:string[],w:number,h:number)=>
@@ -70,13 +83,14 @@ export const keyframeArt=(image:string)=>`<image href="${image}" x="0" y="0" wid
  * A shot that fills the screen with its keyframe (it will move in the final video), with the first page of subtitles
  * where the video puts them. `image` is a data URI; without one the shot's description stands in.
  */
-export function filmFrame({shot,image,subtitle,format=0}:{shot:Shot; image?:string; subtitle?:string; format?:number}){
+export function filmFrame({shot,image,format=0}:{shot:Shot; image?:string; format?:number}){
   const [w,h]=[[1080,1920],[1920,1080],[1080,1080]][format]!
   // The same text as the video (SAFE): the dialogue in the safe zone, the caption as a keyword above it.
-  const page=wrap(subtitle??'',captionChars(format)).slice(0,2)
+  const text=filmText(shot)
+  const page=wrap(text.words,captionChars(format)).slice(0,2)
   const size=captionSize(page,w,h), gap=Math.round(size*1.22)
   const outlined=(x:number,y:number,text:string,px:number)=>`<text x="${x}" y="${y}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${px}" font-weight="bold" fill="#f9f8f7" stroke="#101218" stroke-width="${Math.max(4,Math.round(px*.1))}" paint-order="stroke">${esc(text)}</text>`
-  const keyword=image&&shot.caption.trim()&&units(safe(shot.caption))<=28?outlined(w/2,Math.round(h*SAFE.keywordY),safe(shot.caption),keywordSize(safe(shot.caption),w,h)):''
+  const keyword=image&&text.keyword?outlined(w/2,Math.round(h*SAFE.keywordY),text.keyword,keywordSize(text.keyword,w,h)):''
   const words=keyword+page.map((line,i)=>outlined(w/2,Math.round(h*SAFE.captionY-(page.length-1)*gap/2+i*gap+size*.36),line,size)).join('')
   const missing=lines(shot.visual||shot.caption||shot.voice,format===1?44:28,5)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -121,7 +135,7 @@ export function slideFrame({shot,names,faces=[],art,heading,subtitle}:FrameInput
  <rect x="${x}" y="${y}" width="${size}" height="${size}" rx="44" fill="#ffffff" fill-opacity=".06" stroke="${accent}" stroke-opacity=".35" stroke-width="2"/>
  <svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 1000 1000" overflow="hidden">${art??pendingArt(shot)}</svg>
  <g class="wf-up wf-late">${people}</g>
- ${subtitle?captions(subtitle):''}
+ ${subtitle?captions(dialogueBelow(title,subtitle)):''}
 </svg>`
 }
 

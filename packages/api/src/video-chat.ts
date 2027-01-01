@@ -1,7 +1,7 @@
 import { conversationHeaders } from './responses.js'
 
 type Prepare = (reply:{text:string}) => Promise<void | false>
-export type AskVideo = (request:Request, agentId:string, prepare:Prepare, shortForm?:boolean) => Promise<Response>
+export type AskVideo = (request:Request, agentId:string, prepare:Prepare, shortForm?:boolean, referenceGuide?:string) => Promise<Response>
 
 // A video turn has one responder. Preview human-readable fields while the model
 // writes. Only the validated, persisted edit can supply the final action.

@@ -14,9 +14,10 @@ import {credits,HELD} from './credits.js'
 import {condition} from './responses.js'
 import {loadCast,speakerKey,missingRoles} from './video-cast.js'
 import {speakLine,validatePcm,units,VoiceError,heygen,offlineVoice,planVoice,takeKey,takePath,type Reader,type Sample} from './video-voice.js'
-import {renderStudio,type ReviewPass,type Slides} from './video-studio.js'
+import {checkMix,mixVersion,prepareSpeech,speechRate} from './video-audio.js'
+import {renderStudio,shotTimes,spokenTurns,type ReviewPass,type Slides} from './video-studio.js'
 import {biblePath,followsEstablishing,keyframeFor,keyframePath,keyframePreview,keyframePrompt,makeBible,makeKeyframe,readBible,type Bible,type BibleInput,type KeyframeModels,type Made} from './video-keyframes.js'
-import {clipRequest,dimensions,profileFor,renderIssue,type Direction} from './video-direction.js'
+import {commercialType,nativeSound,clipRequest,dimensions,sourceLength,profileFor,renderIssue,type Direction} from './video-direction.js'
 import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
 import {clipKey,renderAssets,folder,shotsOf,type VideoJob,type Shot} from './videos.js'
 
@@ -83,26 +84,38 @@ export function subtitles(text:string,seconds:number){
 }
 
 // All file names and filter parameters are generated here. User text is data in an SRT, never a command.
-export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides){
+export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,signal:AbortSignal,direction?:Direction,progress?:(done:number)=>Promise<void>,read?:Reader,pass?:ReviewPass,slides?:Slides,onTiming?:(seconds:number[])=>void){
   const [width,height]=dimensions(direction)
   const dir=await mkdtemp(join(tmpdir(),'video-cut-'))
   const options={cwd:dir,signal,timeout:120000,maxBuffer:500000}
   const run=(args:string[])=>exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe',...args],options)
   try{
-    const separate=direction?.production||direction?.voiceModel||pass?.stage==='picture'
-    const durations=separate?await renderStudio(dir,shots,load,signal,direction!,run,progress,read,pass,slides):shots.map(s=>s.seconds)
+    const separate=direction?.sound===nativeSound||direction?.production||direction?.voiceModel||pass?.stage==='picture'||
+      direction?.type===commercialType&&!shots.some(s=>s.voice.trim())
+    const durations=separate?await renderStudio(dir,shots,load,signal,direction??{},run,progress,read,pass,slides):shots.map(s=>s.seconds)
+    if(pass)pass.durations=durations
+    onTiming?.(durations)
     if(!separate)for(const [i,s] of shots.entries()){
       const input=i+'.mp4'
       await writeFile(join(dir,input),await load(i))
       const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','mov','-select_streams','a','-show_entries','stream=index','-of','csv=p=0',input],options)
       const sound=!!stdout.trim()
       if(s.voice&&!sound)throw Error('Narration missing')
+      // Native sound must stay in sync with the original action. Measure only
+      // the portion used in the cut and apply one fixed gain without trimming.
+      let audioFilter='apad'
+      if(s.voice){
+        const sample='native'+i+'.pcm'
+        await run(['-f','mov','-i',input,'-t',String(s.seconds),'-vn','-ar',String(speechRate),'-ac','1','-f','s16le',sample])
+        const {gain}=prepareSpeech(await readFile(join(dir,sample)),i+1)
+        audioFilter='volume='+gain.toFixed(3)+'dB,alimiter=limit=0.80:level=false:latency=1,apad'
+      }
       const caption=subtitles(s.caption,s.seconds)
       if(caption)await writeFile(join(dir,'caption.srt'),caption+'\n')
       const filters=[`scale=${width}:${height}:force_original_aspect_ratio=increase`,`crop=${width}:${height}`,'setsar=1','fps=30','tpad=stop_mode=clone:stop_duration=5']
       if(caption)filters.push(`subtitles=caption.srt:force_style='FontName=Noto Sans CJK SC,FontSize=${height>width?8:14},Outline=1,MarginV=50,Alignment=2'`)
       await run(['-f','mov','-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000',
-        '-map','0:v:0','-map',s.voice?'0:a:0':'1:a:0','-vf',filters.join(','),'-t',String(s.seconds),'-af',s.voice?'loudnorm=I=-16:TP=-1.5:LRA=11,apad':'apad',
+        '-map','0:v:0','-map',s.voice?'0:a:0':'1:a:0','-vf',filters.join(','),'-t',String(s.seconds),'-af',audioFilter,
         '-threads','2','-c:v','libx264','-preset','veryfast','-maxrate','6M','-bufsize','12M','-pix_fmt','yuv420p','-c:a','pcm_s16le','-ac','2','-ar','48000','cut'+i+'.mkv'])
     }
     const audioOnly=pass?.stage==='voice'
@@ -112,6 +125,10 @@ export async function assemble(shots:Shot[],load:(i:number)=>Promise<Buffer>,sig
     if(pass?.track)await writeFile(join(dir,'reviewed.m4a'),pass.track)
     await run(['-f','concat','-safe','1','-i','files',...(pass?.track?['-i','reviewed.m4a','-map','0:v:0','-map','1:a:0']:[]),
       ...(audioOnly?[]:['-c:v','copy']),'-c:a',pass?.track?'copy':'aac','-b:a','160k','-movflags','+faststart',output])
+    if((separate?read:shots.some(s=>s.voice.trim()))&&!pass?.track){
+      await run(['-i',output,'-vn','-ar',String(speechRate),'-ac','1','-f','s16le','check.pcm'])
+      checkMix(await readFile(join(dir,'check.pcm')),durations,spokenTurns(shots,direction??{}))
+    }
     return await readFile(join(dir,output))
   }finally{await rm(dir,{recursive:true,force:true})}
 }
@@ -224,7 +241,9 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     const [user,tenant]=await Promise.all([member,org].map(key=>data.item(key,org).read<RecordHeader>().then(r=>r.resource)))
     const work=(await data.item(job.workId,org).read()).resource
     const parts=await openParts(data,org,member,job.solutionId,job.cut.parts??[])
-    if(!parts || renderIssue(job.model,job.cut) || (job.assets.some(Boolean) && profileFor(job.model)?.seconds!==job.clipSeconds) ||
+    const durationMismatch=job.assets.some((key,i)=>key&&(!job.cut.shots[i]||
+      (job.sourceSeconds?.[i]??job.clipSeconds)!==sourceLength(job.model,job.cut.shots[i],job.cut.direction)))
+    if(durationMismatch || !parts || renderIssue(job.model,job.cut) || (job.assets.some(Boolean) && profileFor(job.model)?.seconds!==job.clipSeconds) ||
       !active(user,org,member)||!isUser(user)||!active(tenant,org,org)||tenant.entityName!=='Organization'||
       !work||work.ownedBy!==member||work.organizationId!==org||work.solutionId!==job.solutionId||work.entityType!=='Video'||
       work.renderId!==id||work.garbageBinAt||Date.now()-Date.parse(job.createdAt)>30*60_000){
@@ -236,7 +255,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
     const path=folder(org,job.workId)
     // The clip names the quote used (they name each shot's keyframe once it exists).
     const assets=job.assets.length===job.cut.shots.length?job.assets:renderAssets(job.model,job.cut)
-    let cost=0
+    let cost=0,generatedCalls=0
     try{
       if(job.stage==='keyframes'){
         // The bible (written once per look and cast, then kept), the establishing shot, then the shots a few at a time,
@@ -313,6 +332,9 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       }else{
       const pass:ReviewPass|undefined=job.stage?{stage:job.stage}:undefined
       const plan=job.narration
+      const machine=job.machinePreview===1
+      if(job.rehearsal)throw new VoiceError('This preview is retired. Review the storyboard pictures instead.')
+      if(machine&&(job.stage!=='picture'||plan||job.voiceId||paid))throw new VoiceError('Invalid free preview request.')
       if((pass?.stage==='final'||pass?.stage==='picture') && job.voiceId){
         const bytes=await files.read(path+job.voiceId+'.m4a',32*1024*1024)
         if(!bytes||!job.timings||job.trackDigest&&createHash('sha256').update(bytes).digest('hex')!==job.trackDigest){
@@ -335,7 +357,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const key=speakerKey(shot),choices=job.cut.direction?.voices,ids=job.cut.direction?.participants
           const choice=choices?.find(v=>v.key===key)
           const assigned=job.bindings?.filter(b=>b.key===key)??[]
-          if(!plan||plan.model!==heygen||assigned.length!==1||ids?.length&&!ids.includes(assigned[0].id)||
+          if((!machine&&plan?.model!==heygen)||assigned.length!==1||ids?.length&&!ids.includes(assigned[0].id)||
             choice&&choice.id!==assigned[0].id||ids&&ids.length>2&&!shot.speaker?.trim())
             throw new VoiceError('Check the selected voice for '+key+' before rendering.')
         }
@@ -385,12 +407,13 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       // including its measured turn timings. A failed picture can retry without buying speech twice.
       if(pass?.stage==='picture'&&plan){
         if(!read||!job.bindings?.length||pass.track)throw new VoiceError('Check the selected voices before rendering.')
+        // Only the actual cast recording can set the final dialogue timeline.
         const audio:ReviewPass={stage:'voice'}
         const track=await compose(job.cut.shots,async()=>{throw Error('Unexpected footage in narration')},
           signal,job.cut.direction,undefined,read,audio)
         if(!track.length||!audio.durations||(job.spoken??0)!==plan.turns)throw new VoiceError('The cast recording was incomplete. Check the speakers.')
         await files.put(path+id+'.m4a',track)
-        await save({voiceId:id,timings:audio.durations,trackDigest:createHash('sha256').update(track).digest('hex')})
+        await save({mixVersion,voiceId:id,timings:audio.durations,trackDigest:createHash('sha256').update(track).digest('hex')})
         pass.track=track
         pass.durations=audio.durations
         read=undefined
@@ -405,23 +428,34 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           // Start from the keyframe only when the quote named it, so the file always matches what made it.
           const shot=job.cut.shots[i]!, frame=job.keyframeModel&&job.look?keyframeFor(shot,job.cut.direction,modelsOf(job),job.look,job.castRefs??[]):undefined
           const start=frame&&asset===clipKey(job.model,shot,job.cut.direction,frame)?slides?.keyframe(shot)?.bytes:undefined
+          if(job.cut.direction?.type===commercialType&&!start?.length)
+            throw new VoiceError('The approved product frame for shot '+(i+1)+' is missing. Review the pictures before rendering.')
           const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction,start)
-          cost+=job.rate*job.clipSeconds
+          cost+=job.rate*(job.sourceSeconds?.[i]??job.clipSeconds)
+          generatedCalls++
           await files.put(file,bytes)
         }
-        await save({completed:(job.completed??0)+1,cost})
+        await save({completed:(job.completed??0)+1,cost,generatedCalls})
       }
       const result=path+id+(pass?.stage==='voice'?'.m4a':'.mp4')
       const section=path+id+'-section.mp4'
       if(assets.length){
         if(job.cut.direction?.production||plan)await save({studioDone:0,...(read?{spoken:0}:{})})
+        let actual:number[]|undefined
         const video=await compose(job.cut.shots,async i=>{
           const bytes=await files.read(path+assets[i]+'.mp4',64*1024*1024)
           if(!bytes)throw Error('Missing clip')
           return bytes
-        },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass,slides)
-        if(pass?.stage==='voice')await save({timings:pass.durations,trackDigest:createHash('sha256').update(video).digest('hex')})
-        if(pass?.stage==='picture'&&!pass.track&&job.cut.shots.some(s=>s.voice.trim()))await save({localVoice:1})
+        },signal,job.cut.direction,studioDone=>save({studioDone}),read,pass,slides,times=>{actual=times})
+        const measured=shotTimes(job.cut.shots,job.cut.direction??{},actual??pass?.durations)
+        if(measured){
+          const length=measured.reduce((a,b)=>a+b,0)
+          if(length>180.00001||length+totalSeconds(job.cut)-shotSeconds(job.cut)>(job.cut.direction?.shortForm?180:600)+.00001)
+            throw new VoiceError('The recorded dialogue exceeds the time limit. Shorten the transcript or split the video.')
+          await save({measured})
+        }
+        if(pass?.stage==='voice')await save({mixVersion,timings:pass.durations,trackDigest:createHash('sha256').update(video).digest('hex')})
+        if(pass?.stage==='picture'&&!pass.track&&job.cut.direction?.sound!==nativeSound&&job.cut.shots.some(s=>s.voice.trim()))await save({localVoice:1,previewTimings:pass.durations})
         await files.put(parts.length&&pass?.stage!=='voice'?section:result,video)
       }
       if(parts.length && pass?.stage!=='voice'){
@@ -435,7 +469,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
       await save({status:3,cost})
       }
     }catch(e){
-      await save({status:3,cost,error:e instanceof VoiceError?e.message:job.stage==='keyframes'?'Could not make every keyframe. Finished ones are kept; try again to make the rest.':(job.completed??0)===assets.filter(Boolean).length?'MP4 assembly failed. Saved footage can be reused.':
+      await save({status:3,cost,generatedCalls,error:e instanceof VoiceError?e.message:job.stage==='keyframes'?'Could not make every keyframe. Finished ones are kept; try again to make the rest.':(job.completed??0)===assets.filter(Boolean).length?'MP4 assembly failed. Saved footage can be reused.':
         'Could not finish shot '+((job.completed??0)+1)+' of '+assets.length+'. Saved shots can be reused.'})
     }
   }

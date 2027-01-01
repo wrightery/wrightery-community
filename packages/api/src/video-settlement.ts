@@ -17,7 +17,7 @@ export async function settleRender(data:Container,job:VideoJob){
     const usage:import('./credits.js').Usage[]=[]
     if(cost){
       const seconds=Math.round(cost/job.rate)
-      usage.push({service:9,model:job.model,gateway:2,calls:Math.round(seconds/job.clipSeconds),seconds,usd:cost})
+      usage.push({service:9,model:job.model,gateway:2,calls:job.generatedCalls??Math.round(seconds/job.clipSeconds),seconds,usd:cost})
     }
     if(speech&&job.characters)usage.push({service:10,model:speech.model,gateway:2,calls:job.spoken,characters:job.characters,usd:speechCost(job.characters,speech.rate)})
     const pictures=job.keyframeUsage

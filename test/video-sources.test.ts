@@ -9,7 +9,8 @@ function setup() {
   const jobs: string[][] = []
   const blobs = new Map<string,Buffer<ArrayBuffer>>()
   f.db.sourceFiles = {
-    indexing:true,
+    indexing:true, frames:undefined,
+    removePrefix: async () => assert.fail("unexpected file removal"),
     putVideo: async () => assert.fail('a linked source must not upload video bytes'),
     video: async (...ids) => { jobs.push(ids) },
     read: async path => blobs.get(path),
@@ -101,4 +102,11 @@ test('Only an explicit numeric choice on a social clip authorizes a hosted fallb
     assert.equal(f.rows.get(source.id)?.hostedFallback,choice.hostedFallback)
   }
   assert.equal(jobs.length,3)
+})
+
+test('a saved-only link never falls back to a paid analysis when the report disappears',async()=>{
+  const {author,jobs}=setup()
+  const r=await author('/sources','POST',{...input,reuse:2})
+  assert.equal(r.status,409)
+  assert.equal(jobs.length,0)
 })
