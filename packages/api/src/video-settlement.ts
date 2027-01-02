@@ -23,8 +23,9 @@ export async function settleRender(data:Container,job:VideoJob){
     const pictures=job.keyframeUsage
     if(job.keyframeModel&&pictures?.usd){
       // One line per picture model, and one for the bible's words.
-      const byModel=pictures.byModel&&Object.keys(pictures.byModel).length?pictures.byModel:{[job.keyframeModel]:{usd:pictures.usd-(pictures.text?.usd??0),images:pictures.images}}
+      const byModel=pictures.byModel&&Object.keys(pictures.byModel).length?pictures.byModel:{[job.keyframeModel]:{usd:pictures.usd-(pictures.text?.usd??0)-(pictures.vision?.usd??0),images:pictures.images}}
       for(const [model,m] of Object.entries(byModel))if(m.usd>0)usage.push({service:4,model,gateway:2,images:m.images,usd:Number(m.usd.toFixed(6))})
+      if(pictures.vision?.usd)usage.push({service:1,gateway:2,...pictures.vision,usd:Number(pictures.vision.usd.toFixed(6))})
       if(pictures.text?.usd)usage.push({service:1,model:pictures.text.model,gateway:2,calls:1,usd:Number(pictures.text.usd.toFixed(6))})
     }
     if(usage.length){

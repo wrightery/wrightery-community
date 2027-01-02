@@ -1,3 +1,4 @@
+import { videoCommandDefaults } from './video-instructions.generated.js'
 import { randomUUID } from 'node:crypto'
 import { COMMAND_APPLY, PARAMETER_KINDS, codes } from './catalog.js'
 import { BAD, PROVENANCE, code, fields, list, parameters, text, word, words, type Check } from './capabilities.js'
@@ -12,7 +13,7 @@ import type { Database } from './store.js'
 // (commandVersion 1) are read.
 export const COMMAND_KINDS = ['Prompt', 'WebApi', 'Database', 'SendEmail'] as const
 // The kinds of work a command is offered on: the Works API's record types. None means any conversation.
-export const WORK_KINDS = ['Article', 'Book', 'Post', 'Audio', 'Report'] as const
+export const WORK_KINDS = ['Article', 'Book', 'Post', 'Audio', 'Report', 'Video'] as const
 type Kind = typeof COMMAND_KINDS[number]
 type Row = Record<string, unknown> & { id: string; organizationId: string; partitionKey: string; entityName: string
   entityType: Kind; commandVersion: number; name: string; ownedBy: string; createdBy: string; createdAt: string
@@ -160,9 +161,47 @@ export function commands(db: Database, organizationId: string, userId: string, s
     return json({ commands: result.rows.map(shown), next: result.next })
   }
 
+  // An organization-wide video override is opt-in. A similarly named member
+  // command must never become a director instruction by accident.
+  const systemCommand = (name:string) => videoCommandDefaults.find(c=>c.name===name)
+  const defaultCommand = (item:typeof videoCommandDefaults[number],canEdit:boolean) => ({
+    ...item,id:'video-default-'+item.name,videoDefault:1,entityName:'Command',entityType:'Prompt',
+    organizationId:org,workKinds:['Video'],apply:0,editable:canEdit?1:-1,
+  })
+  async function videoCatalog() {
+    const {where,args}=scope()
+    const {resources}=await db.data.items.query<Row>({
+      query:`SELECT * FROM c WHERE ${where.join(' AND ')} AND IS_DEFINED(c.videoAction)`,parameters:args,
+    },{partitionKey:org}).fetchAll()
+    const saved = new Map(resources.filter(c=>mine(c)&&c.videoAction).map(c=>[c.name,c]))
+    const canEdit=await runsOrganization()
+    return json({commands:videoCommandDefaults.map(item=>{
+      const row=saved.get(item.name)
+      return row ? shown(row) : defaultCommand(item,canEdit)
+    })})
+  }
+  async function videoFields(input:Record<string,unknown> & {name:string}, row?:Row) {
+    const spec=systemCommand(input.name)
+    if (!spec || !(input.workKinds as string[]|undefined)?.includes('Video')) return row?.videoAction ? badBody() : undefined
+    if (!await runsOrganization()) return json({error:'forbidden'},403)
+    const prompts=input.prompts as Record<string,string>|undefined
+    if ((row && row.name!==input.name) || input.entityType!=='Prompt' || input.apply!==0 ||
+        (input.workKinds as string[]).length!==1 || !prompts?.default || Object.keys(prompts).some(k=>!['default','Video'].includes(k)) ||
+        (spec.videoAction==='ai' ? !prompts.Video || prompts.Video.length>2000 : !!prompts.Video) ||
+        ['parameters','next','capabilityIds','contextIds','options'].some(key=>key in input)) return badBody()
+    input.videoAction=spec.videoAction
+  }
+
   const handle = async (req: Request, id?: string) => {
     const method = req.method
     const params = new URL(req.url).searchParams
+    if (id==='video' || id?.startsWith('video-default-')) {
+      if (method!=='GET') return allowed('GET')
+      if (params.size) return invalid()
+      if (id==='video') return videoCatalog()
+      const spec=systemCommand(id.slice('video-default-'.length))
+      return spec ? json({command:defaultCommand(spec,await runsOrganization())}) : missing()
+    }
     if (id === 'options') {
       if (method !== 'GET') return allowed('GET')
       if (params.size) return invalid()
@@ -174,6 +213,8 @@ export function commands(db: Database, organizationId: string, userId: string, s
       if (params.size) return invalid()
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
+      const refused=await videoFields(input)
+      if (refused) return refused
       if (!await references(input)) return json({ error: 'invalid-reference' }, 400)
       if (await taken(input.name)) return json({ error: 'name-taken' }, 409)
       const now = new Date().toISOString()
@@ -189,7 +230,7 @@ export function commands(db: Database, organizationId: string, userId: string, s
     if (!row) return missing()
     if (method === 'GET') return json({ command: shown(row) })
     if (method !== 'PUT' && method !== 'DELETE') return allowed('GET, PUT, DELETE')
-    if (!mayChange(row)) return json({ error: 'forbidden' }, 403)
+    if (!mayChange(row) || row.videoAction && !await runsOrganization()) return json({ error: 'forbidden' }, 403)
     try {
       if (method === 'DELETE') {
         await db.data.item(id, org).delete(condition(row))
@@ -197,6 +238,8 @@ export function commands(db: Database, organizationId: string, userId: string, s
       }
       const input = body(await req.json().catch(() => null))
       if (!input) return badBody()
+      const refused=await videoFields(input, row)
+      if (refused) return refused
       if (!await references(input, row)) return json({ error: 'invalid-reference' }, 400)
       if (await taken(input.name, id)) return json({ error: 'name-taken' }, 409)
       // A save replaces every field. Who made and owns the command, and an import's provenance, never change.

@@ -13,7 +13,7 @@
     "start": "NODE_ENV=production PORT=\"${PORT:-3101}\" node server.mjs",
     "typecheck": "pnpm build:models && pnpm build:api && pnpm build:docs && tsc --noEmit",
     "test": "pnpm build:models && pnpm build:api && pnpm build:docs && node --test test/*.test.ts test/*.test.mjs",
-    "build:api": "tsc -p packages/api/tsconfig.json",
+    "build:api": "node packages/api/build-video-instructions.mjs && tsc -p packages/api/tsconfig.json",
     "pack:api": "pnpm build:api && npm pack ./packages/api --ignore-scripts",
     "build:docs": "tsc -p packages/docs/tsconfig.json",
     "pack:docs": "pnpm build:docs && npm pack ./packages/docs --ignore-scripts",

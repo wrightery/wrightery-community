@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.74.3",
+  "version": "0.74.18",
   "private": true,
   "type": "module",
   "exports": {
@@ -32,6 +32,9 @@
   },
   "files": [
     "dist",
+    "prompts/video-instructions.md",
+    "prompts/video-dialogue.md",
+    "prompts/video-editorial.md",
     "recognize.py",
     "dev.mjs",
     "next-config.mjs"

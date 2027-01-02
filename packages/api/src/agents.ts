@@ -1,6 +1,7 @@
 import { agentVisual, validVisual } from './agent-visual.js'
 import { avatarPath, avatarThumbPath, ownAvatarPath } from './public-storage.js'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { ModelCall } from './editor-chat.js'
 import { BAD, code, fields, list, onOff, secret, text, type Check, type capabilities } from './capabilities.js'
 import { cacheRefreshAt, webSearchOptions, type contexts } from './contexts.js'
@@ -35,7 +36,7 @@ const input: Check = v => {
   return field?.name && field.label && field.kind !== undefined && field.required !== undefined ? field : BAD
 }
 const checks: Record<string, Check> = {
-  age: number(120), gender, sheetId: id, illustrationId: id, name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
+  profileVersion: number(Number.MAX_SAFE_INTEGER), age: number(120), gender, sheetId: id, illustrationId: id, name: text(80), handle: text(100), specialty: text(500), tagline: text(200), description: text(4000), status: onOff,
   avatar: text(2048), instruction: text(50000), triggerPrompt: text(10000), greeting: text(4000), webSearch: mode,
   webSearchOptions, useDocuments: mode, contextIds: links, fileIds: links, sourceSearch: mode, sourceScope: choice(0,1),
   sourceIds: links, userOrgSources: onOff, capabilityIds: links, agentIds: links, instructionContextIds: links,
@@ -278,6 +279,18 @@ export function agents(db: Database, org: string, owner: string, solutionId: str
       if (!next.llmRouter) { delete next.sandboxId; delete next.sandboxKeyEncrypted }
       else if (!next.sandboxId || !await contextsApi.ownSandbox(next.sandboxId as string)) return badBody()
       if (row && row.sandboxId !== next.sandboxId && !patch.sandboxKey) delete next.sandboxKeyEncrypted
+      // agentVersion identifies the storage schema. Only profiles enrolled in
+      // repository versioning have a profileVersion. Ordinary form edits advance
+      // it, while a promotion can skip versions but never roll a number back.
+      if (patch.profileVersion === null) return badBody()
+      if (row && typeof row.profileVersion === 'number') {
+        const changed = Object.keys(checks).some(key => key !== 'profileVersion' &&
+          !isDeepStrictEqual(row[key], next[key])) || row.sandboxKeyEncrypted !== next.sandboxKeyEncrypted
+        const minimum = row.profileVersion + Number(changed)
+        if (patch.profileVersion === undefined) next.profileVersion = minimum
+        if (!Number.isSafeInteger(next.profileVersion) || Number(next.profileVersion) < minimum)
+          return json({ error: 'profile-version-conflict', message: 'Check the latest agent profile version before saving.' }, 409)
+      }
       const refs = await references(next, true)
       if (!refs) return json({ error: 'invalid-reference' }, 400)
       if (params.get('preview') === '1') return json({ row: shown(next) })

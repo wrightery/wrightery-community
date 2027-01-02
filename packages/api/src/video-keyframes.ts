@@ -44,7 +44,7 @@ export const keyframeAspect=(d:Direction|undefined)=>d?.production===1?2:d?.form
 export function lookOf(d:Direction|undefined,options:Record<string,{label:string}[]|undefined>,template?:string):Look{
   // Only explicit whole-board redraws get a new key space. Keep legacy hashes intact.
   return {...(d?.slideSet?{slideSet:d.slideSet}:{}),...(d?.type===commercialType?{style:'commercial' as const}:d?.production===sceneMode?{style:'scenes' as const}:{}),
-    type:d?.type?options.type?.[d.type]?.label:undefined,mood:d?.mood?options.mood?.[d.mood]?.label:undefined,
+    type:d?.customStyle || (d?.type?options.type?.[d.type]?.label:undefined),mood:d?.mood?options.mood?.[d.mood]?.label:undefined,
     continuity:d?.continuity?.trim()||undefined,template:template?.trim().slice(0,900)||undefined,language:d?.language?.trim()||undefined}
 }
 

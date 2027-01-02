@@ -1,7 +1,7 @@
 import {instructionLimit} from './video-style.js'
 import {uuidPattern} from './credentials.js'
 import {objectWith} from './responses.js'
-import {shotCapacity,targetSeconds,validParticipants} from './video-direction.js'
+import {shotCapacity,targetSeconds,validDirection,validParticipants} from './video-direction.js'
 import {secondsOf,totalSeconds} from './video-sections.js'
 import type {Cut,Shot} from './videos.js'
 
@@ -11,7 +11,7 @@ export const maxShortShots=60
 // Chat may see a newer brief and length than the saved revision. All footage,
 // shot IDs and timings still come from the authorized work.
 export function readPlanning(input:unknown,cut:Cut){
-  if(!objectWith(input,['revision','brief','duration','mode','seconds','participants','sourceId','inspiration','language','instructions','onScreenText']))return
+  if(!objectWith(input,['revision','brief','duration','mode','seconds','participants','sourceId','inspiration','language','instructions','onScreenText','production','videoType','customStyle']))return
   const {mode,revision,brief,duration,seconds}=input
   if(mode!=='fill' && mode!=='storyboard' && mode!=='chat')return
   if(seconds!==undefined && (typeof seconds!=='string'||!/^\d{1,3}$/.test(seconds)||Number(seconds)<1||Number(seconds)>180))return
@@ -26,7 +26,15 @@ export function readPlanning(input:unknown,cut:Cut){
   const {instructions,onScreenText}=input
   if(instructions!==undefined&&(typeof instructions!=='string'||instructions.length>instructionLimit||onScreenText===undefined))return
   if(onScreenText!==undefined&&(revision===undefined||(onScreenText!=='0'&&onScreenText!=='1')))return
-  const style=onScreenText===undefined?undefined:{instructions,onScreenText:Number(onScreenText)}
+  const {production,videoType}=input
+  const choice=production!==undefined || videoType!==undefined
+  if(choice && (onScreenText===undefined || typeof production!=='string' || !/^[0-3]?$/.test(production) ||
+    typeof videoType!=='string' || !/^([1-9]\d?|0)?$/.test(videoType) || !validDirection({type:Number(videoType)})))return
+  const customStyle=input.customStyle
+  if(customStyle!==undefined && (!choice || typeof customStyle!=='string' ||
+    customStyle!=='' && (!production || videoType || !validDirection({production:Number(production),customStyle}))))return
+  const style=onScreenText===undefined?undefined:{instructions,onScreenText:Number(onScreenText),
+    ...(choice?{selection:{production:production as string,type:videoType as string,...(typeof customStyle==='string'?{customStyle}:{})}}:{})}
   const reference=typeof sourceId==='string'?{sourceId,inspiration:inspiration as string,language:language as string}:undefined
   const base={mode,seconds:Number(seconds??0)}
   if(revision===undefined && brief===undefined && duration===undefined)return {...base,draft:undefined}
@@ -47,8 +55,8 @@ export function shotPlan(cut:Cut,request:NonNullable<ReturnType<typeof readPlann
   const possible=remaining>0 && minimum<=maximum && (cut.parts?.length??0)<30
   const range=minimum===maximum ? String(minimum) : minimum+' to '+maximum
   let guide=''
-  const automatic=!goal && !!cut.brief.trim()
-  if(automatic)guide='Choose a natural runtime from the supplied content, actions, dialogue, pauses and template, up to 180 seconds. Return targetSeconds as the sum of shot durations. Do not pad or truncate the script. If it cannot fit, suggest a split before drafting.'
+  const automatic=!goal && (!!cut.brief.trim() || request.mode!=='fill')
+  if(automatic)guide='Choose a natural runtime from the supplied content, actions, dialogue, pauses and template, up to 180 seconds. You own this decision. If the idea is only in the latest message, use it. If no idea or objective exists, ask for the subject in plain text. Do not ask the creator to choose a length. Return targetSeconds as the sum of shot durations. Do not pad or truncate the script. If it cannot fit, suggest a split before drafting.'
   else if(!goal)guide='No length selected. Before writing a script or planning shots, ask how long the video should be. Give examples in seconds. '+
     (active?'Ask only that question in plain text. Do not propose shots yet.':'If the creator already specified a length in chat, include that total as numeric targetSeconds in your JSON.')
   else if(active && !possible)guide='Do not propose footage. Explain that the requested length leaves no room for new shots. Ask for a longer target or permission to revise the existing shots.'

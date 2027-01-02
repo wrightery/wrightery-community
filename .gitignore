@@ -9,6 +9,7 @@ next-env.d.ts
 .DS_Store
 
 dist/
+/packages/api/src/video-instructions.generated.ts
 
 /wrightery-api-*.tgz
 !.env.development.local.example
