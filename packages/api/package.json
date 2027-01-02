@@ -1,6 +1,6 @@
 {
   "name": "@wrightery/api",
-  "version": "0.74.18",
+  "version": "0.74.19",
   "private": true,
   "type": "module",
   "exports": {

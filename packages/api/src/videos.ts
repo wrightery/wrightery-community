@@ -1,3 +1,5 @@
+import {motionReviewUsd,type MotionFinding} from './video-motion-review.js'
+import {isDeepStrictEqual} from 'node:util'
 import {animationStatus,exportAnimation,type AnimationWork} from './video-animation.js'
 import {settleRender,renderResult} from './video-settlement.js'
 import {maxShortShots,readPlanning,shotPlan,timedShots} from './video-planning.js'
@@ -19,7 +21,7 @@ import {modelFor, offers, readChoices, videoModelView} from './settings.js'
 import {uuidPattern} from './credentials.js'
 import {credits, creditsFor, ACTION_OTHER} from './credits.js'
 import {selectedTemplate} from './work-templates.js'
-import {runtimeGap,pacingGuide} from './video-runtime.js'
+import {runtimeGap,pacingGuide,proposalTimingNote} from './video-runtime.js'
 import {videoDialogueRules,videoEditorialRules} from './video-instructions.generated.js'
 import {defaultVideoInstructions,videoStyle} from './video-style.js'
 import {styleMenu,suggestedStyle} from './video-looks.js'
@@ -29,7 +31,7 @@ import {lookup} from './sources.js'
 import {allowed, badBody, condition, json, missing, objectWith, validTags, metadataText} from './responses.js'
 import type {Database} from './store.js'
 
-export type Shot = { id:string; visual:string; motion?:string; seconds:number; caption:string; voice:string; framing?:number; camera?:number; footage?:1|-1; presenter?:1|2; speaker?:string; retake?:string }
+export type Shot = { id:string; visual:string; motion?:string; motionTake?:string; seconds:number; caption:string; voice:string; framing?:number; camera?:number; footage?:1|-1; presenter?:1|2; speaker?:string; retake?:string }
 export type Cut = { revision:number; title:string; brief:string; chapter?:string; parts?:Part[]; direction?:Direction; sourceId?:string; shots:Shot[] }
 export type Work = AnimationWork & Parameters<typeof selectedTemplate>[0] & { description?:string; tags?:string[]; recordingId?:string; id:string; entityName:string; entityType:string; draftVersion:number; partitionKey:string; organizationId:string
   ownedBy:string; createdBy:string; solutionId?:string; _etag:string; cuts?:Cut[]; renderId?:string; lastVideo?:string
@@ -39,6 +41,7 @@ export type Work = AnimationWork & Parameters<typeof selectedTemplate>[0] & { de
 export type VideoJob = { modifiedBy:string; updatedBy:string; id:string; entityName:'VideoRender'; taskId?:string; partitionKey:string; organizationId:string; solutionId?:string
   ownedBy:string; createdBy:string; workId:string; createdAt:string; updatedAt:string; status:number; _etag:string
   stage?:'keyframes'|'picture'|'voice'|'final'; pictureId?:string; voiceId?:string; timings?:number[]; castToken?:string
+  motionModel?:string; motionIssues?:(MotionFinding&{index:number})[]; motionUsage?:{model:string;calls:number;usd:number}; motionAcceptedAt?:string
   redraw?:{description?:string; instructions?:string}
   keyframes?:Keyframe[]; anchor?:string; look?:Look; castRefs?:CastRef[]; made?:number
   /** The references model (shots with people) and the places model; older jobs used keyframeModel for both. */
@@ -58,7 +61,7 @@ export type VideoJob = { modifiedBy:string; updatedBy:string; id:string; entityN
   mixVersion?:number; trackDigest?:string; pastTakes?:Takes; takes?:Takes; bindings?:Binding[]; narration?:VoicePlan; spoken?:number; characters?:number; model:string; clipSeconds:number; sourceSeconds?:number[]; generatedCalls?:number; rate:number; actionId:string; cut:Cut; assets:string[]; fresh:string[]; completed?:number; studioDone?:number; joined?:number; cost?:number; error?:string }
 /** A clip's file name: what it asks the video model, and the keyframe it starts from when the model can. */
 export const clipKey=(model:string, s:Shot, d?:Direction, frame?:string)=>
-  createHash('sha256').update(JSON.stringify(frame?[clipRequest(model,s,d),frame]:clipRequest(model,s,d))).digest('hex')
+  createHash('sha256').update(s.motionTake??'').update(JSON.stringify(frame?[clipRequest(model,s,d),frame]:clipRequest(model,s,d))).digest('hex')
 /** Keyframes with people come from the organization's references model, the others from its places model (Settings, Pictures). */
 export const keyframeModelsFor=(choices:Parameters<typeof modelFor>[1])=>({people:modelFor('imageReference',choices),place:modelFor('imagePlace',choices)})
 /** The cast's reference pictures by speaker label, as stamps that change with the picture: an agent's sheet, else a photo. */
@@ -76,8 +79,9 @@ export function shotsOf(value:unknown,shortForm=false,capacity=45):Shot[]|undefi
   if(!Array.isArray(value)||value.length>(shortForm?maxShortShots:12))return
   const ids=new Set<string>(), shots:Shot[]=[]
   for(const s of value){
-    if(!objectWith(s,['id','visual','motion','seconds','caption','voice','camera','framing','footage','presenter','speaker','retake'])||!validCamera(s))return
+    if(!objectWith(s,['id','visual','motion','seconds','caption','voice','camera','framing','footage','presenter','speaker','retake','motionTake'])||!validCamera(s))return
     if(s.motion!==undefined&&(typeof s.motion!=='string'||s.motion.length>700))return
+    if(s.motionTake!==undefined&&(typeof s.motionTake!=='string'||!uuidPattern.test(s.motionTake)))return
     if(s.retake!==undefined&&(typeof s.retake!=='string'||!uuidPattern.test(s.retake)))return
     if(s.footage!==undefined && s.footage!==1 && s.footage!==-1 ||
        s.presenter!==undefined && s.presenter!==1 && s.presenter!==2 ||
@@ -89,7 +93,7 @@ export function shotsOf(value:unknown,shortForm=false,capacity=45):Shot[]|undefi
     ids.add(id)
     shots.push(cleanDialogue({id,visual:visual.trim(),...(s.motion?.trim()?{motion:s.motion.trim()}:{}),seconds,caption,voice,
       ...(s.footage!==undefined?{footage:s.footage}:{}),...(s.presenter!==undefined?{presenter:s.presenter}:{}),
-      ...(s.speaker?{speaker:s.speaker.trim()}:{}),...(s.retake?{retake:s.retake}:{}),...(s.camera!==undefined?{camera:Number(s.camera)}:{}),...(s.framing!==undefined?{framing:Number(s.framing)}:{})}))
+      ...(s.speaker?{speaker:s.speaker.trim()}:{}),...(s.retake?{retake:s.retake}:{}),...(s.motionTake?{motionTake:s.motionTake}:{}),...(s.camera!==undefined?{camera:Number(s.camera)}:{}),...(s.framing!==undefined?{framing:Number(s.framing)}:{})}))
   }
   return shots
 }
@@ -372,7 +376,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const cast=participants?.length?selectedVoices(participants,await voiceDirectory(db.data,org,member,solutionId)):[]
       if(!cast)return json({message:unavailableVoice},409)
       const names=castNames(cast)
-      const working={...cut,sourceId,shots:cut.shots.map(({retake,...s})=>s),direction:{...direction,instructions,participants:undefined,voices:undefined},brief:draft?.brief??cut.brief}
+      const working={...cut,sourceId,shots:cut.shots.map(({retake,motionTake,...s})=>s),direction:{...direction,instructions,participants:undefined,voices:undefined},brief:draft?.brief??cut.brief}
       const selected=direction?.videoModel??modelFor('video',await readChoices(db.settings,org))
       const newFilm=!cut.shots.length && !cut.parts?.length
       const autoStyle=newFilm && !direction?.customStyle && !direction?.type && process.env.VIDEO_STUDIO_ENABLED==='1' && !selectedTemplate(row,solutionId)
@@ -505,6 +509,8 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
           for (const shot of shots) {
             const old=cut.shots.find(s=>s.id===shot.id)
             // A new take can only be requested from the shot editor.
+            delete shot.motionTake
+            if(old?.motionTake)shot.motionTake=old.motionTake
             delete shot.retake
             if(old?.retake)shot.retake=old.retake
             if(old && old.visual.length>120 && shot.visual===old.visual.slice(0,120)+'…')shot.visual=old.visual
@@ -532,10 +538,14 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
             createdAt:now,...audit,revision:rev,templateId:template?.id,templateVersion:template?.version,templateCast:template?.casting?.cast,shots,parts,...metadata,
             ...(planning?.seconds&&timing?.active?{requestedSeconds:planning.seconds}:{}),...(draft?{draft}:{}),...(chapter?{chapter}:{}),...(continuity?{continuity}:{})})
           const plan=timeline({...cut,parts,shots})
+          const chinese=/[\u4e00-\u9fff]/.test(proposal.summary)
+          const pacing=shortForm&&newFilm&&!partEdit?proposalTimingNote({...working,parts,shots,
+            direction:{...direction,type:choice?.type??direction?.type}},chinese,timing?.active?planning?.seconds:undefined):''
+          const speech=(s:Shot)=>s.voice&&s.speaker?s.speaker+' · '+s.voice:s.voice
           const rows=[
-            intro(proposal.summary),clock(totalSeconds(cut))+' → '+clock(secondsOf(parts)+seconds),
+            intro(proposal.summary),[clock(totalSeconds(cut))+' → '+clock(secondsOf(parts)+seconds),pacing].filter(Boolean).join('\n\n'),
             ...partEdit?plan.parts!.map(p=>[p.time,p.label,clock(p.start)+'–'+clock(p.end),p.sound===-1?'Muted':'',p.fade===1?'Fade':''].filter(Boolean).join(' · ')):[],
-            ...(proposal.shots?[chapter,continuity,...plan.shots.map(s=>[s.time,s.visual,s.motion,s.voice,s.caption].filter(Boolean).join(' · '))]:[])
+            ...(proposal.shots?[chapter,continuity,...plan.shots.map(s=>[s.time,s.visual,s.motion,speech(s),s.caption].filter(Boolean).join(' · '))]:[])
           ]
           // A chat message is capped at 8,000 characters. Keep the complete edit in the proposal.
           // An edit lists only the shots it changes. A new storyboard lists them all.
@@ -543,10 +553,9 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
           const same=(s:Shot)=>{const o=before.get(s.id);return !!o&&o.visual===s.visual&&o.motion===s.motion&&o.voice===s.voice&&o.caption===s.caption&&o.seconds===s.seconds&&o.speaker===s.speaker}
           const kept=cut.shots.length?plan.shots.filter(s=>same(s)).length:0
           const removed=cut.shots.filter(o=>!shots.some(s=>s.id===o.id)).length
-          const chinese=/[\u4e00-\u9fff]/.test(proposal.summary)
           const note=kept||removed?(chinese?['其余 '+kept+' 个镜头不变',removed?'删除 '+removed+' 个镜头':''].filter(Boolean).join('，')+'。':
             [kept+' other '+(kept===1?'shot':'shots')+' unchanged',removed?removed+' removed':''].filter(Boolean).join(', ')+'.'):''
-          const script=[...plan.shots.filter(s=>!kept||!same(s)).map(s=>'**'+s.time+'** '+(names.length&&s.speaker&&s.voice?s.speaker+' · ':'')+(s.voice||s.motion?.slice(0,160)||s.caption||s.visual.slice(0,80))+
+          const script=[...plan.shots.filter(s=>!kept||!same(s)).map(s=>'**'+s.time+'** '+(speech(s)||s.motion?.slice(0,160)||s.caption||s.visual.slice(0,80))+
             (kept&&s.visual!==before.get(s.id)?.visual?' · '+s.visual.slice(0,120):'')),note].filter(Boolean)
           const full=rows.filter(Boolean).join('\n\n')
           const compact=[rows[0],rows[1],...script].join('\n\n')
@@ -581,6 +590,15 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     if(submission?.animationStatus!==undefined)return animationStatus(db,row,submission.animationStatus)
     if(row.pictureReview && submission?.animation!==undefined)return conflict()
     const job=await getJob(row.renderId)
+    const held=job?.status===4&&job.stage==='final'&&job.cut.revision===rev&&job.motionIssues?.length?job:undefined
+    if(submission?.approveMotion!==undefined){
+      if(!held||held.id!==submission.approveMotion||submission.revision!==rev||submission.approved!==true||
+          row.pictureReview||!await files?.read(folder(org,id)+held.id+'.mp4',1))return conflict()
+      try{
+        await db.data.item(held.id,org).replace({...held,...audit,status:1,motionAcceptedAt:now},condition(held))
+      }catch(e){if((e as {code:number}).code===412)return conflict();throw e}
+      return json({id:held.id})
+    }
     if(submission?.animation!==undefined){
       const people=cut.shots.length?await voiceDirectory(db.data,org,member,solutionId):[]
       const models=keyframeModelsFor(await readChoices(db.settings,org))
@@ -713,11 +731,19 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     }))
     const sourceSeconds=keys.map((key,i)=>key?sourceLength(model,renderCut.shots[i],renderCut.direction)??0:0)
     const newSeconds=fresh.reduce((sum,key)=>sum+sourceSeconds[keys.indexOf(key)],0)
+    const motionModel=files?.motionChecks&&studioEnabled&&keys.some(Boolean)?modelFor('vision',choices):undefined
+    const motionUsd=motionModel?fresh.length*motionReviewUsd:0
+    const motionLimit=Number(creditsFor(motionUsd).toFixed(6))
     const clipsUsd=(rate??0)*newSeconds
     const limit=Number(creditsFor(clipsUsd+(narration?.usd??0)).toFixed(6))
     // Each pass is tied to one revision and its actual model choices. A failed retry
     // retains the previous approved inputs. Status 4 never appears in finished work.
-    const same=job?.cut.revision===rev&&job.model===model&&!!job.stage&&!job.rehearsal
+    // Only a change to motion can carry a previously approved picture and track into a new revision.
+    const priorCut=job?.stage==='final'?cuts.find(c=>c.revision===job.cut.revision):undefined
+    const fixedInputs=({revision,shots,...rest}:Cut)=>({...rest,shots:shots.map(({motionTake,motion,...s})=>s)})
+    const motionEdit=priorCut&&priorCut.revision!==rev&&isDeepStrictEqual(fixedInputs(priorCut),fixedInputs(cut))&&
+      priorCut.shots.some((s,i)=>s.motionTake!==cut.shots[i].motionTake||s.motion!==cut.shots[i].motion)
+    const same=!!job&&(job.cut.revision===rev||motionEdit)&&job.model===model&&!!job.stage&&!job.rehearsal
     // A label in an old audio mix must not survive the correction. Individual
     // unchanged takes are still reusable by their content keys.
     const sameLines=(previous:VideoJob)=>previous.cut.shots.length===cut.shots.length&&
@@ -748,13 +774,13 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     const refreshDialogue=nextStage==='picture'&&castReview==='machine'&&machine&&!!picture&&
       (!sameLines(picture)||!sameLabels||picture.cut.shots.some((s,i)=>s.caption!==cut.shots[i].caption))
     const passLimit=Number(creditsFor(nextStage==='keyframes'?keyframesUsd:nextStage==='voice'||nextStage==='picture'&&recordCast?narration?.usd??0:
-      nextStage==='final'?clipsUsd:0).toFixed(6))
+      nextStage==='final'?clipsUsd+motionUsd:0).toFixed(6))
     const timings=voiceId?job?.timings:pictureId&&picture?.localVoice?picture.previewTimings:undefined
     const shotDurations=shotTimes(cut.shots,cut.direction??{},timings)??(same&&sameLines(job)&&sameLabels?job.measured:undefined)
     const runtime=row.recordingId?undefined:runtimeGap(cut,shotDurations)
     const staged=!!cut.shots.length && (!voiced||!!narration)
     if(!action&&req.method==='GET'){
-      const ready=job?.status===1?job:await getJob(row.lastVideo)
+      const ready=held?undefined:job?.status===1?job:await getJob(row.lastVideo)
       const renderedVoice=ready?.narration?.model??(ready?.voiceId?ready.cut.direction?.voiceModel:undefined)??(ready?.cut.shots.some(s=>s.voice.trim())?(ready.cut.direction?.production?offlineVoice:'native'):undefined)
       const recordedShots=takes?spokenTurns(cut.shots,cut.direction??{}).flatMap(({shot,from,to})=>
         takes[takeKey(voiceModel,shot,bindings)??'']?cut.shots.slice(from,to+1).map(s=>s.id):[]):undefined
@@ -762,16 +788,18 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
         keyframeQuote(establishing,models.people)+BIBLE_USD).toFixed(6)):undefined
       const pass=staged&&files?{...(refreshDialogue?{refreshDialogue:1}:{}),shotDurations,runtime,next:nextStage,limit:passLimit,pictureId,voiceId,...(castPreview?{castPreview:1,castReview,recordedShots}:{}),
         keyframes:{recreateLimit,flagged:same&&job.stage==='keyframes'?job.flaggedSlides:undefined,reviewLimit:Number(creditsFor(reviewUsd).toFixed(6)),total:keyframes.length,missing:unmade.length,reference:firsts?.establishing?1:0,model:models.people,estimate:Number(creditsFor(keyframesUsd).toFixed(6))},
-        clips:{count:fresh.length,credits:Number(creditsFor(clipsUsd).toFixed(6)),model,frames:profileFor(model)?.frames===1?1:-1},
+        clips:{count:fresh.length,...(motionModel?{reviewLimit:motionLimit}:{}),credits:Number(creditsFor(clipsUsd+motionUsd).toFixed(6)),model,frames:profileFor(model)?.frames===1?1:-1},
         picture:pictureId?await files.readUrl(path+pictureId+'.mp4',1800):undefined,
         ...(pictureId&&(castPreview||picture?.localVoice===1)?{pictureVoiced:1}:{}),
         audio:voiceId?await files.readUrl(path+voiceId+'.m4a',1800):undefined}:undefined
       // What the Cast card checks (Gary, 2026-12-30): a stated gender, and whether there is a picture to keep the face.
       return json({customStyles:studioEnabled?1:undefined,requireStyle:row.requireStyle,videoInstructions:await style.shared()??defaultVideoInstructions,pictureReview:row.pictureReview,slideCommands:1,animationEnabled:files?.animation?1:undefined,animationJob:row.animationExport?.revision===rev?row.animationExport.id:undefined,pass,displayNames,speakers:people.map(({id,name,handle,kind,gender,avatar,sheetId})=>({id,name,handle,kind,...(gender?{gender}:{}),picture:avatar||sheetId?1:-1})),voiceLabels:cast.labels,castToken:cast.token,voiceModels,narration,studioEnabled:studioEnabled?1:-1,videoModels:{...videoModelView(choices),defaultModel:organizationModel},creditsPerUsd:creditsFor(1),recordingsEnabled:files?.recordings?1:-1,recordingId:row.recordingId,description:row.description,tags:row.tags,cuts:[...cuts.slice(0,-1),cut],model,limit,targetSeconds:targetSeconds(cut.direction),duration:shotDurations?secondsOf(cut.parts)+shotDurations.reduce((a,b)=>a+b,0):totalSeconds(cut),options:videoOptions,productionStyles:studioEnabled?productionStyles:undefined,newSeconds,stillLimit:shotCapacity({production:sceneMode}),shotLimits:Object.fromEntries(offers('video',choices).map(o=>[o.model,shotCapacity({},o.model)])),review:reviewCut(cut),issue,clipSeconds,studioShots:keys.filter(k=>!k).length,newClips:fresh.length,canRender:files?.render&&(!fresh.length||rate)&&!issue?1:-1,
+        ...(held&&files?{motionReview:{id:held.id,url:await files.readUrl(path+held.id+'.mp4',1800),issues:held.motionIssues}}:{}),
+        ...(job?.cut.revision===rev&&(held||job.status===1)?{movingShots:job.assets.flatMap((key,i)=>key?[i]:[])}:{}),
         ...(job?{job:{id:job.id,stage:job.stage,status:unavailable?-2:job.status,revision:job.cut.revision,started:job.createdAt,updated:job.updatedAt,
           ...(job.stage==='keyframes'?{made:job.made??0,keyframes:job.keyframes?.length??0}:{}),
           shots:job.studioDone===undefined?job.assets.filter(Boolean).length:job.cut.shots.length,sections:(job.cut.parts?.length??0)+(job.cut.shots.length?1:0),model:job.model,
-          spoken:job.spoken,turns:job.narration?.turns,reserved:creditsFor(Number((job.rate*job.fresh.reduce((n,k)=>n+(job.sourceSeconds?.[job.assets.indexOf(k)]??job.clipSeconds),0)+(job.narration?.usd??0)).toFixed(9))),completed:job.completed,studioDone:job.studioDone,joined:job.joined,error:recovered?'Recording stopped while saving progress. One more take was found. Review the updated price for the remaining lines.':job.error}}:{}),
+          spoken:job.spoken,turns:job.narration?.turns,reserved:creditsFor(Number((job.rate*job.fresh.reduce((n,k)=>n+(job.sourceSeconds?.[job.assets.indexOf(k)]??job.clipSeconds),0)+(job.narration?.usd??0)+(job.motionModel?job.fresh.length*motionReviewUsd:0)).toFixed(9))),completed:job.completed,studioDone:job.studioDone,joined:job.joined,error:recovered?'Recording stopped while saving progress. One more take was found. Review the updated price for the remaining lines.':job.error}}:{}),
         ...(ready?.status===1&&files?{renderedVoice,preview:await files.readUrl(path+ready.id+'.mp4',1800),renderedRevision:ready.cut.revision,readyParts:sections(ready)}:{})})
     }
     if(action!=='render'||req.method!=='POST')return allowed('GET, PUT')
@@ -779,6 +807,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     if(issue)return json({message:issue},422)
     if(!files?.render||(fresh.length&&!rate))return json({error:'render-unavailable'},503)
     const body=submission
+    if(held)return conflict()
     if(body?.rehearsal!==undefined)return conflict()
     if(!totalSeconds(cut)||body?.revision!==rev)return conflict()
     if(row.pictureReview){
@@ -794,8 +823,9 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
     if(body?.stage!==undefined&&(!staged||stage!==nextStage||body.pictureId!==pictureId||body.voiceId!==voiceId||body.approved!==true))return conflict()
     if(runtime?.measured&&(stage==='final'||stage==='voice'||stage==='picture'&&recordCast)&&body.acceptedSeconds!==runtime.seconds)
       return json({message:'Review the measured running time before recording or exporting this cut.'},409)
-    if(!stage&&(cut.direction?.slideSet||same||castPreview||cut.direction?.type===commercialType||cut.direction?.production===sceneMode))return conflict()
+    if(!stage&&(motionModel&&staged||cut.direction?.slideSet||same||castPreview||cut.direction?.type===commercialType||cut.direction?.production===sceneMode))return conflict()
     if(stage==='picture'&&castPreview&&(body.castPreview!==1||body.castReview!==castReview))return conflict()
+    if(stage==='final'&&motionLimit&&body.motionLimit!==motionLimit)return conflict()
     const quote=stage?passLimit:limit
     if(body?.limit!==quote||body?.model!==model||body?.voiceModel!==narration?.model||body?.castToken!==cast.token)return conflict()
     if(files.guardDevRenders){
@@ -806,6 +836,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       const needsStudioUpdate=variable||native||!!narration||cut.direction?.production===sceneMode||cut.direction?.type===commercialType
       if(lease?.entityName!=='WorkerDevLease'||!lease.session||!(Date.parse(lease.expiresAt)>Date.now()+30_000)||
           !(lease.handlers?.['http.video.render']>=3)||
+          stage==='final'&&motionModel&&!supportsFrameReview(lease.apiVersion,19)||
           stage==='keyframes'&&!supportsFrameReview(lease.apiVersion)||
           slideFrames&&stage!=='keyframes'&&stage!=='voice'&&displayNames.some(([key,name])=>key!==name)&&!supportsFrameReview(lease.apiVersion,14)||
           needsStudioUpdate&&!supportsStudioMix(lease.apiVersion,variable))
@@ -837,6 +868,7 @@ export function videos(db:Database,org:string,member:string,solutionId:string|un
       ...(stage==='picture'&&castReview==='machine'?{machinePreview:1}:{}),
       ...(voiceId?{mixVersion:job?.mixVersion}:{}),
       narration:speech,takes,pastTakes,trackDigest:voiceId?job?.trackDigest:undefined,bindings,actionId,assets:keys,
+      ...(stage==='final'&&motionModel?{motionModel}:{}),
       fresh:!stage||stage==='final'?fresh:[],rate:rate??0,model,clipSeconds,sourceSeconds,
       ...(keyframes.length&&establishing?{look,keyframeModel:models.people,placeModel:models.place,bible,bibleModel:modelFor('standard',choices),
         establishing,castRefs:refs,anchor:establishing.key,...(stage==='keyframes'?{visionModel:modelFor('vision',choices),keyframes:unmade}:{})}:{}),

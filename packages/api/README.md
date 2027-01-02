@@ -8,6 +8,8 @@ Edit [video-editorial.md](prompts/video-editorial.md) for the director’s resea
 
 For a speech-led cut with a selected target or the approved natural timeline of a short, `video-runtime.ts` estimates narration at 2.5 English words or four CJK characters per second. The director gets a speaking budget calibrated to the current recording when available. For review, use actual shot durations when available and include intentional silent beats and completed sections. Commercial and native-sound timelines keep their own clocks.
 
+The first short storyboard in Chat compares the estimated reading with the requested length or the planned timeline before the creator applies it or buys pictures. A difference over 10% adds a suggestion to develop the explanation or cut repetition. The note stays in Chat. A new proposal never inherits a prior recording’s approval.
+
 When the difference exceeds 10% of the target, `pass.runtime` reports the target, running time in seconds and whether it was measured. Estimates are advisory. A measured mismatch requires `acceptedSeconds` matching the reviewed duration for cast recording or a staged final export, in addition to the normal revision, media IDs and price approval. A different recording is reviewed again. This never changes playback speed or pads a cut.
 
 ## Speaker names and dialogue
@@ -16,13 +18,27 @@ Edit [video-dialogue.md](prompts/video-dialogue.md) for the shared script and st
 
 Use `speaker` and `presenter` to bind a role and seat. Keep names and role prefixes out of `voice` and `caption`. The API removes leading script cues from new shots and when reading legacy video drafts. It preserves spoken references, quotes and timecodes. The worker applies the same rule before merging turns.
 
+The timed Chat proposal displays supplied speaker roles before cast selection. The review text is separate from the stored line. A role label alone grants no access to a voice sample.
+
 The portrait and displayed name both come from the selected member for that role. The role remains the key for voice samples, portraits and saved takes. A stale preview must be reviewed again. A change to a displayed name alone can reuse the recorded audio. A changed line requires a clean recording, with unchanged takes eligible for reuse.
 
 ## Storyboard frame checks
 
+The shared editorial guidance asks for coherent entrances, framing and action across each moving shot. Storyboard and motion checks run separately. A clean opening frame cannot establish continuity through a shot.
+
 The Wrightery Task Worker saves each paid keyframe before building its preview. For jobs with a `visionModel`, it sends a JPEG of the first composed use of each new keyframe and the shot brief to the configured vision model. The check uses the first caption page and initials in place of cast portraits. The quote reserves up to $0.005 per new keyframe for this check. Reused images and the shared reference image skip it.
 
 [video-frame-review.ts](src/video-frame-review.ts) accepts only a compact-caption flag and a predefined issue code. A timeout or invalid result requests manual review. The worker stores the finding beside the keyframe as `<key>.review.json` in organization storage. Preview and export share the caption layout settings. No model response can authorize another image generation.
+
+### Moving footage review and replacement
+
+In development, staged studio exports with moving footage require API 0.74.19 or later on the active Wrightery Task Worker. Deploy the worker before enabling the producer. Production stays opt-in through `VIDEO_MOTION_REVIEW_ENABLED=1` on the API. The v3 task still carries only the job reference and contract version.
+
+The final confirmation includes up to $0.005 per distinct new moving clip in the maximum. The client must acknowledge that allowance separately in the request. [Motion review](src/video-motion-review.ts) samples the visible duration at approximately 10%, 30%, 50%, 70% and 90%. One vision call inspects those five JPEGs with the shot brief. The reviewer can flag anatomy, continuity, object or lettering problems. Short defects between samples and audio issues can escape this check. Inspect the MP4 before publishing.
+
+The worker saves the MP4 before inspection and keeps only the checked duration, issue code and sample number alongside it in private storage. Reused footage has no inspection charge. A missing, invalid or differently timed report requires human review. A flagged final is held at status 4 with a private review URL. It has no finished export or publishable parts. Only explicit acceptance of the current job and revision releases it. Acceptance does not publish.
+
+Use the timestamp to inspect a finding. Ask the director for a motion correction or save a replacement request for one shot. A new motion take changes that clip’s cache key. If only motion changed, the approved picture and audio can be reused subject to the existing asset, cast and model checks. The next confirmation quotes the remaining work. No automatic paid retry occurs.
 
 ## Editing the default video instructions
 
