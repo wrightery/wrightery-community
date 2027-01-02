@@ -1,4 +1,4 @@
-import { agentReply, type Action, type ChatCharge, type ModelCall } from './editor-chat.js'
+import { agentReply, isChatPhoto, type Action, type ChatCharge, type ModelCall } from './editor-chat.js'
 import { cost, decide, type Command, type History, type Target } from './team-decision.js'
 import { chatRoster, personalSeat, type Seat } from './team-roster.js'
 import { memberModelFor, modelFor, readChoices, readMemberChoices } from './settings.js'
@@ -14,13 +14,14 @@ const id=(v:unknown):v is string=>typeof v==='string' && uuidPattern.test(v)
 const text=(v:unknown,n:number):v is string=>typeof v==='string' && !!v.trim() && v.length<=n
 const command=(v:unknown)=>typeof v==='string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v)
 const bool=(v:unknown)=>v===undefined||typeof v==='boolean'
-type Body={messages:History;memberIds?:string[];answerAll?:boolean;timeZone?:string;costs?:boolean;activity?:boolean
+type Body={messages:History;photo?:string;memberIds?:string[];answerAll?:boolean;timeZone?:string;costs?:boolean;activity?:boolean
   replyDigest?:boolean;replyLength?:string;shortReply?:string;webSearch?:'off';commands?:Command[]
   commandMinMatch?:number;replyTargets?:Target[];sources?:{link:string;openId?:string};toolHandoff?:1}
 
 function valid(b:unknown):b is Body {
-  if(!objectWith(b,['messages','memberIds','answerAll','timeZone','cache','costs','activity','replyDigest',
+  if(!objectWith(b,['messages','photo','memberIds','answerAll','timeZone','cache','costs','activity','replyDigest',
     'replyLength','shortReply','webSearch','commands','commandMinMatch','replyTargets','sources','toolHandoff']))return false
+  if(b.photo!==undefined&&!isChatPhoto(b.photo))return false
   const {messages:m,memberIds:ids,commands:c,replyTargets:t,sources:s}=b
   if(!Array.isArray(m)||m.length>30||m.at(-1)?.role!=='user'||!m.every(r=>objectWith(r,['role','content','memberId']) &&
     text(r.content,8000) && (r.role==='user'?r.memberId===undefined:r.role==='assistant'&&id(r.memberId)))||
@@ -183,7 +184,7 @@ export async function teamChat(db:Database,request:Request,call:ModelCall,teamId
           const agent={...call,executor:member.executor,owner:{entityName:'Agent',id:memberId}}
           const result=await agentReply(db,req,{...agent,
             team:{lookup,activity,delta,charge:line=>lines.push(line),maxTokens}},messages,prompt,actions,model,
-            input.webSearch==='off'?0:member.webSearch)
+            input.webSearch==='off'?0:member.webSearch,input.photo)
           if(result instanceof Response){
             if(streamed)delta('',true)
             emit({type:'memberError',memberId,message:result.status===402?'Not enough credits for this answer.':'This member could not finish.',...bill()})

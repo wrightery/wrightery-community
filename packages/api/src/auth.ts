@@ -133,7 +133,8 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
         if (!owner) return missing()
         const turn = videoCredits(db.data, organizationId, userId, solutionId, org, agentId)
         try {
-          const result = await publishedAgentChat(db, request, { ...call, storyboard: turn.payment, shortForm,
+          const videoSources = new Set<string>()
+          const result = await publishedAgentChat(db, request, { ...call, storyboard: turn.payment, shortForm, videoSources,
             executor: { organizationId: org, userId: owner } }, agentId, referenceGuide)
           if (!result.ok || !result.body) {
             await turn.finish(false)
@@ -141,7 +142,7 @@ export function openOrganization(input: unknown, db: Database, origin?: Origin, 
             console.warn('[video-chat] turn failed', {status:result.status,code:typeof reason?.error==='string' && /^[a-z-]{1,48}$/.test(reason.error)?reason.error:'unavailable'})
             return result
           }
-          return streamVideoReply(result, prepare, turn.finish, request.signal)
+          return streamVideoReply(result, reply => prepare(reply, videoSources), turn.finish, request.signal)
         } catch (error) {
           await turn.finish(false)
           throw error

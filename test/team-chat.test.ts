@@ -138,6 +138,19 @@ test('a low balance limits the responder list and a profile time zone wins over 
   assert.match(calls[0].messages[0].content,/Asia\/Tokyo/)
 })
 
+test('photos are validated before routing and reach only the answering model',async()=>{
+  const {run,events,calls,usage}=await setup()
+  const photo='data:image/jpeg;base64,'+Buffer.from([255,216,255,224,0,0,255,217]).toString('base64')
+  for(const value of ['https://example.org/private',null,photo.repeat(5000),photo.slice(0,-4)])
+    assert.equal((await run({photo:value})).status,400)
+  assert.equal(calls.length,0)
+  const frames=await events({photo})
+  assert.ok(frames.some(e=>e.type==='reply'))
+  assert.equal(JSON.stringify(calls[0]).includes(photo),false)
+  assert.deepEqual(calls[1].messages.at(-1).content,[{type:'text',text:messages[0].content},{type:'image_url',image_url:{url:photo}}])
+  assert.equal(JSON.stringify([frames,usage()]).includes(photo),false)
+})
+
 test('a model offered search streams visible text before the provider finishes', {timeout:3000}, async()=>{
   const {run,ids,mock,f,usage}=await setup()
   f.rows.get(ids[1])!.webSearch=1

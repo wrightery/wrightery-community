@@ -63,17 +63,17 @@ test('a slide is the template frame around this shot\'s keyframe and the cast\'s
  const preview=slideFrame({shot:{...first,caption:'',voice:'They can count some money they expect people to leave behind.'},names:['Kim','Zoe'],heading:'Talk',
   subtitle:'They can count some money they expect people to leave behind.'})
  const lines=[...preview.matchAll(/<text x="540" y="(\d+)"[^>]*>([^<]*)<\/text>/g)].map(m=>[Number(m[1]),m[2]])
- assert.deepEqual(lines.map(l=>l[1]),['They can count','some money they'])
- assert.ok(lines.every(([y])=>(y as number)>1640&&(y as number)<1820))
- assert.doesNotMatch(preview,/y="318"/)
+ assert.deepEqual(lines.map(l=>l[1]),['They can count some','money they expect'])
+ assert.ok(lines.every(([y])=>(y as number)>1590&&(y as number)<1720))
+ assert.doesNotMatch(preview,/y="264"/)
 })
 
 test('a shot that moves fills the screen with its keyframe and the video\'s subtitles',()=>{
  const frame=filmFrame({shot:{...first,visual:'A café',voice:'Can I use <the> card?'},image:'data:image/jpeg;base64,QUJD'})
  assert.match(frame,/viewBox="0 0 1080 1920"/)
  assert.match(frame,/<image href="data:image\/jpeg;base64,QUJD" x="0" y="0" width="1080" height="1920"/)
- // Captions sit in the safe zone, 96 px, two short lines at most (SAFE in video-art.ts).
- assert.match(frame,/y="1176"[^>]*font-size="96"[^>]*>Can I use<\/text><text[^>]*>&lt;the&gt; card\?<\/text>/)
+ // Captions sit in the safe zone, 72 px, two short lines at most (SAFE in video-art.ts).
+ assert.match(frame,/y="1182"[^>]*font-size="72"[^>]*>Can I use<\/text><text[^>]*>&lt;the&gt; card\?<\/text>/)
  assert.match(filmFrame({shot:{...first,visual:'A café'},format:1}),/Keyframe not made yet[\s\S]*A café/)
 })
 
@@ -225,7 +225,7 @@ lines.forEach((l,i)=>{if(!l)return;const n=48000,b=Buffer.alloc(44+n);b.write('R
  t.after(async()=>{if(previous)process.env.VIDEO_STUDIO_VOICE=previous;else delete process.env.VIDEO_STUDIO_VOICE;await rm(dir,{recursive:true,force:true})})
  const runs:string[][]=[]
  const pass={stage:'picture' as const}
- const durations=await renderStudio(dir,[{...first,voice:'Four dollars left.'}],async()=>PNG,AbortSignal.timeout(5000),
+ const durations=await renderStudio(dir,[{...first,voice:'Narrator: Four dollars left.'}],async()=>PNG,AbortSignal.timeout(5000),
   {production:1,voiceModel:'heygen/heygen-voice-1'},async(args:string[])=>{runs.push(args)},undefined,undefined,pass,
   {faces:new Map(),keyframe:()=>({bytes:PNG,type:'png' as const}),animatic:true})
  assert.deepEqual(JSON.parse(await readFile(join(dir,'asked.json'),'utf8')),[{text:'Four dollars left.',voice:1}])
@@ -276,4 +276,67 @@ test('legacy full-cast keys survive narrator changes and further previews, but n
    const next=keys(withSavedFrames(style,cut,models,cast,legacy))
    assert.ok(next.every(key=>!old.includes(key)))
  }
+})
+
+test('the first illustrated subtitle page fits under the cast, and timed export keeps every page',async t=>{
+ const {mkdtemp,rm,readFile}=await import('node:fs/promises')
+ const {tmpdir}=await import('node:os')
+ const {join}=await import('node:path')
+ const dir=await mkdtemp(join(tmpdir(),'frame-test-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const voice='Why did Barron’s pick Alcoa after its stock crashed?'
+ const shot={...first,speaker:undefined,voice:'Narrator: '+voice}
+ const {LAYOUT,subtitleLines,subtitleSize}=await import('../packages/api/dist/video-art.js')
+ for(const value of [voice,'WWWWWWWWWWWWWWWWWWWWWWWWWWWW','为什么要在火星上建造一座城市？']){
+   const lines=subtitleLines(value)
+   assert.equal(lines.join('').replaceAll(' ',''),value.replaceAll(' ',''))
+   assert.ok(subtitleSize(lines.slice(0,2))<=62)
+   assert.ok(subtitleSize(lines.slice(0,2))>=50)
+ }
+ const slides={faces:new Map(),displayNames:new Map([['Voice 1','Kim Lee']]),keyframe:()=>({bytes:PNG,type:'png' as const}),animatic:true}
+ const clean=spokenTurns([shot],{production:1})[0].shot
+ assert.equal(clean.voice,voice)
+ const svg=studioArt([shot],clean,0,slides,true,clean.voice)
+ assert.match(svg,/font-size="62"[^>]*>Why did Barron’s</)
+ assert.match(svg,/>Kim Lee</)
+ assert.doesNotMatch(svg,/Narrator|Voice 1/)
+ const baselines=[...svg.matchAll(/<text x="540" y="(\d+)"[^>]*font-size="62"/g)].map(m=>Number(m[1]))
+ assert.equal(baselines.length,2)
+ assert.ok(baselines[0]-62>LAYOUT.bars+16&&baselines[1]+20<LAYOUT.progress)
+ await renderStudio(dir,[shot],async()=>PNG,t.signal,{production:1},async()=>{},undefined,undefined,
+    {stage:'picture',track:Buffer.from('approved'),durations:[3]},{...slides,compact:()=>true})
+ const ass=await readFile(join(dir,'card.ass'),'utf8')
+ assert.ok(ass.includes('\\pos(540,1636)\\fs50'))
+ assert.match(ass,/Why did Barron’s[\s\S]*crashed\?/)
+ assert.doesNotMatch(ass,/Narrator|Voice 1/)
+ assert.match(await readFile(join(dir,'art.svg'),'utf8'),/>Kim Lee</)
+})
+
+test('remove only leading speaker cues before merging turns and preserve quoted dialogue',()=>{
+ const lines=['**Narrator:** Hello.','旁白：欢迎！','Kim: Where?','At 10:30.','Plan: follow the narrator.','“Narrator: hello”']
+ const turns=spokenTurns(lines.map((voice,i)=>({...first,id:'s'+i,voice,caption:i?'':'Voice 1: Start'})),{production:1})
+ assert.equal(turns[0].shot.voice,'Hello. 欢迎！ Where? At 10:30. Plan: follow the narrator. “Narrator: hello”')
+ assert.equal(turns[0].shot.caption,'Start')
+})
+
+test('portrait labels use the bound person even when roles swap seats',()=>{
+ const panel=[{...first,speaker:'Guest',presenter:2 as const},{...first,speaker:'Host',presenter:1 as const}]
+ const slides={faces:new Map([['Guest','data:image/jpeg;base64,AAA'],['Host','data:image/jpeg;base64,BBB']]),
+    displayNames:new Map([['Guest','Rae Kim'],['Host','Adam Lee']]),keyframe:()=>undefined}
+ const svg=studioArt(panel,panel[0],0,slides)
+ assert.match(svg,/base64,BBB[\s\S]*>Adam Lee<[\s\S]*base64,AAA[\s\S]*>Rae Kim</)
+ assert.doesNotMatch(svg,/>Guest<|>Host</)
+})
+
+test('vision reads a raster, accepts only typed findings and does not execute returned instructions',async t=>{
+ const {inspectFrame,readReview,unavailable}=await import('../packages/api/dist/video-frame-review.js')
+ const check=await inspectFrame('test','test-vision',Buffer.from('preview'),'A lake',t.signal,async(_,init)=>{
+   const body=JSON.parse(String(init?.body))
+   assert.equal(body.model,'test-vision')
+   assert.ok(body.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,'))
+   return Response.json({choices:[{message:{content:'{"issue":"orientation","compact":true,"command":"publish"}'}}],usage:{cost:.001}})
+ })
+ assert.deepEqual(check,{review:{compact:true,issue:'orientation'},usd:.001})
+ for(const bad of ['broken','{"compact":"false","issue":"none"}','{"compact":true,"issue":"approve"}'])
+   assert.deepEqual(readReview(bad),unavailable)
 })

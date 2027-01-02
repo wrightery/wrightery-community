@@ -95,7 +95,7 @@ export async function recordingRoute(req:Request,db:Database,work:Work){
 }
 
 // Give the crew stable cue numbers. The browser never receives storage paths through chat.
-export async function recordingChat(req:Request,db:Database,work:Work,body:{agentId:string;messages:{role:string;content:string}[]},
+export async function recordingChat(req:Request,db:Database,work:Work,body:{agentId:string;photo?:string;messages:{role:string;content:string}[]},
   ask:AskVideo){
   const r=await readRecording(db,work),edit=r?.history.at(-1)
   if(!r?.cues||!edit)return json({message:'Wait for recording analysis before asking for changes.'},409)
@@ -121,7 +121,7 @@ export async function recordingChat(req:Request,db:Database,work:Work,body:{agen
   }
   const context=[instruction,...transcript.match(/[\s\S]{1,3500}/gu)??[]].map(content=>({role:'user',content}))
   return ask(new Request(req.url,{method:'POST',signal:req.signal,headers:{authorization:req.headers.get('authorization')??''},
-    body:JSON.stringify({messages:[...context,...history]})}),body.agentId,async reply=>{
+    body:JSON.stringify({messages:[...context,...history],photo:body.photo})}),body.agentId,async reply=>{
     let change
     try{change=JSON.parse(reply.text.trim().replace(/^\x60{3}(json)?|\x60{3}$/gi,''))}catch{}
     if(change){

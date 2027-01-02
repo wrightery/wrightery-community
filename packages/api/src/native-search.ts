@@ -32,7 +32,7 @@ type Routed = {
 }
 
 // Never treat model-written links or a fluent answer alone as evidence of a search.
-function cited(text?: string, annotations?: Citation[]) {
+function cited(text?: string, annotations?: Citation[], sources?: Set<string>) {
   if (typeof text !== 'string' || !text.trim() || !Array.isArray(annotations)) return
   const links = new Set<string>()
   for (const a of annotations) {
@@ -45,8 +45,9 @@ function cited(text?: string, annotations?: Citation[]) {
     if (links.size === 6) break
   }
   if (!links.size) return
-  const sources = [...links].filter(url => !text.includes(url)).map(url => '<' + url + '>')
-  return [text.trim(), ...sources].join('\n\n')
+  for (const url of links) sources?.add(url)
+  const missing = [...links].filter(url => !text.includes(url)).map(url => '<' + url + '>')
+  return [text.trim(), ...missing].join('\n\n')
 }
 
 function usage(model: string, searches: number, input: unknown, cached: unknown, output: unknown) {
@@ -67,7 +68,7 @@ export async function nativeSearch(db: Database, request: Request, payer: { orga
 }
 
 export async function searchWeb(db: Database, request: Request, payer: { organizationId: string; userId: string },
-  input: string, solutionId?: string, videoPayment?: ReturnType<typeof credits>) {
+  input: string, solutionId?: string, videoPayment?: ReturnType<typeof credits>, sources?: Set<string>) {
   const pay = videoPayment ?? credits(db.data, payer.organizationId, payer.userId, solutionId)
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(18000)])
   const post = (url: string, key: string, body: object, send = db.fetch ?? fetch) => {
@@ -91,7 +92,7 @@ export async function searchWeb(db: Database, request: Request, payer: { organiz
         const calls = output.filter(item => item?.type === 'web_search_call' && item.status === 'completed').length
         const message = output.find(item => item?.type === 'message')
         const part = Array.isArray(message?.content) ? message.content.find(p => p?.type === 'output_text') : undefined
-        const text = calls && body?.status === 'completed' ? cited(part?.text, part?.annotations) : undefined
+        const text = calls && body?.status === 'completed' ? cited(part?.text, part?.annotations, sources) : undefined
         const u = body?.usage
         await pay.personalChat(randomUUID(), usage(model, calls, u?.input_tokens, u?.input_tokens_details?.cached_tokens,
           u?.output_tokens), undefined, text ? SUCCEEDED : FAILED)
@@ -138,7 +139,7 @@ export async function searchWeb(db: Database, request: Request, payer: { organiz
       }
       const choice = body?.choices?.[0], u = body?.usage
       const text = response.ok && choice?.finish_reason === 'stop' && u?.server_tool_use?.web_search_requests !== 0
-        ? cited(choice.message?.content, choice.message?.annotations) : undefined
+        ? cited(choice.message?.content, choice.message?.annotations, sources) : undefined
       const calls = count(u?.server_tool_use?.web_search_requests) || (text ? 1 : 0)
       const used = usage(model, calls, u?.prompt_tokens, u?.prompt_tokens_details?.cached_tokens, u?.completion_tokens)
       const tokensUsd = (used.inputTokens * inputPrice + used.cachedInputTokens * (spec.usdPerMillionCachedInput ?? inputPrice)

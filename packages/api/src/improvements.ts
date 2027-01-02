@@ -1,5 +1,5 @@
 import { findModel } from '@wrightery/models'
-import { complete, type ModelCall } from './editor-chat.js'
+import { complete, isChatPhoto, type ModelCall } from './editor-chat.js'
 import { badBody, json, objectWith } from './responses.js'
 import { memberModelFor, modelFor, readChoices, readMemberChoices, ROOTS, textRoles, defaultModel } from './settings.js'
 import type { Database } from './store.js'
@@ -45,8 +45,7 @@ export async function improve(db: Database, request: Request, call: ModelCall, a
   const body: unknown = await request.json().catch(() => undefined)
   if (objectWith(body,['videoPhoto']) && 'videoPhoto' in body) {
     const image=body.videoPhoto
-    if(typeof image!=='string'|| image.length>110000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image) ||
-      !Buffer.from(image.split(',')[1],'base64').subarray(-2).equals(Buffer.from([255,217])))return badBody()
+    if(!isChatPhoto(image))return badBody()
     const chosen=await selection(db,call,'@default:assistant',application)
     if(!chosen)return unavailablePhoto()
     const answer=await complete(db,request,{...call,improvement:{work:chosen.work}},[

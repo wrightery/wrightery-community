@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { writeFile,readFile,stat } from 'node:fs/promises'
 import { commercialType,nativeSound,sceneMode,dimensions,sourceLength,usesFootage,type Direction } from './video-direction.js'
-import {filmText,dialogueBelow,slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleSize,SAFE,captionChars,captionSize,keywordSize} from './video-art.js'
+import {filmText,dialogueBelow,slideFrame,pendingArt,keyframeArt,LAYOUT,safe,units,wrap,subtitleLines,subtitleSize,SAFE,captionChars,captionSize,keywordSize} from './video-art.js'
 import type { Shot } from './videos.js'
 
 const exec=promisify(execFile)
@@ -36,10 +36,10 @@ export function shotTimes(shots:Shot[],d:Direction,times?:number[]){
   return turns.flatMap(({from,to,shot},i)=>shots.slice(from,to+1).map(s=>times[i]*s.seconds/shot.seconds))
 }
 
-function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false,seats=2){
+function card(shot:Shot,index:number,count:number,width:number,height:number,seconds:number,film:boolean,illustrated=false,seats=2,compact=false){
   const portrait=height>width, x=Math.round(width*.085), mid=Math.round(width/2)
   const voice=shot.presenter??1, accent=voice===2?'CFED77':'64BCFF'
-  const speaker=safe(shot.speaker||('Voice '+voice))
+  const speaker=safe(shot.speaker??'')
   const body=shot.caption.trim()||shot.voice
   const money=body.match(/(?:[$€£][\d,.]+|\b[\d,.]+%)(?:\s*(?:million|billion|trillion))?/i)?.[0]
   const rows=wrap(body,portrait?23:40)
@@ -48,7 +48,7 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   const lines=[
     '[Script Info]','ScriptType: v4.00+','PlayResX: '+width,'PlayResY: '+height,'WrapStyle: 2',
     '[V4+ Styles]','Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
-    'Style: Main,Noto Sans CJK SC,42,&H00F7F8F9,&H00FFFFFF,&H00101218,&H00101218,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    'Style: Main,DejaVu Sans,42,&H00F7F8F9,&H00FFFFFF,&H00101218,&H00101218,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
     '[Events]','Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text'
   ]
   function show(style:string,text:string,start=0,end=seconds){
@@ -60,7 +60,7 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   if(illustrated){
     // The frame (video-art.ts) puts presenter 1 left and presenter 2 right, or one speaker in the middle.
     const active=seats<2?LAYOUT.portrait.single:LAYOUT.portrait.x[voice===2?1:0]!
-    for(let i=0;i<8;i++){
+    for(let i=0;seats&&speaker&&i<8;i++){
       const h=[7,16,23,10,18,26,10,6][i]
       const animation=Array.from({length:Math.ceil(seconds*6)},(_,k)=>'\\t('+(k*164)+','+((k+1)*164)+',\\fscy'+(30+(i*31+k*43)%94)+')').join('')
       show(pos(active-39+i*11,LAYOUT.bars)+'\\an5\\p1'+color+animation,'m 0 0 l 6 0 6 '+h+' 0 '+h)
@@ -69,7 +69,7 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
     show(pos(102,LAYOUT.progress)+'\\an7\\p1'+color+'\\fscx'+(index*100/count)+'\\t(0,'+Math.round(seconds*1000)+',\\fscx'+((index+1)*100/count)+')','m 0 0 l 876 0 876 6 0 6')
   }else if(!film){
     const top=Math.round(height*.14),y=Math.round(height*(money ? .53 : .46))
-    show(pos(x,top)+'\\an4'+font(Math.min(width*.04,height*.046))+color+'\\fad(90,0)',speaker.slice(0,24))
+    if(speaker)show(pos(x,top)+'\\an4'+font(Math.min(width*.04,height*.046))+color+'\\fad(90,0)',speaker.slice(0,24))
     show(pos(width-x,top)+'\\an6'+font(height*.03),String(index+1).padStart(2,'0')+'  /  '+count)
     const w=width-2*x
     show(pos(x,top+height*.05)+'\\an7\\p1\\1c&H50453E&','m 0 0 l '+w+' 0 '+w+' 4 0 4')
@@ -80,17 +80,17 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
   // A full-screen shot (film) shows the dialogue as captions in the safe zone and its caption as a keyword (SAFE).
   // A caption longer than a keyword (Captions only mode has no dialogue) reads as caption lines instead.
   const {keyword,words}=film?filmText(shot):{keyword:'',words:dialogueBelow(illustrated?shot.caption:body,shot.voice)}
-  const phrases=wrap(words,illustrated?16:film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
+  const phrases=illustrated?subtitleLines(words):wrap(words,film?captionChars(portrait?0:width===height?2:1):portrait?30:49)
   if(keyword){
     const word=keyword
-    show(pos(mid,height*SAFE.keywordY)+font(keywordSize(word,width,height))+'\\bord6\\shad2\\fscx82\\fscy82\\t(0,200,\\fscx100\\fscy100)\\fad(120,0)',word)
+    show(pos(mid,height*SAFE.keywordY)+font(keywordSize(word,width,height,compact))+'\\bord6\\shad2\\fscx82\\fscy82\\t(0,200,\\fscx100\\fscy100)\\fad(120,0)',word)
   }
   const pages=Math.ceil(phrases.length/2)
   let unitsDone=0, pageStart=0
   const all=phrases.reduce((n,v)=>n+units(v),0)
   for(let n=0;n<pages;n++){
     const page=phrases.slice(n*2,n*2+2)
-    const size=illustrated?subtitleSize(page):film?captionSize(page,width,height):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
+    const size=illustrated?subtitleSize(page,compact):film?captionSize(page,width,height,compact):Math.min(width*1.46/Math.max(...page.map(units),1),height*.055,width*.054)
     const start=pageStart
     unitsDone+=page.reduce((n,v)=>n+units(v),0)
     // Reserve reading time for a short final line. Exclude the pause after speech.
@@ -104,10 +104,24 @@ function card(shot:Shot,index:number,count:number,width:number,height:number,sec
 
 const gap=(s:Shot)=>s.voice.length<14?.09:/[?？]$/.test(s.voice)?.17:.13
 
+// Old drafts sometimes put a script cue in the line itself. Match only an explicit
+// leading role or the assigned speaker. Keep ordinary colons, quotes and timecodes.
+const cue=/^\s*(?:\*\*)?(?:\[([^\]\n]{1,40})\]|【([^】\n]{1,40})】|([^:：\n]{1,40}?))(?:\*\*)?\s*[:：](?:\*\*)?\s*/u
+const role=/^(?:narrator|voice[ -]?over|v\.?o\.?|(?:voice|speaker)\s*\d+|host|guest|presenter|旁白|解说(?:员)?|主持人|嘉宾|讲述者|說書人|解說(?:員)?|嘉賓|講述者)$/iu
+export function cleanDialogue(shot:Shot):Shot {
+  const strip=(text:string)=>text.replace(cue,(all,a,b,c)=>{
+    const label=(a??b??c).trim()
+    return role.test(label)||label.toLowerCase()===shot.speaker?.trim().toLowerCase()?'':all
+  })
+  const voice=strip(shot.voice),caption=strip(shot.caption)
+  return voice===shot.voice&&caption===shot.caption?shot:{...shot,voice,caption}
+}
+
 // A line can cross several edits. Narrate the complete thought and preserve explicit visual changes.
 export function spokenTurns(shots:Shot[],d:Direction){
   const groups:{shot:Shot;from:number;to:number;film:boolean}[]=[]
-  for(const [i,s] of shots.entries()){
+  for(const [i,raw] of shots.entries()){
+    const s=cleanDialogue(raw)
     const previous=groups.at(-1),last=previous?.shot
     const film=usesFootage(d,s,i)
     if(d.type!==commercialType&&previous&&last&&!film&&!previous.film&&s.voice&&last.voice&&s.speaker&&last.speaker===s.speaker&&last.presenter===s.presenter&&
@@ -132,20 +146,29 @@ export type ReviewPass = {
  * What a video's pictures are made of besides its words: each shot's keyframe (video-keyframes.ts) and the speakers'
  * photos by speaker label. `animatic` is the rough cut: shots that will move show their keyframe still instead.
  */
-export type Slides={keyframe:(shot:Shot)=>{bytes:Buffer;type:'png'|'jpeg'}|undefined; faces:Map<string,string>; animatic?:boolean}
+export type Slides={displayNames?:Map<string,string>;compact?:(shot:Shot)=>boolean; keyframe:(shot:Shot)=>{bytes:Buffer;type:'png'|'jpeg'}|undefined; faces:Map<string,string>; animatic?:boolean}
 const dataUri=(k:{bytes:Buffer;type:string})=>'data:image/'+k.type+';base64,'+k.bytes.toString('base64')
 /** The speakers of a video in layout order: presenter 1, then presenter 2 ('' when absent). */
 export function studioCast(shots:Shot[],shot:Shot){
-  const cast=[1,2].map(v=>shots.find(s=>(s.presenter??1)===v)?.speaker||'')
+  const cast=[1,2].map(v=>{
+    const seated=shots.find(s=>(s.presenter??1)===v&&s.voice.trim())
+    return seated?(seated.speaker||'Voice '+v):''
+  })
   cast[(shot.presenter??1)-1]=shot.speaker||'Voice '+(shot.presenter??1)
   return cast
+}
+// Preserve the role key for audio, image lookup and cache identity. Only artwork uses the public name.
+function displayName(key:string,slides?:Slides){
+  const name=slides?.displayNames?.get(key)??key
+  return /^(?:voice\s*\d+|speaker\s*\d+|narrator|旁白)$/iu.test(name)?'':name
 }
 /** The slide for a shot. `subtitle` only for previews: the video draws its timed subtitles over the slide (card). */
 export function studioArt(shots:Shot[],shot:Shot,index:number,slides?:Slides,drawn=true,subtitle?:string,hideText=false){
   const cast=studioCast(shots,shot)
-  const heading=/\p{Script=Han}/u.test(shot.voice)?'对   话   现   场':cast.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
+  const names=cast.map(key=>displayName(key,slides))
+  const heading=/\p{Script=Han}/u.test(shot.voice)?'对   话   现   场':names.filter(Boolean).length===2?'I N   C O N V E R S A T I O N':'I N   F O C U S'
   const key=drawn?slides?.keyframe(shot):undefined
-  return slideFrame({shot,hideText,names:cast,faces:cast.map(name=>name?slides?.faces.get(name):undefined),
+  return slideFrame({shot,hideText,compact:slides?.compact?.(shot),names,faces:cast.map(name=>name?slides?.faces.get(name):undefined),
     art:key?keyframeArt(dataUri(key)):pendingArt(shot),heading,subtitle})
 }
 
@@ -237,7 +260,8 @@ export async function renderStudio(dir:string,shots:Shot[],load:(i:number)=>Prom
     if((d.production===sceneMode||d.type===commercialType)&&look!=='clip'&&!slides?.keyframe(s))
       throw new VoiceError('Missing approved keyframe for shot '+(from+1)+'. Review the pictures before rendering.')
     if(still)await writeFile(join(dir,'still.'+still.type),still.bytes)
-    await writeFile(join(dir,'card.ass'),card(s,i,turns.length,w,h,duration,look==='clip'||look==='still',slide,studioCast(shots,s).filter(Boolean).length))
+    const labels=studioCast(shots,s).map(key=>displayName(key,slides))
+    await writeFile(join(dir,'card.ass'),card({...s,speaker:labels[(s.presenter??1)-1]},i,turns.length,w,h,duration,look==='clip'||look==='still',slide,labels.filter(Boolean).length,slides?.compact?.(s)))
     const bg=s.presenter===2?'0x24182C':'0x0B1D29'
     const image=look==='clip'?['-f','mov','-i','source.mp4']:slide?['-framerate','30','-i','art.svg']:
       still?['-loop','1','-framerate','30','-i','still.'+still.type]:['-f','lavfi','-i','color=c='+bg+':s='+w+'x'+h+':r=30']

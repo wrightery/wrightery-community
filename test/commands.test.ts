@@ -72,14 +72,14 @@ test('commands: bodies follow the kind, the codes and the references', async () 
   const { alice } = team()
   const options = await (await alice('/v1/commands/options')).json()
   assert.deepEqual(options.kinds, ['Prompt', 'WebApi', 'Database', 'SendEmail'])
-  assert.deepEqual(options.workKinds, ['Article', 'Book', 'Post', 'Audio', 'Report'])
+  assert.deepEqual(options.workKinds, ['Article', 'Book', 'Post', 'Audio', 'Report', 'Video'])
   assert.equal(options.applyActions[1].label, 'Title')
   assert.ok(options.parameterKinds.length)
 
   for (const bad of [
     { ...title, name: 'Title' }, { ...title, name: '1title' }, { ...title, name: 'a'.repeat(41) },
-    { ...title, apply: 99 }, { ...title, options: 13 }, { ...title, prompts: {} }, { ...title, prompts: { Video: 'x' } },
-    { ...title, workKinds: ['Video'] }, { ...title, capabilityId: '00000000-0000-4000-8000-000000000000' },
+    { ...title, apply: 99 }, { ...title, options: 13 }, { ...title, prompts: {} }, { ...title, prompts: { Unknown: 'x' } },
+    { ...title, workKinds: ['Unknown'] }, { ...title, capabilityId: '00000000-0000-4000-8000-000000000000' },
     { ...title, entityType: 'Nope' }, { ...title, label: undefined }, { ...title, extra: 1 },
     { entityType: 'WebApi', name: 'quote', label: 'Get a quote' },
   ]) assert.equal((await alice('/v1/commands', 'POST', bad)).status, 400, JSON.stringify(bad))
@@ -111,4 +111,32 @@ test('commands: a member adds only the capabilities and contexts they reach', as
   assert.equal((await alice('/v1/commands/' + made.command.id, 'PUT', { ...title, label: 'Titles', capabilityIds: [web.capability.id] })).status, 200)
   f.rows.get(f.organizationId)!.ownedBy = f.members[1].userId
   assert.equal((await bob('/v1/commands', 'POST', quote)).status, 201)
+})
+
+test('video defaults are read-only until an administrator customizes one, and delete restores Markdown', async () => {
+  const {f,alice,bob}=team()
+  f.rows.get(f.organizationId)!.ownedBy=f.members[0].userId
+  const path='/v1/commands'
+  const catalog=async()=> (await (await alice(path+'/video')).json()).commands
+  const list=await catalog()
+  assert.equal(new Set(list.map((c:{name:string})=>c.name)).size,list.length)
+  const get=async()=> (await catalog()).find((c:{name:string})=>c.name==='decide-video-mode')
+  const original=await get()
+  assert.equal(original.videoDefault,1)
+  assert.equal(original.editable,1)
+  assert.equal((await (await alice(path)).json()).commands.length,0)
+  assert.deepEqual((await (await alice(path+'/'+original.id)).json()).command,original)
+  const input={entityType:'Prompt',name:original.name,label:'Pick a mode',apply:0,workKinds:['Video'],prompts:{default:'choose the look',Video:'Prefer a diagram for abstract topics.'}}
+  assert.equal((await bob(path,'POST',input)).status,403)
+  assert.equal((await alice(path,'POST',{...input,prompts:{default:'no instruction'}})).status,400)
+  const saved=await alice(path,'POST',input)
+  assert.equal(saved.status,201)
+  const {command}=await saved.json()
+  assert.equal(command.videoAction,'ai')
+  assert.deepEqual((await get()).prompts,input.prompts)
+  assert.equal((await alice(path+'/'+command.id,'PUT',{...input,label:'Changed'})).status,200)
+  assert.equal((await get()).label,'Changed')
+  assert.equal((await bob(path+'/'+command.id,'DELETE')).status,403)
+  assert.equal((await alice(path+'/'+command.id,'DELETE')).status,204)
+  assert.deepEqual(await get(),original)
 })

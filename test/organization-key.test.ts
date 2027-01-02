@@ -68,3 +68,28 @@ test("an organization key can't make a paid model call: those are a member's, on
   assert.deepEqual(await chat.json(), { error: 'insufficient-scope' })
   assert.equal((await app('/v1/agents/ai/tagline', 'POST', { name: 'Maya' })).status, 403)
 })
+
+test('profile versions track managed content independently from the agent schema', async () => {
+  const { f, app, alice } = setup()
+  const { agent } = await (await app('/v1/agents', 'POST', { name: 'Director', instruction: 'Start here' })).json()
+  const path = '/v1/agents/' + agent.id
+  const put = (patch: object) => app(path, 'PUT', patch)
+  const read = async () => (await (await app(path)).json()).agent
+  assert.equal(agent.profileVersion, undefined)
+  for (const profileVersion of [0, -1, 1.5, '1', null]) assert.equal((await put({profileVersion})).status, 400)
+  assert.equal((await alice(path, 'PUT', {profileVersion: 1})).status, 404)
+  assert.equal((await put({profileVersion: 1})).status, 200)
+  assert.equal((await read()).instruction, 'Start here')
+  await put({instruction: 'Start here'})
+  assert.equal((await read()).profileVersion, 1)
+  await app(path + '?preview=1', 'PUT', {instruction: 'A preview'})
+  assert.equal((await read()).profileVersion, 1)
+  await put({instruction: 'New direction'})
+  assert.equal((await read()).profileVersion, 2)
+  assert.equal((await put({profileVersion: 2, webSearch: 1})).status, 409)
+  assert.equal((await put({profileVersion: 1})).status, 409)
+  assert.equal((await put({profileVersion: 5, webSearch: 1})).status, 200)
+  assert.equal((await read()).profileVersion, 5)
+  assert.equal(f.rows.get(agent.id)!.agentVersion, 1)
+  assert.equal((await (await app('/v1/agents?ids=' + agent.id)).json()).agents[0].profileVersion, 5)
+})

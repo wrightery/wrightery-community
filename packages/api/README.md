@@ -1,5 +1,41 @@
 # @wrightery/api
 
+## Evidence and running time
+
+New shorts use duration code 0. The director develops a rough idea into a specific opening, payoff and treatment. The first short storyboard requested by a planning action must include distinct `directorReview.opening`, `payoff` and `design` sentences. They appear in Chat only. A missing review or a `hold` for missing evidence produces no applicable proposal. Pitches, small edits, reference analysis and verbatim transcript imports keep their own workflows. This check verifies the presence of a rationale. It cannot predict retention.
+
+Edit [video-editorial.md](prompts/video-editorial.md) for the director’s research, storytelling and length recommendations. Run `pnpm build:api` after changing it. The shared system prompt applies on drafts and revisions, including projects with custom instructions. A longer alternative belongs in the proposal summary and should use an available preset. Only an explicit planning request can set `requestedSeconds` on an edit. The creator controls the target.
+
+For a speech-led cut with a selected target or the approved natural timeline of a short, `video-runtime.ts` estimates narration at 2.5 English words or four CJK characters per second. The director gets a speaking budget calibrated to the current recording when available. For review, use actual shot durations when available and include intentional silent beats and completed sections. Commercial and native-sound timelines keep their own clocks.
+
+When the difference exceeds 10% of the target, `pass.runtime` reports the target, running time in seconds and whether it was measured. Estimates are advisory. A measured mismatch requires `acceptedSeconds` matching the reviewed duration for cast recording or a staged final export, in addition to the normal revision, media IDs and price approval. A different recording is reviewed again. This never changes playback speed or pads a cut.
+
+## Speaker names and dialogue
+
+Edit [video-dialogue.md](prompts/video-dialogue.md) for the shared script and storyboard output rules. The API supplies these as system instructions on every video drafting and revision turn, including when a creator replaces or clears the creative defaults. Run `pnpm build:api` and the video tests after editing either Markdown file.
+
+Use `speaker` and `presenter` to bind a role and seat. Keep names and role prefixes out of `voice` and `caption`. The API removes leading script cues from new shots and when reading legacy video drafts. It preserves spoken references, quotes and timecodes. The worker applies the same rule before merging turns.
+
+The portrait and displayed name both come from the selected member for that role. The role remains the key for voice samples, portraits and saved takes. A stale preview must be reviewed again. A change to a displayed name alone can reuse the recorded audio. A changed line requires a clean recording, with unchanged takes eligible for reuse.
+
+## Storyboard frame checks
+
+The Wrightery Task Worker saves each paid keyframe before building its preview. For jobs with a `visionModel`, it sends a JPEG of the first composed use of each new keyframe and the shot brief to the configured vision model. The check uses the first caption page and initials in place of cast portraits. The quote reserves up to $0.005 per new keyframe for this check. Reused images and the shared reference image skip it.
+
+[video-frame-review.ts](src/video-frame-review.ts) accepts only a compact-caption flag and a predefined issue code. A timeout or invalid result requests manual review. The worker stores the finding beside the keyframe as `<key>.review.json` in organization storage. Preview and export share the caption layout settings. No model response can authorize another image generation.
+
+## Editing the default video instructions
+
+Edit [prompts/video-instructions.md](prompts/video-instructions.md). Keep it in English and use short paragraphs. The editor displays the Markdown as plain text, including headings and comments. Keep maintenance notes here. The build normalizes line endings, trims surrounding whitespace and rejects empty text or more than 2,000 characters.
+
+Run \`pnpm build:api\` from the Community root, then \`node --test test/videos.test.ts\`. The generated module is ignored by Git. \`pnpm pack:api\` includes the compiled text and the source Markdown. Refresh the API package in each host after changing the file. Keep Premium and its worker on matching versions.
+
+Settings, the video form, the director and full-slide redraws share this default. A per-video instruction takes priority over a personal default. Clearing an override deliberately disables the default. Restoring it resumes inheritance. This file controls creative preferences. Keep tool permissions, response schemas, credit approvals and renderer constraints in application code.
+
+The director checks the mode and style before drafting. For a preset, save its matching numeric `production` and `type`. For **Others**, save a supported `production` and `customStyle` (up to 480 characters) without a preset type. `otherMode: 1` records that the user selected Others at the mode level. The treatment travels as creator data. It informs both keyframe reuse and clip prompts. A new empty studio draft sets `requireStyle` so an incomplete plan cannot enqueue paid rendering. Existing projects retain their previous render eligibility.
+
+For the editorial rationale, see [YouTube on Shorts openings and covers](https://blog.youtube/creator-and-artist-stories/youtube-shorts-deep-dive/), [TikTok on creative framing and ad structure](https://ads.tiktok.com/resources/help/article/creative-best-practices?lang=en) and [W3C on captions](https://www.w3.org/WAI/media/av/captions/).
+
 In 0.46.1, a replacement agent avatar gets fresh public paths for the JPEG and thumbnail under
 `{org}/portraits/{revision}/avatar/`. The existing image remains available until the owner saves the
 new URL. The original avatar path and versioned paths work as saved references for sheets and illustrations.
@@ -79,3 +115,11 @@ Version 0.23.0 adds Teams (API 11): a member's groups of agents, `GET`, `POST /a
 Version 0.29.0 routes eligible GPT editor calls through the initiating member's OpenAI key. A published team agent can use the application owner's key when the caller has none. A member who uses their own key directly pays zero Wrightery model credits. When the app supplies its key for a customer, the customer's organization pays for actual tokens at catalog rates. Set `MODEL_GATEWAY_KEY` for paid OpenRouter calls and automatic fallback. The requesting member's organization pays. Other providers continue to use `MEMBER_CHAT_ORIGIN`.
 
 For a published, unrestricted text agent, check `GET /api/v1/teams/{teamId}/agents/{agentId}/chat` as the member. A successful check returns `{ "available": 1 }`. POST the conversation's `messages` to the same URL. Each request verifies access independently.
+
+### Managed video commands
+
+Each file in [prompts/video-commands](prompts/video-commands/) defines one command. The filename is its stable slash name. The first heading and paragraph supply the label and description. Under **Phrases**, put one exact trigger per bullet. Include **Instructions** only for AI tasks. The build reads these files into the API package alongside the video instructions. Run `pnpm build:api` after editing them.
+
+`GET /api/v1/commands/video` resolves defaults against the current organization and application. `GET /api/v1/commands/video-default-<name>` reads a template without creating data. Administrators save an override through the usual command routes, with Prompt kind, Video work scope, apply code 0, triggers in `prompts.default` and AI guidance in `prompts.Video`. Only the owning administrator can edit or delete a saved override. The built-in operation stays fixed. Restoring the default requires deleting only the override.
+
+Command text never grants new permissions. The editor validates proposals against the current choices and keeps paid media, retries and publication behind the existing review controls.

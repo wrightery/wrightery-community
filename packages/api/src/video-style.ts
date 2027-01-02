@@ -1,20 +1,8 @@
 import type {Container} from '@azure/cosmos'
 import {allowed,badBody,condition,json,objectWith} from './responses.js'
+import {defaultVideoInstructions,instructionLimit} from './video-instructions.generated.js'
+export {defaultVideoInstructions,instructionLimit}
 
-export const defaultVideoInstructions = [
-  'Make the first second count. Open on a revealing action, a striking detail or a line that raises a specific question. Skip greetings and static title cards. Compose a frame that also works as a cover.',
-  'Build toward one payoff. Choose what viewers should understand or feel. Each scene should reveal a clue, change the situation or show a consequence. End on the answer, result or reaction.',
-  'Follow the brief and selected settings. By default, adapt a reference video’s visual technique, pacing and sound design for an original story about the requested subject.',
-  'For conversations, write the dialogue first. Give speakers distinct viewpoints. Let them question or build on each other’s ideas. Time supporting images to the words. Keep natural breaths and reactions.',
-  'For explainers, show how it works. Use movement and close-ups to connect a problem to its cause and show what changes when the solution is applied. Flag speculation.',
-  'For ads, show the product in use early. Demonstrate one supported benefit. Finish with a clear product shot and add a call to action when it serves the brief.',
-  'Let speech and action set shot length. Stay in one shot when it works. Cut on movement or a change of idea. Avoid split phrases, accidental flashes and empty holds. Keep subjects and spaces consistent.',
-  'When sound is on, open with a meaningful line or sound cue. Sync effects to visible events. Keep voices at a consistent level above background sound. Use silence deliberately.',
-  'Frame for a phone. Keep key details clear of app controls. When captions are on, use large, high-contrast text in one or two lines. Break at natural pauses. Leave time to read and keep faces visible.',
-  'Before proposing a draft, check that the opening earns attention, each cut has a purpose and the ending delivers what the opening promised.',
-].join('\n\n')
-
-export const instructionLimit=2000
 type StyleRow={_etag:string; instructions:string|null}
 export function videoStyle(settings:Container,org:string,member:string,solution?:string){
   const id='video-style-'+(solution??'default')+'-'+member

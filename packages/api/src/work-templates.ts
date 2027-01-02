@@ -6,24 +6,7 @@ import { uuidPattern } from './credentials.js'
 import { allowed, condition, invalid, json, missing, objectWith } from './responses.js'
 import { pageByChange, parsePage } from './paging.js'
 
-// These are reusable instructions, never credentials, speakers or a grant to another team's tools.
-const presets = [
-  ['conversation','Two-person conversation','Choose two peers with complementary perspectives. Start with a concrete question. Let the other answer with an example, then trade a follow-up and a payoff. Alternate natural short turns, one speaker per shot. Keep each voice and appearance distinct.'],
-  ['interview','Interview','A curious host asks one guest for a concrete experience. Follow up on a surprising detail and close with what the guest learned.'],
-  ['roundtable','Roundtable','A moderator invites at least three specialists with different perspectives. Ask one question at a time, encourage responses to each other, then summarize agreement and dissent.'],
-  ['debate','Debate','A moderator frames a precise claim. Two opposing speakers each present evidence, challenge a point and explain what would change their minds.'],
-  ['bookclub','Book club','One host and at least three readers discuss ideas in the supplied book, each grounding an observation in a passage.'],
-  ['briefing','Briefing','One or two presenters cover what happened, who it affects and what to watch next.'],
-  ['explainer','Explainer','A teacher walks through one idea with a concrete example. Optionally let a curious partner ask a beginner’s question.'],
-  ['qa','Q&A','A host asks questions grounded in the material. One or two experts answer and state the limits of each answer.'],
-  ['desk','Daily desk','An anchor links three to five brief stories. Hand each to a relevant specialist for a concise takeaway.'],
-  ['checkup','Stock checkup','A host asks analysts to assess the supplied evidence from different angles. A lead summarizes uncertainties. Never invent figures.'],
-  ['founders','Founder story','Two friends explore a founder’s consequential decision, the turning point and the outcome.'],
-  ['event','Behind the news','A storyteller and a curious friend trace an event in order and ask what caused it and whom it affects.'],
-  ['scenes','Conversation in still scenes','Tell the story through full-frame still scenes. Keep the same speakers across locations. Cut between expressive reactions, wide views and details at natural pauses.'],
-  ['commercial','Product commercial','Turn the brief into a short product film. Open on a distinctive detail, demonstrate one supported benefit in context and finish on the product. Keep its shape, materials and color consistent. Leave room for approved copy.'],
-  ['silent','Silent comedy animation','No speech, narration or captions. Establish where the characters are. Show anticipation, one clear action and a pause for a reaction. Keep movement and silhouettes consistent across cuts.'],
-].map(([key,title,body])=>({id:'preset:'+key,title,body,version:'1'}))
+import { presets } from './video-looks.js'
 
 type Casting = {teamId:string; teamName:string; cast:string}
 type Setup = Pick<Direction,'type'|'format'|'production'|'sound'|'mood'|'pace'|'videoModel'|'voiceModel'>

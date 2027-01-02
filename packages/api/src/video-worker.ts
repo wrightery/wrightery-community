@@ -15,7 +15,9 @@ import {condition} from './responses.js'
 import {loadCast,speakerKey,missingRoles} from './video-cast.js'
 import {speakLine,validatePcm,units,VoiceError,heygen,offlineVoice,planVoice,takeKey,takePath,type Reader,type Sample} from './video-voice.js'
 import {checkMix,mixVersion,prepareSpeech,speechRate} from './video-audio.js'
-import {renderStudio,shotTimes,spokenTurns,type ReviewPass,type Slides} from './video-studio.js'
+import {inspectFrame,reviewPath,readReview,unavailable,REVIEW_USD,type FrameReader} from './video-frame-review.js'
+import {filmFrame} from './video-art.js'
+import {renderStudio,studioArt,shotTimes,spokenTurns,type ReviewPass,type Slides} from './video-studio.js'
 import {biblePath,followsEstablishing,keyframeFor,keyframePath,keyframePreview,keyframePrompt,makeBible,makeKeyframe,readBible,type Bible,type BibleInput,type KeyframeModels,type Made} from './video-keyframes.js'
 import {commercialType,nativeSound,clipRequest,dimensions,sourceLength,profileFor,renderIssue,type Direction} from './video-direction.js'
 import {openParts,sections,shotSeconds,totalSeconds,validParts,type Part} from './video-sections.js'
@@ -206,6 +208,7 @@ type Files=Pick<NonNullable<ReturnType<typeof sourceStorage>>,'put'|'read'|'putV
 async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|undefined>{
   if(!job.keyframeModel||!job.look)return
   const look=job.look, model=modelsOf(job), cast=job.castRefs??[], d=job.cut.direction
+  const compact=new Set<string>()
   const faces=new Map<string,string>(), pictures=new Map<string,Buffer|undefined>()
   for(const p of job.portraits??[]){
     const bytes=await files.read(p.file,2*1024*1024)
@@ -213,9 +216,13 @@ async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|und
   }
   for(const shot of job.cut.shots){
     const key=keyframeFor(shot,d,model,look,cast)
-    if(key&&!pictures.has(key))pictures.set(key,await files.read(keyframePath(path,key),16*1024*1024))
+    if(key&&!pictures.has(key)){
+      const [image,review]=await Promise.all([files.read(keyframePath(path,key),16*1024*1024),files.read(reviewPath(path,key),512)])
+      pictures.set(key,image)
+      if(review&&readReview(review.toString()).compact)compact.add(key)
+    }
   }
-  return {faces,animatic:job.stage==='picture',keyframe:shot=>{
+  return {faces,displayNames:new Map(job.displayNames),compact:shot=>compact.has(keyframeFor(shot,d,model,look,cast)??''),animatic:job.stage==='picture',keyframe:shot=>{
     const key=keyframeFor(shot,d,model,look,cast), bytes=key?pictures.get(key):undefined
     return bytes?{bytes,type:'png'}:undefined
   }}
@@ -224,11 +231,11 @@ async function slidesOf(files:Files,path:string,job:VideoJob):Promise<Slides|und
 /** The job's two picture models; older jobs used one for both. */
 const modelsOf=(job:Pick<VideoJob,'keyframeModel'|'placeModel'>):KeyframeModels=>({people:job.keyframeModel!,place:job.placeModel??job.keyframeModel!})
 
-const shrink=async(bytes:Buffer,width:number,signal:AbortSignal)=>{
+const shrink=async(bytes:Buffer,width:number,signal:AbortSignal,input="in")=>{
   const dir=await mkdtemp(join(tmpdir(),'keyframe-'))
   try{
-    await writeFile(join(dir,'in'),bytes)
-    await exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file','-i','in','-vf',"scale='min("+width+",iw)':-2",'-q:v','4','out.jpg'],{cwd:dir,signal,timeout:30000})
+    await writeFile(join(dir,input),bytes)
+    await exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file','-i',input,'-vf',"scale='min("+width+",iw)':-2",'-q:v','4','out.jpg'],{cwd:dir,signal,timeout:30000})
     return await readFile(join(dir,'out.jpg'))
   }finally{await rm(dir,{recursive:true,force:true})}
 }
@@ -236,7 +243,8 @@ const shrink=async(bytes:Buffer,width:number,signal:AbortSignal)=>{
 export async function runVideo(data:Container,files:Files,org:string,member:string,id:string,signal:AbortSignal,
  generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction,frame?:Buffer)=>Promise<Buffer>,compose=assemble,voice?:(model:string,shot:Shot,sample?:Sample)=>ReturnType<Reader>,
  picture?:(model:string,prompt:string,aspect:number,refs:Buffer[],signal:AbortSignal)=>Promise<Made>,
- plan?:(model:string,input:BibleInput,signal:AbortSignal)=>Promise<{bible:Bible;usd:number}>){
+ plan?:(model:string,input:BibleInput,signal:AbortSignal)=>Promise<{bible:Bible;usd:number}>,
+ reviewFrame?:FrameReader){
   if(![org,member,id].every(v=>uuidPattern.test(v)))return false
   const item=data.item(id,org)
   const first=(await item.read<VideoJob>()).resource
@@ -341,6 +349,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           await files.put(biblePath(path,job.bible),Buffer.from(JSON.stringify(bible)))
           await save({keyframeUsage:structuredClone(used)})
         }
+        const flagged=new Set(job.flaggedSlides)
         let checkpoint=Promise.resolve()
         const draw=async(frame:typeof establishing,reference?:Buffer)=>{
           const people=frame.people.filter(key=>refs.has(key))
@@ -349,12 +358,36 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const result=await picture(model,keyframePrompt({...frame,people},look,bible),frame.aspect,
             [...people.map(key=>refs.get(key)!),...(follows?[reference]:[])],signal)
           count(model,result.usd)
+          // Keep the paid master even if the independent quality check cannot run.
           // Serialize concurrent invoice updates and keep each saved snapshot immutable.
           const snapshot=structuredClone(used)
           checkpoint=checkpoint.then(()=>save({keyframeUsage:snapshot}))
           await checkpoint
           await files.put(keyframePath(path,frame.key),result.bytes)
-          await files.put(keyframePreview(path,frame.key),await shrink(result.bytes,720,signal))
+          const preview=await shrink(result.bytes,720,signal)
+          const vision=job.visionModel
+          if(vision&&!frame.establishing){
+            const {shots,direction:d}=job.cut
+            const turn=spokenTurns(shots,d??{}).find(t=>keyframeFor(t.shot,d,modelsOf(job),look,job.castRefs??[])===frame.key)
+            let review=unavailable
+            if(turn&&reviewFrame){
+              const hideText=d?.onScreenText===1
+              // Use initials in the speaker slots to avoid sending separate portrait files.
+              const svg=!turn.film&&d?.production===1&&!d.format
+                ?studioArt(shots,turn.shot,turn.from,{faces:new Map(),keyframe:()=>({bytes:preview,type:'jpeg'})},true,turn.shot.voice,hideText)
+                :filmFrame({shot:turn.shot,format:d?.format,hideText,image:'data:image/jpeg;base64,'+preview.toString('base64')})
+              try{
+                const checked=await reviewFrame(vision,svg,frame.visual,signal)
+                review=checked.review
+                const usd=Math.min(checked.usd,REVIEW_USD)
+                used.usd+=usd
+                used.vision={model:vision,calls:(used.vision?.calls??0)+1,usd:(used.vision?.usd??0)+usd}
+              }catch{ signal.throwIfAborted() }
+            }
+            if(turn&&review.issue!=='none')flagged.add(turn.from)
+            await files.put(reviewPath(path,frame.key),Buffer.from(JSON.stringify(review)))
+          }
+          await files.put(keyframePreview(path,frame.key),preview)
         }
         if(needEstablishing){
           await draw(establishing)
@@ -371,7 +404,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           const batch=todo.splice(0,3)
           const results=await Promise.allSettled(batch.map(frame=>draw(frame,reference)))
           made+=results.filter(r=>r.status==='fulfilled').length
-          await save({made,keyframeUsage:structuredClone(used)})
+          await save({made,flaggedSlides:[...flagged].sort((a,b)=>a-b),keyframeUsage:structuredClone(used)})
           const failed=results.find(r=>r.status==='rejected')
           if(failed)throw failed.reason
         }
@@ -565,7 +598,8 @@ export function videoRunner(env:Record<string,string|undefined>){
     (model,shot,signal,direction,frame)=>makeClip(token,model,shot,signal,fetch,direction,frame),assemble,
     (model,shot,sample)=>speakLine(token,model,shot,signal,sample),
     (model,prompt,aspect,refs,signal)=>makeKeyframe(token,model,prompt,aspect,refs,signal),
-    (model,input,signal)=>makeBible(token,model,input,signal))
+    (model,input,signal)=>makeBible(token,model,input,signal),
+    async(model,svg,visual,signal)=>inspectFrame(token,model,await shrink(Buffer.from(svg),576,signal,'frame.svg'),visual,signal))
 }
 export {recordingRunner,runRecording} from './recording-worker.js'
 export { visualRunner, runVisual, generateVisual } from './agent-visual-worker.js'
