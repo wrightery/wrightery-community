@@ -13,15 +13,28 @@ const tenth=(s:number)=>Math.round(s*10)/10
 function speechLed(cut:Cut){
   return cut.direction?.type!==commercialType&&cut.direction?.sound!==nativeSound
 }
-export function runtimeGap(cut:Cut,times?:number[]){
+export function runtimeGap(cut:Cut,times?:number[],requestedSeconds?:number){
   // A director-led short can have a natural length between the presets.
-  const target=targetSeconds(cut.direction)||(cut.direction?.shortForm?tenth(totalSeconds(cut)):0)
+  const target=requestedSeconds||targetSeconds(cut.direction)||(cut.direction?.shortForm?tenth(totalSeconds(cut)):0)
   if(!target||(!cut.direction?.shortForm&&target>secondsOf(cut.parts)+60)||!speechLed(cut)||!cut.shots.some(s=>s.voice.trim()))return
   if(times&&(times.length!==cut.shots.length||times.some(t=>!Number.isFinite(t)||t<=0)))return
   const seconds=tenth(secondsOf(cut.parts)+cut.shots.reduce((sum,s,i)=>
     sum+(times?.[i]??(s.voice.trim()?spokenSeconds(s.voice):s.seconds)),0))
   if(Math.abs(seconds-target)<=target*.1)return
   return {seconds,target,measured:!!times}
+}
+
+// The proposed lines have no recording yet. Keep this advice in the review,
+// separate from the speech, the storyboard clock and measured-time consent.
+export function proposalTimingNote(cut:Cut,chinese:boolean,requestedSeconds?:number){
+  const gap=runtimeGap(cut,undefined,requestedSeconds)
+  if(!gap)return ''
+  const {seconds,target}=gap
+  if(chinese)return '预计时长 '+seconds+' 秒 · 目标 '+target+' 秒。'+
+    (seconds<target?'建议在制图前补充一个具体例子或关键解释。':'建议在制图前删减重复内容。')
+  return 'Estimated running time '+seconds+'s · Target '+target+'s. '+
+    (seconds<target?'Consider adding a concrete example or explanation before creating images.':
+      'Consider trimming repetition before creating images.')
 }
 
 export function pacingGuide(cut:Cut,goal:number,append:boolean,times?:number[]){

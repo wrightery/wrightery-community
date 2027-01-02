@@ -54,7 +54,7 @@ export function sourceStorage(env: Partial<NodeJS.ProcessEnv>) {
         await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})
       }
     }:{}),
-    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {guardDevRenders:profile==='development',render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
+    ...(renders && env.VIDEO_RENDER_ENABLED === '1' ? {motionChecks:profile==='development'||env.VIDEO_MOTION_REVIEW_ENABLED==='1',guardDevRenders:profile==='development',render: async (jobId:string, organizationId:string, createdBy:string, id:string=randomUUID()) => {
       const task = {schemaVersion:1,id,entityName:'TaskRequest',organizationId,createdBy,
         createdAt:new Date().toISOString(),type:'http.video.render',...videoTaskContract(jobId)}
       await renders.sendMessage(Buffer.from(JSON.stringify(task)).toString('base64'),{abortSignal:AbortSignal.timeout(8000)})

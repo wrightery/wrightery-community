@@ -631,10 +631,11 @@ test('short planning asks for length, preserves existing shots and fills the exa
  const ask=(planning:object)=>alice(path+'/chat','POST',{messages:[{role:'user',content:'帮我生成分镜'}],agentId,planning})
  assert.equal((await alice(path,'PUT',{...start,shots:[],direction})).status,200)
  f.db.gateway={url:'https://router.example/v1',key:'router'}
- let prompt='',generated=[shot]
+ let prompt='',generated:Array<typeof shot & {speaker?:string}>=[shot]
  const editorial=readFileSync(new URL('../packages/api/prompts/video-editorial.md',import.meta.url),'utf8').trim()
  assert.match(editorial,/Recommend a shorter cut/)
  assert.match(editorial,/Reject a technically correct but interchangeable draft/)
+ assert.match(editorial,/how anyone enters or leaves/)
  const review={opening:'A cracked surface signals danger.',payoff:'The ice gives way beneath the reeds.',design:'One continuous close-up makes the sudden change visible.'}
  let verdict:object={directorReview:review}
  const dialogue=readFileSync(new URL('../packages/api/prompts/video-dialogue.md',import.meta.url),'utf8').trim()
@@ -691,6 +692,20 @@ test('short planning asks for length, preserves existing shots and fills the exa
  await reply({...styleDraft,instructions:''})
  assert.doesNotMatch(prompt,/Blue palette|Use warm colors/)
  assert.ok(!prompt.includes(defaults))
+ // Roles must be reviewable before the creator chooses the cast. A ten-second
+ // timeline alone says nothing about how long the two spoken lines will last.
+ generated=[{...shot,speaker:'Host',voice:'Host: What changed?'},
+   {...shot,id:'two',speaker:'Engineer',voice:'Engineer: The pitch stayed the same.'}]
+ const uncast=await reply({...styleDraft,seconds:'10'})
+ assert.match(uncast,/Host · What changed\?.*Engineer · The pitch stayed the same\./s)
+ assert.match(uncast,/Estimated running time 2\.8s · Target 10s/)
+ const uncastId=uncast.match(/Edit #([0-9a-f-]{36})/)![1]
+ const uncastPlan=await (await alice(path+'/'+uncastId)).json()
+ assert.deepEqual(uncastPlan.shots.map((s:typeof generated[number])=>[s.speaker,s.voice]),
+   [['Host','What changed?'],['Engineer','The pitch stayed the same.']])
+ assert.equal(uncastPlan.requestedSeconds,10)
+ assert.deepEqual((await (await alice(path)).json()).cuts.at(-1).shots,[])
+ generated=[shot]
  const narrator=f.members[0].userId
  Object.assign(f.rows.get(narrator)!,{name:'Alex King'})
  const key='member-audio-'+narrator
@@ -1283,13 +1298,15 @@ test('review makes keyframes, a free rough cut, paid narration and the final vid
  assert.equal((await get()).pass.next,'keyframes')
 })
 
-test('full motion makes no clips before the final video, and each clip starts from its keyframe',async t=>{
+for(const checks of [false,true])test((checks?'motion review holds defects and only replaces one take. ':'')+'full motion makes no clips before the final video, and each clip starts from its keyframe',async t=>{
  studio(t)
  const {f,path,alice,org,member,queue,files}=setup()
+ if(checks)Object.assign(f.db.sourceFiles!,{motionChecks:true})
+ let checksMade=0
  const shots=[{...shot,id:'s1',visual:'A green gift card on a café table'},{...shot,id:'s2',visual:'A ledger page with one new line'}]
  assert.equal((await alice(path,'PUT',{...start,shots})).status,200)
  const get=async()=>await (await alice(path)).json()
- const submit=async (v:any)=>alice(path+'/render','POST',{revision:1,model:v.model,voiceModel:v.narration?.model,castToken:v.castToken,
+ const submit=async (v:any)=>alice(path+'/render','POST',{revision:v.cuts.at(-1).revision,motionLimit:v.pass.clips.reviewLimit,model:v.model,voiceModel:v.narration?.model,castToken:v.castToken,
     stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,approved:true})
  const anchors:boolean[]=[], starts:(Buffer|undefined)[]=[], cuts:boolean[]=[]
  const play=(i:number)=>runVideo(f.db.data,f.db.sourceFiles!,org,member,queue[i],t.signal,
@@ -1300,7 +1317,10 @@ test('full motion makes no clips before the final video, and each clip starts fr
     return Buffer.from('video')
    },undefined,
    async(model,prompt,aspect,refs)=>{anchors.push(/Establishing shot/.test(prompt));assert.equal(refs.length,0);return {bytes:PNG,usd:.035}},
-   async()=>({bible:{setting:'A café.',wardrobe:{},seating:'One table.',establishing:'A wide shot.'},usd:.01}))
+   async()=>({bible:{setting:'A café.',wardrobe:{},seating:'One table.',establishing:'A wide shot.'},usd:.01}),undefined,async()=>{
+     checksMade++
+     return {review:{issue:checksMade===1?'anatomy':'none',sample:3},usd:.003}
+   })
  const sketch=await get()
  assert.equal(sketch.model,'tbc/mischief-2')
  assert.deepEqual([sketch.pass.next,sketch.pass.keyframes.missing,sketch.pass.keyframes.total],['keyframes',2,2])
@@ -1313,20 +1333,64 @@ test('full motion makes no clips before the final video, and each clip starts fr
  assert.equal(rough.pass.limit,0)
  const slide=await (await alice(path+'/render','POST',{frame:0})).json()
  assert.equal(slide.svg.match(/First light/g)?.length,1)
- assert.deepEqual([rough.pass.clips.count,rough.pass.clips.credits,rough.pass.clips.frames],[2,200,1])
+ assert.deepEqual([rough.pass.clips.count,rough.pass.clips.credits,rough.pass.clips.frames],[2,checks?210:200,1])
  assert.equal((await submit(rough)).status,202)
  assert.ok(await play(1))
  assert.deepEqual([starts.length,cuts],[0,[true]])
  const final=await get()
  assert.equal(final.pass.next,'final')
- assert.equal(final.pass.limit,200)
+ assert.equal(final.pass.limit,checks?210:200)
+ if(checks){
+   assert.equal(final.pass.clips.reviewLimit,10)
+   const key='wrightery-worker-development',item=f.db.data.item.bind(f.db.data)
+   Object.assign(f.db.sourceFiles!,{guardDevRenders:true})
+   Object.assign(f.db.data,{item:(id:string,pk:string)=>id===key&&pk===key?{read:async()=>({resource:f.rows.get(key)})}:item(id,pk)})
+   const lease={id:key,entityName:'WorkerDevLease',session:'owner',expiresAt:new Date(Date.now()+90000).toISOString(),
+     handlers:{'http.video.render':3},apiVersion:'0.74.18'}
+   f.rows.set(key,lease)
+   const balance=balanceOf(f)
+   assert.equal((await submit(final)).status,503)
+   assert.equal(balanceOf(f),balance)
+   f.rows.set(key,{...lease,apiVersion:'0.74.19'})
+   assert.equal((await submit({...final,pass:{...final.pass,clips:{}}})).status,409)
+ }
  assert.equal((await submit(final)).status,202)
  assert.ok(await play(2))
  assert.equal(starts.length,2)
  assert.ok(starts.every(frame=>frame?.equals(PNG)))
  assert.deepEqual(cuts,[true,false])
  assert.equal([...files.keys()].filter(k=>/\/[0-9a-f]{64}\.mp4$/.test(k)).length,2)
- assert.equal((await get()).newClips,0)
+ const review=await get()
+ assert.equal(review.newClips,0)
+ if(!checks){assert.equal(checksMade,0);return}
+ assert.equal(checksMade,2)
+ assert.deepEqual(f.rows.get(queue[2])?.motionUsage,{model:f.rows.get(queue[2])?.motionModel,calls:2,usd:.006})
+ assert.deepEqual(review.motionReview.issues,[{index:0,issue:'anatomy',sample:3}])
+ assert.equal(review.preview,undefined)
+ assert.equal(review.readyParts,undefined)
+ assert.equal((await submit(review)).status,409)
+ const accept=(revision:number,approveMotion:string)=>alice(path+'/render','POST',{revision,approveMotion,approved:true})
+ assert.equal((await accept(2,review.motionReview.id)).status,409)
+ assert.equal((await accept(1,randomUUID())).status,409)
+ assert.equal((await alice(path,'PUT',{...start,revision:1,shots:[{...shots[0],motionTake:randomUUID()},shots[1]]})).status,200)
+ assert.equal((await accept(1,review.motionReview.id)).status,409)
+ const repair=await get()
+ assert.deepEqual([repair.pass.next,repair.pass.limit,repair.newClips],['final',105,1])
+ assert.equal(repair.pass.pictureId,final.pass.pictureId)
+ // A missing cached report requires human review without another provider request.
+ for(const key of files.keys())if(key.endsWith('.motion-v1.json'))files.delete(key)
+ assert.equal((await submit(repair)).status,202)
+ assert.ok(await play(3))
+ assert.equal(starts.length,3)
+ assert.equal(checksMade,3)
+ const redone=await get()
+ assert.deepEqual(redone.motionReview.issues,[{index:1,issue:'unavailable',sample:1}])
+ assert.equal((await accept(2,redone.motionReview.id)).status,200)
+ const done=await get()
+ assert.ok(done.preview&&done.readyParts)
+ assert.equal(done.motionReview,undefined)
+ assert.equal((await accept(2,redone.motionReview.id)).status,409)
+ assert.equal(queue.length,4)
 })
 
 test('an edit reply lists only the shots it changes and says how many stayed the same',async t=>{
@@ -2293,6 +2357,19 @@ test('a new form draft cannot spend on slides before its mode and style are reso
  assert.deepEqual(queue,[])
 })
 
+test('first storyboard timing notes respect the requested clock and never treat estimates as recordings',async()=>{
+ const {proposalTimingNote}=await import('../packages/api/dist/video-runtime.js')
+ const line={...shot,voice:'This lake is completely frozen.'}
+ const cut={...start,direction:{shortForm:1,duration:2},shots:[line,shot]}
+ assert.match(proposalTimingNote(cut,false),/Estimated running time 7s · Target 30s.*example/)
+ assert.match(proposalTimingNote(cut,true,5),/预计时长 7 秒 · 目标 5 秒.*删减/)
+ assert.equal(proposalTimingNote(cut,false,7),'')
+ assert.match(proposalTimingNote({...cut,direction:{shortForm:1}},false),/Target 10s/)
+ assert.equal(proposalTimingNote({...cut,shots:[shot]},false),'')
+ for(const mode of [{type:12},{sound:4}])
+   assert.equal(proposalTimingNote({...cut,direction:{...cut.direction,...mode}},false),'')
+})
+
 test('edit budgets follow the measured speaker and account for silent beats and locked timelines',async()=>{
  const {runtimeGap,pacingGuide}=await import('../packages/api/dist/video-runtime.js')
  const line={...shot,voice:'This lake is completely frozen.'}
@@ -2305,4 +2382,61 @@ test('edit budgets follow the measured speaker and account for silent beats and 
  assert.equal(runtimeGap({...cut,shots:[shot]}),undefined)
  assert.equal(runtimeGap(cut,[2]),undefined)
  assert.deepEqual(runtimeGap({...cut,direction:{duration:0,shortForm:1}},[2,5]),{seconds:7,target:10,measured:true})
+})
+
+test('a hybrid motion repair checks only visible footage and keeps the approved cast track',async t=>{
+ studio(t)
+ const ctx=setup(),{f,path,org,member,files,alice,queue}=ctx
+ const scope={partitionKey:org,organizationId:org,ownedBy:member,createdBy:member}
+ const actor=randomUUID(),key='member-audio-'+actor,fileId=randomUUID()
+ f.rows.set(actor,{...scope,id:actor,entityName:'Member',entityType:'Agent',name:'Rae'})
+ f.rows.set(key,{...scope,id:key,entityName:'MemberAudioSample',memberId:actor,fileId})
+ files.set(org+'/member-audio/'+actor+'/'+fileId,Buffer.from('ID3Rae'))
+ Object.assign(f.db.sourceFiles!,{motionChecks:true})
+ f.db.sourceFiles!.read=async k=>files.get(k)??(k.includes('/keyframes/')?PNG:undefined)
+ const shots=[1,-1].map((footage,i)=>({...shot,id:'s'+i,footage,speaker:'Rae',voice:'Line '+i+'.',presenter:1}))
+ const get=async()=>await (await alice(path)).json()
+ const save=async(revision:number,rows:object[])=>{
+   assert.equal((await alice(path,'PUT',{...start,revision,shots:rows,direction:{production:2,participants:[actor]}})).status,200)
+   return get()
+ }
+ const approved=await machineCheck(ctx,await save(0,shots),t.signal)
+ let voices=0,clips=0
+ const seconds:number[]=[]
+ const run=async(v:any)=>{
+   const req={revision:v.cuts.at(-1).revision,model:v.model,voiceModel:v.narration.model,castToken:v.castToken,
+     stage:v.pass.next,pictureId:v.pass.pictureId,voiceId:v.pass.voiceId,limit:v.pass.limit,castPreview:1,castReview:v.pass.castReview,
+     motionLimit:v.pass.clips.reviewLimit,approved:true,acceptedSeconds:v.pass.runtime?.seconds}
+   assert.equal((await alice(path+'/render','POST',req)).status,202)
+   assert.ok(await runVideo(f.db.data,f.db.sourceFiles!,org,member,queue.at(-1)!,t.signal,
+     async()=>{clips++;return Buffer.from('clip')},
+     async(rows,load,signal,direction,progress,read,pass)=>{
+       if(pass?.stage==='voice'){
+         for(const r of rows)await read!(r)
+         pass.durations=[3.5,4]
+         return Buffer.from('original track')
+       }
+       assert.equal(pass?.track?.toString(),'original track')
+       return Buffer.from('movie')
+     },async()=>{voices++;return {bytes:pcm(),rate:24000}},undefined,undefined,undefined,
+     async(_model,_bytes,duration)=>{
+       seconds.push(duration)
+       if(seconds.length===1)throw Error('review offline')
+       return {review:{issue:'none',sample:1},usd:.002}
+     }))
+   return get()
+ }
+ const heard=await run(approved)
+ assert.equal(heard.pass.next,'final')
+ const held=await run(heard)
+ assert.equal(held.motionReview.issues[0].issue,'unavailable')
+ assert.deepEqual(seconds,[3.5])
+ const repair=await save(1,[{...shots[0],motion:'Keep the hands in view.'},shots[1]])
+ assert.deepEqual([repair.pass.next,repair.pass.pictureId,repair.pass.voiceId,repair.newClips],['final',heard.pass.pictureId,heard.pass.voiceId,1])
+ const done=await run(repair)
+ assert.ok(done.preview)
+ assert.equal(done.motionReview,undefined)
+ assert.deepEqual([voices,clips,seconds],[2,2,[3.5,3.5]])
+ const changed=await save(2,[{...shots[0],motion:'Track left.',voice:'Rewritten speech.'},shots[1]])
+ assert.notEqual(changed.pass.next,'final')
 })

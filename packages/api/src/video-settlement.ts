@@ -20,6 +20,7 @@ export async function settleRender(data:Container,job:VideoJob){
       usage.push({service:9,model:job.model,gateway:2,calls:job.generatedCalls??Math.round(seconds/job.clipSeconds),seconds,usd:cost})
     }
     if(speech&&job.characters)usage.push({service:10,model:speech.model,gateway:2,calls:job.spoken,characters:job.characters,usd:speechCost(job.characters,speech.rate)})
+    if(job.motionUsage?.usd)usage.push({service:1,gateway:2,...job.motionUsage,usd:Number(job.motionUsage.usd.toFixed(6))})
     const pictures=job.keyframeUsage
     if(job.keyframeModel&&pictures?.usd){
       // One line per picture model, and one for the bible's words.
@@ -39,4 +40,4 @@ export async function settleRender(data:Container,job:VideoJob){
   return true
 }
 
-export const renderResult=(job:VideoJob)=>job.error?-1:job.stage==='voice'||job.stage==='picture'||job.stage==='keyframes'?4:1
+export const renderResult=(job:VideoJob)=>job.error?-1:job.stage==='voice'||job.stage==='picture'||job.stage==='keyframes'||job.motionIssues?.length&&!job.motionAcceptedAt?4:1

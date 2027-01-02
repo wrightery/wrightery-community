@@ -1,3 +1,4 @@
+import {inspectMotion,motionFinding,motionReviewUsd,unchecked,type MotionReader} from './video-motion-review.js'
 // The queue carries a job ID only. All identity, prices and media paths come from the authorized work.
 import {createHash} from 'node:crypto'
 import {execFile} from 'node:child_process'
@@ -244,7 +245,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
  generate:(model:string,shot:Shot,signal:AbortSignal,direction?:Direction,frame?:Buffer)=>Promise<Buffer>,compose=assemble,voice?:(model:string,shot:Shot,sample?:Sample)=>ReturnType<Reader>,
  picture?:(model:string,prompt:string,aspect:number,refs:Buffer[],signal:AbortSignal)=>Promise<Made>,
  plan?:(model:string,input:BibleInput,signal:AbortSignal)=>Promise<{bible:Bible;usd:number}>,
- reviewFrame?:FrameReader){
+ reviewFrame?:FrameReader,reviewMotion?:MotionReader){
   if(![org,member,id].every(v=>uuidPattern.test(v)))return false
   const item=data.item(id,org)
   const first=(await item.read<VideoJob>()).resource
@@ -508,12 +509,14 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
         read=undefined
       }
       const slides=await slidesOf(files,path,job)
+      const visible=job.motionModel?shotTimes(job.cut.shots,job.cut.direction??{},pass?.durations):undefined
       // The rough cut shows keyframes; only the final video (or a single full render) makes the clips that move.
       if(!pass||pass.stage==='final')for(const [i,asset] of assets.entries()){
         if(!asset)continue
         shotIndex=i
         operation='Could not check this saved clip.'
         const file=path+asset+'.mp4'
+        let generated:Buffer|undefined
         if(!await files.read(file,1)){
           if(!job.fresh.includes(asset)||!invoice)throw Error('Missing cached clip')
           // Start from the keyframe only when the quote named it, so the file always matches what made it.
@@ -523,6 +526,7 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
             throw new VoiceError('The approved product frame for shot '+(i+1)+' is missing. Review the pictures before rendering.')
           operation='The video generator did not return a clip.'
           const bytes=await generate(job.model,job.cut.shots[i],signal,job.cut.direction,start)
+          generated=bytes
           cost+=job.rate*(job.sourceSeconds?.[i]??job.clipSeconds)
           generatedCalls++
           operation='The generated clip could not be saved.'
@@ -537,7 +541,33 @@ export async function runVideo(data:Container,files:Files,org:string,member:stri
           }
         }
         operation='The clip is saved, but progress could not be confirmed. Refresh before retrying.'
-        await save({completed:(job.completed??0)+1,cost,generatedCalls})
+        const patch:Partial<VideoJob>={completed:(job.completed??0)+1,cost,generatedCalls}
+        if(job.stage==='final'&&job.motionModel){
+          // The compositor trims footage to the spoken line. A report for another
+          // trim does not establish that the same moment appears in this cut.
+          const seconds=visible?.[i]??job.cut.shots[i].seconds
+          const report=path+asset+'.motion-v1.json'
+          let finding=unchecked
+          try{
+            if(generated&&reviewMotion){
+              const shot=job.cut.shots[i]
+              const checked=await reviewMotion(job.motionModel,generated,seconds,
+                [shot.visual,shot.motion].filter(Boolean).join(' '),signal)
+              const usd=Number.isFinite(checked.usd)?Math.max(0,Math.min(motionReviewUsd,checked.usd)):0
+              patch.motionUsage={model:job.motionModel,calls:(job.motionUsage?.calls??0)+1,usd:(job.motionUsage?.usd??0)+usd}
+              finding=motionFinding(JSON.stringify(checked.review))
+              await files.put(report,Buffer.from(JSON.stringify({seconds,...finding})))
+            }else if(!generated){
+              const cached=(await files.read(report,1024))?.toString()
+              if(cached&&JSON.parse(cached)?.seconds===seconds)finding=motionFinding(cached)
+            }
+          }catch{
+            // Preserve the paid clip even if the check fails. Never buy another check on retry.
+            signal.throwIfAborted()
+          }
+          if(finding.issue!=='none')patch.motionIssues=[...job.motionIssues??[],{index:i,...finding}]
+        }
+        await save(patch)
         shotIndex=undefined
       }
       const result=path+id+(pass?.stage==='voice'?'.m4a':'.mp4')
@@ -599,7 +629,8 @@ export function videoRunner(env:Record<string,string|undefined>){
     (model,shot,sample)=>speakLine(token,model,shot,signal,sample),
     (model,prompt,aspect,refs,signal)=>makeKeyframe(token,model,prompt,aspect,refs,signal),
     (model,input,signal)=>makeBible(token,model,input,signal),
-    async(model,svg,visual,signal)=>inspectFrame(token,model,await shrink(Buffer.from(svg),576,signal,'frame.svg'),visual,signal))
+    async(model,svg,visual,signal)=>inspectFrame(token,model,await shrink(Buffer.from(svg),576,signal,'frame.svg'),visual,signal),
+    (model,bytes,seconds,brief,signal)=>inspectMotion(token,model,bytes,seconds,brief,signal))
 }
 export {recordingRunner,runRecording} from './recording-worker.js'
 export { visualRunner, runVisual, generateVisual } from './agent-visual-worker.js'
